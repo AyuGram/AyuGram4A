@@ -128,16 +128,23 @@ target_include_directories(rlottie PUBLIC
         rlottie/src/vector/freetype
         rlottie/src/vector/stb)
 
+# Legacy pixman NEON assembly is incompatible with the LLVM integrated
+# assembler in the hosted runner's modern NDK. Keep optimized assembly for
+# local builds and use rlottie's portable C++ fallback in GitHub CI.
+if (NOT DEFINED ENV{CI})
 if (${ANDROID_ABI} STREQUAL "armeabi-v7a")
+    target_compile_options(rlottie PUBLIC -fno-integrated-as)
     target_compile_definitions(rlottie PUBLIC
             USE_ARM_NEON)
     target_sources(rlottie PRIVATE
             rlottie/src/vector/pixman/pixman-arm-neon-asm.S)
 elseif(${ANDROID_ABI} STREQUAL "arm64-v8a")
+    target_compile_options(rlottie PUBLIC -fno-integrated-as)
     target_compile_definitions(rlottie PUBLIC
             USE_ARM_NEON __ARM64_NEON__)
     target_sources(rlottie PRIVATE
             rlottie/src/vector/pixman/pixman-arma64-neon-asm.S)
+endif()
 endif()
 
 #flac
