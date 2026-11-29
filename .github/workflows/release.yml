@@ -64,7 +64,7 @@ jobs:
         run: |
           set -o pipefail
           if ! ./gradlew --no-daemon --stacktrace :TMessagesProj:assembleBetaDebug > /tmp/eclipse-gradle.log 2>&1; then
-            SUMMARY="$(grep -E '(^FAILURE:|^Execution failed for task|^Could not | error:|cannot find symbol|Could not resolve|^BUILD FAILED)' /tmp/eclipse-gradle.log | head -n 12 | tr '\n' ' ' || true)"
+            SUMMARY="$(sed -n '/^FAILURE:/,$p' /tmp/eclipse-gradle.log | head -n 20 | tr '\n' ' ' || true)"
             echo "::error::Gradle compile failed. ${SUMMARY:-See Gradle log artifact for details.}"
             echo '```text' >> "$GITHUB_STEP_SUMMARY"
             tail -n 120 /tmp/eclipse-gradle.log >> "$GITHUB_STEP_SUMMARY"
