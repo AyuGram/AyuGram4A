@@ -37,7 +37,11 @@ jobs:
           echo "Android SDK root: $SDK_ROOT"
           PLATFORM="$(find "$SDK_ROOT/platforms" -mindepth 1 -maxdepth 1 -type d -name 'android-*' -printf '%f\n' 2>/dev/null | sed 's/^android-//' | grep -E '^[0-9]+$' | sort -n | awk '$1 <= 35' | tail -n 1)"
           BUILD_TOOLS="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V | tail -n 1)"
-          NDK="$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V | tail -n 1)"
+          if [[ -d "$SDK_ROOT/ndk/21.4.7075529" ]]; then
+            NDK="21.4.7075529"
+          else
+            NDK="$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V | tail -n 1)"
+          fi
           CMAKE="$(find "$SDK_ROOT/cmake" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V | tail -n 1)"
           if [[ -z "$PLATFORM" || -z "$BUILD_TOOLS" || -z "$NDK" || -z "$CMAKE" ]]; then
             echo "::error::Hosted runner is missing Android SDK components. Platforms: $PLATFORM; build-tools: $BUILD_TOOLS; NDK: $NDK; CMake: $CMAKE"
