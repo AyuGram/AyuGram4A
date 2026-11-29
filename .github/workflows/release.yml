@@ -60,7 +60,13 @@ jobs:
           EOF
 
       - name: Compile beta debug APK
-        run: ./gradlew --no-daemon --stacktrace :TMessagesProj:assembleBetaDebug
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! ./gradlew --no-daemon --stacktrace :TMessagesProj:assembleBetaDebug > /tmp/eclipse-gradle.log 2>&1; then
+            tail -n 80 /tmp/eclipse-gradle.log | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
