@@ -75,9 +75,9 @@ def isPmBuild = "false"
 def abis = [9: 'universal', 1: 'armeabi-v7a', 5: 'arm64-v8a', 2: 'x86', 6: 'x86_64']
 
 android {
-    compileSdkVersion 33
-    buildToolsVersion '33.0.1'
-    ndkVersion "21.4.7075529"
+    compileSdkVersion Integer.parseInt(System.getenv('ANDROID_COMPILE_SDK') ?: '33')
+    buildToolsVersion System.getenv('ANDROID_BUILD_TOOLS') ?: '33.0.1'
+    ndkVersion System.getenv('ANDROID_NDK_VERSION') ?: '21.4.7075529'
     namespace 'org.telegram.messenger'
 
     defaultConfig.applicationId = APP_PACKAGE
@@ -103,7 +103,7 @@ android {
 
         externalNativeBuild {
             cmake {
-                version '3.10.2'
+                version System.getenv('ANDROID_CMAKE_VERSION') ?: '3.10.2'
                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-21'
             }
         }
