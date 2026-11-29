@@ -42,8 +42,11 @@ jobs:
             exit 1
           fi
           echo "Using sdkmanager at $SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-33" "build-tools;33.0.1" "ndk;21.4.7075529" "cmake;3.10.2"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          if ! "$SDKMANAGER" "platforms;android-33" "build-tools;33.0.1" "ndk;21.4.7075529" "cmake;3.10.2" > /tmp/eclipse-sdkmanager.log 2>&1; then
+            tail -n 20 /tmp/eclipse-sdkmanager.log | sed 's/%25/%/g' | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
 
       - name: Create build-only API keys
         run: |
