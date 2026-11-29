@@ -65,7 +65,8 @@ jobs:
         run: |
           set -o pipefail
           if ! ./gradlew --no-daemon --max-workers=1 --stacktrace :TMessagesProj:assembleBetaDebug > /tmp/eclipse-gradle.log 2>&1; then
-            SUMMARY="$(grep -E '(^FAILURE:|What went wrong:|Execution failed for task|FAILED:| error:|fatal error:|ninja: build stopped|Caused by:)' /tmp/eclipse-gradle.log | tail -n 20 | tr '\n' ' ' || true)"
+            SUMMARY="$(grep -E -B 4 -A 1 '(No space left|Killed|fatal error| error:|assembler command failed|FAILED:|ninja: build stopped|What went wrong:|Execution failed for task)' /tmp/eclipse-gradle.log | tail -n 30 | tr '\n' ' ' || true)"
+            echo "::error::Runner memory/disk: $(free -h | tail -n 1); $(df -h / | tail -n 1)"
             echo "::error::Gradle compile failed. ${SUMMARY:-See Gradle log artifact for details.}"
             echo '```text' >> "$GITHUB_STEP_SUMMARY"
             tail -n 120 /tmp/eclipse-gradle.log >> "$GITHUB_STEP_SUMMARY"
