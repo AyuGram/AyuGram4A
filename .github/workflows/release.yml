@@ -48,6 +48,7 @@ jobs:
             echo "ANDROID_BUILD_TOOLS=${BUILD_TOOLS}"
             echo "ANDROID_NDK_VERSION=${NDK}"
             echo "ANDROID_CMAKE_VERSION=${CMAKE}"
+            echo "CMAKE_BUILD_PARALLEL_LEVEL=1"
           } >> "$GITHUB_ENV"
           echo "Selected platform=$PLATFORM build-tools=$BUILD_TOOLS NDK=$NDK CMake=$CMAKE"
 
@@ -63,7 +64,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! ./gradlew --no-daemon --stacktrace :TMessagesProj:assembleBetaDebug > /tmp/eclipse-gradle.log 2>&1; then
+          if ! ./gradlew --no-daemon --max-workers=1 --stacktrace :TMessagesProj:assembleBetaDebug > /tmp/eclipse-gradle.log 2>&1; then
             SUMMARY="$(grep -E '(^FAILURE:|What went wrong:|Execution failed for task|FAILED:| error:|fatal error:|ninja: build stopped|Caused by:)' /tmp/eclipse-gradle.log | tail -n 20 | tr '\n' ' ' || true)"
             echo "::error::Gradle compile failed. ${SUMMARY:-See Gradle log artifact for details.}"
             echo '```text' >> "$GITHUB_STEP_SUMMARY"
