@@ -121,7 +121,6 @@ import com.radolyn.ayugram.proprietary.AyuHistoryHook;
 import com.radolyn.ayugram.ui.DummyView;
 import com.radolyn.ayugram.utils.AyuState;
 import com.radolyn.ayugram.utils.AyuGhostUtils;
-import com.radolyn.ayugram.ui.AyuMessageHistory;
 
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AccountInstance;
@@ -24235,22 +24234,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
 
             /// --- AyuGram menu
-            if (message != null
-                    && message.messageOwner.from_id != null
-                    && message.messageOwner.from_id.user_id != getAccountInstance().getUserConfig().getClientUserId()
-                    && AyuMessagesController.getInstance().hasAnyRevisions(getAccountInstance().getUserConfig().getClientUserId(), dialog_id, message.messageOwner.id)
-            ) {
-                var idx = options.size() - 1;
-
-                if (options.contains(OPTION_DETAILS)) {
-                    idx = options.indexOf(OPTION_DETAILS);
-                }
-
-                items.add(idx, LocaleController.getString("EditsHistoryMenuText", R.string.EditsHistoryMenuText));
-                options.add(idx, AyuConstants.OPTION_HISTORY);
-                icons.add(idx, R.drawable.msg_log);
-            }
-
             if (message != null && message.messageOwner.ttl > 0 && !isAyuDeleted) {
                 var idx = options.size() - 1;
 
@@ -25863,9 +25846,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         }
         boolean preserveDim = false;
         switch (option) {
-            case AyuConstants.OPTION_HISTORY:
-                presentFragment(new AyuMessageHistory(selectedObject));
-                break;
             case AyuConstants.OPTION_TTL:
                 AyuState.setAllowReadPacket(true, 1);
                 sendSecretMessageRead(selectedObject, true);

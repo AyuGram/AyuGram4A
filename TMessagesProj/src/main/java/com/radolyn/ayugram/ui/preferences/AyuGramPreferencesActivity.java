@@ -54,7 +54,6 @@ public class AyuGramPreferencesActivity extends BasePreferencesActivity implemen
     private int qolHeaderRow;
     private int keepAliveServiceRow;
     private int disableAdsRow;
-    private int localPremiumRow;
     private int filtersRow;
     private int qolDividerRow;
 
@@ -108,7 +107,6 @@ public class AyuGramPreferencesActivity extends BasePreferencesActivity implemen
         qolHeaderRow = newRow();
         keepAliveServiceRow = newRow();
         disableAdsRow = newRow();
-        localPremiumRow = newRow();
         filtersRow = newRow();
         qolDividerRow = newRow();
 
@@ -175,19 +173,6 @@ public class AyuGramPreferencesActivity extends BasePreferencesActivity implemen
         NotificationCenter.getInstance(UserConfig.selectedAccount).postNotificationName(NotificationCenter.mainUserInfoChanged);
     }
 
-    private void toggleLocalPremium() {
-        var newState = !AyuConfig.localPremium;
-
-        AyuConfig.editor.putBoolean("localPremium", AyuConfig.localPremium = newState).apply();
-        listAdapter.notifyItemChanged(localPremiumRow, AyuConfig.localPremium);
-
-        getMessagesController().updatePremium(AyuConfig.localPremium);
-        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.currentUserPremiumStatusChanged);
-        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.premiumStatusChangedGlobal);
-
-        getMediaDataController().loadPremiumPromo(false);
-        getMediaDataController().loadReactions(false, true);
-    }
 
     @Override
     protected void onItemClick(View view, int position, float x, float y) {
@@ -257,8 +242,6 @@ public class AyuGramPreferencesActivity extends BasePreferencesActivity implemen
         } else if (position == disableAdsRow) {
             AyuConfig.editor.putBoolean("disableAds", AyuConfig.disableAds ^= true).apply();
             ((TextCheckCell) view).setChecked(AyuConfig.disableAds);
-        } else if (position == localPremiumRow) {
-            toggleLocalPremium();
         } else if (position == filtersRow) {
             NotificationsCheckCell checkCell = (NotificationsCheckCell) view;
             if (LocaleController.isRTL && x <= AndroidUtilities.dp(76) || !LocaleController.isRTL && x >= view.getMeasuredWidth() - AndroidUtilities.dp(76)) {
@@ -415,8 +398,6 @@ public class AyuGramPreferencesActivity extends BasePreferencesActivity implemen
                         textCheckCell.setTextAndCheck(LocaleController.getString(R.string.KeepAliveService), AyuConfig.keepAliveService, true);
                     } else if (position == disableAdsRow) {
                         textCheckCell.setTextAndCheck(LocaleController.getString(R.string.DisableAds), AyuConfig.disableAds, true);
-                    } else if (position == localPremiumRow) {
-                        textCheckCell.setTextAndCheck(LocaleController.getString(R.string.LocalPremium) + " β", AyuConfig.localPremium, true);
                     } else if (position == showGhostToggleInDrawerRow) {
                         textCheckCell.setTextAndCheck(LocaleController.getString(R.string.ShowGhostToggleInDrawer), AyuConfig.showGhostToggleInDrawer, true);
                     } else if (position == showKillButtonInDrawerRow) {

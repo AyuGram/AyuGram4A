@@ -151,7 +151,7 @@ android {
         debug {
             debuggable true
             jniDebuggable false
-            signingConfig signingConfigs.release
+            // Hosted CI builds use Android's local debug key; no private release key needed.
             minifyEnabled false
             shrinkResources false
             multiDexEnabled true

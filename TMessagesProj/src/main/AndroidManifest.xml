@@ -125,6 +125,7 @@
         android:hardwareAccelerated="@bool/useHardwareAcceleration"
         android:hasFragileUserData="true"
         android:largeHeap="true"
+        android:label="@string/exteraAppName"
         android:manageSpaceActivity="org.telegram.ui.ExternalActionActivity"
         android:preserveLegacyExternalStorage="true"
         android:requestLegacyExternalStorage="true"
@@ -141,6 +142,8 @@
             android:name="com.exteragram.messenger.DefaultIcon"
             android:enabled="true"
             android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher"
             android:targetActivity="org.telegram.ui.LaunchActivity">
 
             <intent-filter>

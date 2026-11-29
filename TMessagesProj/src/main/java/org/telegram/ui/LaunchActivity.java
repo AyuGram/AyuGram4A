@@ -88,7 +88,6 @@ import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.ExteraResources;
 import com.exteragram.messenger.utils.ChatUtils;
 import com.exteragram.messenger.utils.MonetUtils;
-import com.exteragram.messenger.preferences.MainPreferencesActivity;
 import com.exteragram.messenger.utils.UpdaterUtils;
 import com.google.android.gms.common.api.Status;
 import com.google.firebase.appindexing.Action;
@@ -2997,7 +2996,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 } else if (open_settings == 6) {
                     fragment = new EditWidgetActivity(open_widget_edit_type, open_widget_edit);
                 } else if (open_settings == 7) {
-                    fragment = new MainPreferencesActivity();
+                    fragment = new com.radolyn.ayugram.ui.preferences.EclipsePreferencesActivity();
                 } else {
                     fragment = null;
                 }

@@ -1,6 +1,14 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
-  <string name="AyuPreferences">AyuGram Preferences</string>
+    <string name="EclipsePreferences">EclipseGram</string>
+    <string name="EclipsePrivacy">Ghost mode</string>
+    <string name="EclipseDeletedMessages">Deleted messages</string>
+    <string name="EclipseSendReadReceipts">Send read receipts</string>
+    <string name="EclipseSendOnlineStatus">Send online status</string>
+    <string name="EclipseSendUploadStatus">Send upload progress</string>
+    <string name="EclipseOfflineAfterOnline">Appear offline after going online</string>
+    <string name="EclipseSaveDeletedMessages">Save deleted messages</string>
+  <string name="AyuPreferences">EclipseGram</string>
   <string name="GhostEssentialsHeader">Ghost essentials</string>
   <string name="DontSendReadPackets">Don\'t read messages</string>
   <string name="DontSendOnlinePackets">Don\'t send online</string>
@@ -98,8 +106,8 @@
   <string name="ContextCopyID">Copy ID</string>
   <string name="IDCopiedToast">ID copied to clipboard.</string>
   <string name="ContextHideMessage">Hide</string>
-  <string name="SettingsWatermark">AyuGram developed and maintained by Radolyn Labs.</string>
-  <string name="SettingsDescription">Just an exteraGram based client with ToS breaking features in mind.</string>
+  <string name="SettingsWatermark">EclipseGram</string>
+  <string name="SettingsDescription">A Telegram client focused on privacy, ghost mode, and message recovery.</string>
   <string name="SecretMessageTecno">Tecno phones are the best.</string>
   <string name="SecretMessageXiaomiSuccess">You\'re using a good phone.</string>
   <string name="SecretMessageXiaomiFailure">Install custom ROM.</string>

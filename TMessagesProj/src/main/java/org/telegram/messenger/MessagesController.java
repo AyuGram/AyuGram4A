@@ -643,7 +643,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isPremiumUser(TLRPC.User currentUser) {
-        return !premiumLocked && (currentUser.premium || currentUser.id == getUserConfig().getClientUserId() && AyuConfig.localPremium);
+        return !premiumLocked && currentUser.premium;
     }
 
     public boolean didPressTranscribeButtonEnough() {
@@ -16708,9 +16708,6 @@ public class MessagesController extends BaseController implements NotificationCe
                 if (res.peers.isEmpty()) {
                     result = null;
                 } else {
-                    if (!AyuConfig.localPremium) { // для даунов, потом мб уберу
-                        res.peers.removeIf(element -> element.premium_required);
-                    }
                     result = res;
                     AndroidUtilities.runOnUIThread(() -> {
                         putUsers(res.users, false);

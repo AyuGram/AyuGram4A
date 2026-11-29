@@ -178,10 +178,10 @@ public class ExteraConfig {
             disableUnarchiveSwipe = preferences.getBoolean("disableUnarchiveSwipe", true);
 
             // Appearance
-            avatarCorners = preferences.getFloat("avatarCorners", 30.0f);
+            avatarCorners = 28.0f; // Circular iOS-style avatars.
             hideActionBarStatus = preferences.getBoolean("hideActionBarStatus", false);
             hideAllChats = preferences.getBoolean("hideAllChats", false);
-            centerTitle = preferences.getBoolean("centerTitle", false);
+            centerTitle = true; // Eclipse's iOS-inspired action bar is centered by default.
             tabCounter = preferences.getBoolean("tabCounter", true);
             tabIcons = preferences.getInt("tabIcons", 1);
             tabStyle = preferences.getInt("tabStyle", 4);
@@ -194,7 +194,7 @@ public class ExteraConfig {
             forceSnow = preferences.getBoolean("forceSnow", false);
             useSystemFonts = preferences.getBoolean("useSystemFonts", true);
             newSwitchStyle = preferences.getBoolean("newSwitchStyle", true);
-            disableDividers = preferences.getBoolean("disableDividers", false);
+            disableDividers = true; // Match the cleaner, separator-light Cherrygram/iOS presentation.
             useLNavigation = preferences.getBoolean("useLNavigation", false);
 
             eventType = preferences.getInt("eventType", 0);
