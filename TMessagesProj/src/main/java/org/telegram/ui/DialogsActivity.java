@@ -10504,8 +10504,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (getParentActivity() == null || floatingButtonContainer == null) {
             return;
         }
-        Drawable drawable = CanvasUtils.createFabBackground();
-        floatingButtonContainer.setBackground(drawable);
+        floatingButtonContainer.setBackground(CanvasUtils.createFabBackground());
     }
 
     float slideFragmentProgress = 1f;
