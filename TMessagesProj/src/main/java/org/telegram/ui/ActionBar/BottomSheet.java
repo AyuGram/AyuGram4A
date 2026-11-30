@@ -27,6 +27,8 @@ import android.graphics.Rect;
 import android.graphics.Region;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -64,6 +66,7 @@ import org.telegram.messenger.camera.CameraView;
 import org.telegram.ui.Components.AnimationProperties;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 
 import com.exteragram.messenger.camera.CameraXView;
@@ -1052,7 +1055,10 @@ public class BottomSheet extends Dialog {
                     onContainerTranslationYChanged(translationY);
                 }
             };
-            containerView.setBackgroundDrawable(shadowDrawable);
+            Drawable glassEdge = new InsetDrawable(
+                    new GlassSurfaceDrawable(Color.TRANSPARENT, Color.WHITE, AndroidUtilities.dp(18)),
+                    padding.left, padding.top, padding.right, padding.bottom);
+            containerView.setBackgroundDrawable(new LayerDrawable(new Drawable[]{shadowDrawable, glassEdge}));
             containerView.setPadding(backgroundPaddingLeft, (applyTopPadding ? AndroidUtilities.dp(8) : 0) + backgroundPaddingTop - 1, backgroundPaddingLeft, (applyBottomPadding ? AndroidUtilities.dp(8) : 0));
         }
         containerView.setVisibility(View.INVISIBLE);
