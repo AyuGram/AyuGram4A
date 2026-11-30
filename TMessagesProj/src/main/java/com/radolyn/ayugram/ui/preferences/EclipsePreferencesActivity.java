@@ -1,6 +1,7 @@
 package com.radolyn.ayugram.ui.preferences;
 
 import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 
@@ -10,10 +11,13 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.exteragram.messenger.preferences.BasePreferencesActivity;
 import com.radolyn.ayugram.AyuConfig;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.TextCheckCell;
+import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.RecyclerListView;
 
 /** The focused Eclipse privacy panel: ghost controls and deleted-message recovery only. */
@@ -24,8 +28,10 @@ public class EclipsePreferencesActivity extends BasePreferencesActivity {
     private int onlineStatusRow;
     private int uploadStatusRow;
     private int offlineAfterOnlineRow;
+    private int privacyFooterRow;
     private int deletedHeaderRow;
     private int saveDeletedRow;
+    private int deletedFooterRow;
 
     @Override
     protected void updateRowsId() {
@@ -36,8 +42,10 @@ public class EclipsePreferencesActivity extends BasePreferencesActivity {
         onlineStatusRow = newRow();
         uploadStatusRow = newRow();
         offlineAfterOnlineRow = newRow();
+        privacyFooterRow = newRow();
         deletedHeaderRow = newRow();
         saveDeletedRow = newRow();
+        deletedFooterRow = newRow();
     }
 
     @Override
@@ -50,10 +58,17 @@ public class EclipsePreferencesActivity extends BasePreferencesActivity {
         return new BaseListAdapter(context) {
             @Override
             public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position, boolean payload) {
-                if (position == privacyHeaderRow) {
-                    ((HeaderCell) holder.itemView).setText(LocaleController.getString(R.string.EclipsePrivacy));
-                } else if (position == deletedHeaderRow) {
-                    ((HeaderCell) holder.itemView).setText(LocaleController.getString(R.string.EclipseDeletedMessages));
+                if (position == privacyHeaderRow || position == deletedHeaderRow) {
+                    HeaderCell header = (HeaderCell) holder.itemView;
+                    header.setText(LocaleController.getString(position == privacyHeaderRow
+                            ? R.string.EclipsePrivacy : R.string.EclipseDeletedMessages));
+                    header.setTextSize(13);
+                    header.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+                    header.setTopMargin(12);
+                } else if (position == privacyFooterRow || position == deletedFooterRow) {
+                    TextInfoPrivacyCell footer = (TextInfoPrivacyCell) holder.itemView;
+                    footer.setText(LocaleController.getString(position == privacyFooterRow
+                            ? R.string.EclipsePrivacyHint : R.string.EclipseDeletedMessagesHint));
                 } else {
                     TextCheckCell cell = (TextCheckCell) holder.itemView;
                     if (position == ghostModeRow) {
@@ -69,12 +84,15 @@ public class EclipsePreferencesActivity extends BasePreferencesActivity {
                     } else if (position == saveDeletedRow) {
                         cell.setTextAndCheck(LocaleController.getString(R.string.EclipseSaveDeletedMessages), AyuConfig.saveDeletedMessages, false);
                     }
+                    applyInsetCard(cell, position);
                 }
             }
 
             @Override
             public int getItemViewType(int position) {
-                return position == privacyHeaderRow || position == deletedHeaderRow ? 3 : 5;
+                if (position == privacyHeaderRow || position == deletedHeaderRow) return 3;
+                if (position == privacyFooterRow || position == deletedFooterRow) return 8;
+                return 5;
             }
 
             @NonNull
@@ -83,15 +101,38 @@ public class EclipsePreferencesActivity extends BasePreferencesActivity {
                 View view;
                 if (viewType == 3) {
                     view = new HeaderCell(mContext);
-                    view.setBackgroundColor(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhite));
+                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+                } else if (viewType == 8) {
+                    view = new org.telegram.ui.Cells.TextInfoPrivacyCell(mContext);
+                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
                 } else {
                     view = new TextCheckCell(mContext);
-                    view.setBackgroundColor(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhite));
                 }
                 view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
                 return new RecyclerListView.Holder(view);
             }
         };
+    }
+
+    private void applyInsetCard(TextCheckCell cell, int position) {
+        int white = Theme.getColor(Theme.key_windowBackgroundWhite);
+        float radius = AndroidUtilities.dp(14);
+        float[] corners = new float[8];
+        if (position == ghostModeRow || position == saveDeletedRow) {
+            for (int i = 0; i < corners.length; i++) corners[i] = radius;
+        } else if (position == readReceiptsRow || position == onlineStatusRow || position == uploadStatusRow) {
+            corners[0] = corners[1] = corners[2] = corners[3] = radius;
+        } else if (position == offlineAfterOnlineRow) {
+            corners[4] = corners[5] = corners[6] = corners[7] = radius;
+        }
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(white);
+        background.setCornerRadii(corners);
+        cell.setBackground(background);
+
+        RecyclerView.LayoutParams params = (RecyclerView.LayoutParams) cell.getLayoutParams();
+        params.setMargins(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), 0);
+        cell.setLayoutParams(params);
     }
 
     @Override

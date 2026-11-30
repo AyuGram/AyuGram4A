@@ -8,6 +8,8 @@
     <string name="EclipseSendUploadStatus">Send upload progress</string>
     <string name="EclipseOfflineAfterOnline">Appear offline after going online</string>
     <string name="EclipseSaveDeletedMessages">Save deleted messages</string>
+    <string name="EclipsePrivacyHint">Control which activity signals are sent while ghost mode is enabled.</string>
+    <string name="EclipseDeletedMessagesHint">Keep a local archive of messages removed by other people.</string>
   <string name="AyuPreferences">EclipseGram</string>
   <string name="GhostEssentialsHeader">Ghost essentials</string>
   <string name="DontSendReadPackets">Don\'t read messages</string>

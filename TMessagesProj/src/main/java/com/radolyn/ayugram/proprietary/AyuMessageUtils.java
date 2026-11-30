@@ -8,7 +8,6 @@ import com.radolyn.ayugram.database.entities.AyuMessageBase;
 import com.radolyn.ayugram.messages.AyuSavePreferences;
 
 import org.telegram.messenger.FileLoader;
-import org.telegram.tgnet.AbstractSerializedData;
 import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLRPC;
 
@@ -199,7 +198,7 @@ public final class AyuMessageUtils {
         ArrayList<TLRPC.MessageEntity> result = new ArrayList<>();
         if (bytes == null) return result;
         try {
-            AbstractSerializedData data = new SerializedData(bytes);
+            SerializedData data = new SerializedData(bytes);
             if (data.readInt32(false) != VECTOR_MAGIC) return result;
             int count = Math.max(0, Math.min(1000, data.readInt32(false)));
             for (int i = 0; i < count; i++) {

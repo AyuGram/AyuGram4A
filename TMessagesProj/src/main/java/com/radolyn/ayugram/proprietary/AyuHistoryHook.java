@@ -13,6 +13,7 @@ import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 
 /** Loads locally archived deletions into the normal chat timeline. */
 public final class AyuHistoryHook {
@@ -38,7 +39,7 @@ public final class AyuHistoryHook {
                               int topicId, boolean secretChat) {
         if (messages == null || limit <= 0) return;
         long userId = UserConfig.getInstance(account).getClientUserId();
-        ArrayList<DeletedMessageFull> archived = AyuMessagesController.getInstance()
+        List<DeletedMessageFull> archived = AyuMessagesController.getInstance()
                 .getMessages(userId, dialogId, topicId, startId, endId, limit);
         if (archived == null || archived.isEmpty()) return;
 

@@ -88,18 +88,35 @@ android {
         localProperties.load(project.rootProject.file('API_KEYS').newDataInputStream())
     }
 
+    // API_KEYS is optional for local builds. Keep missing values valid so Gradle
+    // configuration does not pass null to buildConfigField/resValue.
+    def appId = localProperties.getProperty('APP_ID')?.trim()
+    if (!appId || !(appId ==~ /[0-9]+/)) {
+        appId = '0'
+    }
+
+    def appHash = localProperties.getProperty('APP_HASH')?.trim() ?: ''
+    if (!(appHash.startsWith('"') && appHash.endsWith('"'))) {
+        appHash = '"' + appHash.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    }
+
+    def mapsApiKey = localProperties.getProperty('MAPS_V2_API')?.trim() ?: ''
+    if (mapsApiKey.startsWith('"') && mapsApiKey.endsWith('"')) {
+        mapsApiKey = mapsApiKey.substring(1, mapsApiKey.length() - 1)
+    }
+
     defaultConfig {
         minSdkVersion 21
         targetSdkVersion 33
         versionName APP_VERSION_NAME
 
         // Obtain your own keys at: https://core.telegram.org/api/obtaining_api_id
-        buildConfigField 'int', 'APP_ID', localProperties.getProperty("APP_ID")
-        buildConfigField 'String', 'APP_HASH', localProperties.getProperty("APP_HASH")
+        buildConfigField 'int', 'APP_ID', appId
+        buildConfigField 'String', 'APP_HASH', appHash
         buildConfigField 'String', 'AYU_VERSION', '"' + new Date().format("yyyyMMdd") + '"'
 
         // Google Console: https://console.cloud.google.com/google/maps-apis/credentials
-        resValue 'string', 'MAPS_V2_API', localProperties.getProperty("MAPS_V2_API")
+        resValue 'string', 'MAPS_V2_API', mapsApiKey
 
         externalNativeBuild {
             cmake {
