@@ -23,7 +23,7 @@ public final class GlassSurfaceDrawable extends Drawable {
     private final RectF rect = new RectF();
     private final Path shape = new Path();
     private final float[] cornerRadii;
-    private final int fillColor;
+    private int fillColor;
     private final int edgeColor;
     private int alpha = 255;
     private ColorFilter colorFilter;
@@ -57,9 +57,9 @@ public final class GlassSurfaceDrawable extends Drawable {
                 }, new float[] {0f, 0.12f, 0.58f, 1f}, Shader.TileMode.CLAMP));
         edgePaint.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
                 new int[] {
-                        ColorUtils.setAlphaComponent(Color.WHITE, 0x50),
-                        ColorUtils.setAlphaComponent(edgeColor, 0x62),
-                        ColorUtils.setAlphaComponent(Color.WHITE, 0x25)
+                        ColorUtils.setAlphaComponent(Color.WHITE, Math.min(0x50, Color.alpha(edgeColor))),
+                        ColorUtils.setAlphaComponent(edgeColor, Math.min(0x48, Color.alpha(edgeColor))),
+                        ColorUtils.setAlphaComponent(Color.WHITE, Math.min(0x25, Color.alpha(edgeColor)))
                 }, null, Shader.TileMode.CLAMP));
     }
 
@@ -77,6 +77,12 @@ public final class GlassSurfaceDrawable extends Drawable {
         canvas.drawRect(rect, sheenPaint);
         canvas.restoreToCount(save);
         canvas.drawPath(shape, edgePaint);
+    }
+
+    public void setFillColor(int color) {
+        fillColor = color;
+        fillPaint.setColor(color);
+        invalidateSelf();
     }
 
     @Override

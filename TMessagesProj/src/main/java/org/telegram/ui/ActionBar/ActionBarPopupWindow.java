@@ -20,7 +20,6 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -43,6 +42,7 @@ import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.PopupSwipeBackLayout;
 
@@ -121,7 +121,7 @@ public class ActionBarPopupWindow extends PopupWindow {
 
         private int backgroundColor;
         protected Drawable backgroundDrawable;
-        private GradientDrawable glassBackgroundDrawable;
+        private GlassSurfaceDrawable glassBackgroundDrawable;
 
         private boolean fitItems;
         private final Theme.ResourcesProvider resourcesProvider;
@@ -147,12 +147,9 @@ public class ActionBarPopupWindow extends PopupWindow {
             super(context);
             this.resourcesProvider = resourcesProvider;
             if (resId != 0) {
-                // iOS-like menu material: translucent fill, generous continuous-looking corners,
-                // a fine highlight edge, and a small shadow. No backdrop blur is applied.
-                glassBackgroundDrawable = new GradientDrawable();
-                glassBackgroundDrawable.setColor(Color.WHITE);
-                glassBackgroundDrawable.setCornerRadius(AndroidUtilities.dp(20));
-                glassBackgroundDrawable.setStroke(AndroidUtilities.dp(1), 0x55ffffff);
+                // Reuse the common translucent glass material; menu contents keep their existing
+                // layout and the backdrop remains unblurred.
+                glassBackgroundDrawable = new GlassSurfaceDrawable(Color.WHITE, Color.WHITE, AndroidUtilities.dp(20));
                 backgroundDrawable = glassBackgroundDrawable;
                 int inset = AndroidUtilities.dp(10);
                 bgPaddings.set(inset, inset, inset, inset);
@@ -282,7 +279,7 @@ public class ActionBarPopupWindow extends PopupWindow {
             }
             backgroundColor = color;
             if (glassBackgroundDrawable != null) {
-                glassBackgroundDrawable.setColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8)));
+                glassBackgroundDrawable.setFillColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8)));
                 invalidate();
             } else {
                 backgroundDrawable.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY));

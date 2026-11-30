@@ -56,6 +56,7 @@ import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EllipsizeSpanAnimator;
 import org.telegram.ui.Components.FireworksEffect;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.SnowflakesEffect;
@@ -84,6 +85,7 @@ public class ActionBar extends FrameLayout {
     private View actionModeTop;
     private int actionModeColor;
     private int actionBarColor;
+    private GlassSurfaceDrawable actionBarGlassBackground;
     private boolean isMenuOffsetSuppressed;
     public ActionBarMenu menu;
     private ActionBarMenu actionMode;
@@ -978,8 +980,18 @@ public class ActionBar extends FrameLayout {
     public void setBackgroundColor(int color) {
         // Keep navigation bars translucent across both the default palette and custom themes.
         // This is a tinted glass surface, not a backdrop blur.
+        if (Color.alpha(color) == 0) {
+            super.setBackgroundColor(actionBarColor = color);
+            return;
+        }
         int glassColor = ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8));
-        super.setBackgroundColor(actionBarColor = glassColor);
+        actionBarColor = glassColor;
+        if (actionBarGlassBackground == null) {
+            actionBarGlassBackground = new GlassSurfaceDrawable(glassColor, Color.WHITE, 0f);
+        } else {
+            actionBarGlassBackground.setFillColor(glassColor);
+        }
+        super.setBackground(actionBarGlassBackground);
         if (backButtonImageView != null) {
             Drawable drawable = backButtonImageView.getDrawable();
             if (drawable instanceof MenuDrawable) {
