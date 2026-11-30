@@ -3450,13 +3450,9 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
 
         bottom += chatSearchExpandOffset;
         if (allowBlur) {
+            // Liquid-glass here is translucent tinted material, not a blurred screenshot.
             backgroundPaint.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelBackground), 0xb8));
-            if (SharedConfig.chatBlurEnabled() && sizeNotifierLayout != null) {
-                AndroidUtilities.rectTmp2.set(0, bottom, getWidth(), getHeight());
-                sizeNotifierLayout.drawBlurRect(canvas, getTop(), AndroidUtilities.rectTmp2, backgroundPaint, false);
-            } else {
-                canvas.drawRect(0, bottom, getWidth(), getHeight(), backgroundPaint);
-            }
+            canvas.drawRect(0, bottom, getWidth(), getHeight(), backgroundPaint);
         } else {
             canvas.drawRect(0, bottom, getWidth(), getHeight(), getThemedPaint(Theme.key_paint_chatComposeBackground));
         }
