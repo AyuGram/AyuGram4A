@@ -152,6 +152,8 @@ public class BottomSheet extends Dialog {
     protected Drawable shadowDrawable;
     protected int backgroundPaddingTop;
     protected int backgroundPaddingLeft;
+    private int backgroundPaddingRight;
+    private int backgroundPaddingBottom;
 
     private boolean applyTopPadding = true;
     private boolean applyBottomPadding = true;
@@ -956,6 +958,8 @@ public class BottomSheet extends Dialog {
         shadowDrawable.getPadding(padding);
         backgroundPaddingLeft = padding.left;
         backgroundPaddingTop = padding.top;
+        backgroundPaddingRight = padding.right;
+        backgroundPaddingBottom = padding.bottom;
 
         container = new ContainerView(getContext()) {
             @Override
@@ -1057,7 +1061,7 @@ public class BottomSheet extends Dialog {
             };
             Drawable glassEdge = new InsetDrawable(
                     new GlassSurfaceDrawable(Color.TRANSPARENT, Color.WHITE, AndroidUtilities.dp(18)),
-                    padding.left, padding.top, padding.right, padding.bottom);
+                    backgroundPaddingLeft, backgroundPaddingTop, backgroundPaddingRight, backgroundPaddingBottom);
             containerView.setBackgroundDrawable(new LayerDrawable(new Drawable[]{shadowDrawable, glassEdge}));
             containerView.setPadding(backgroundPaddingLeft, (applyTopPadding ? AndroidUtilities.dp(8) : 0) + backgroundPaddingTop - 1, backgroundPaddingLeft, (applyBottomPadding ? AndroidUtilities.dp(8) : 0));
         }
