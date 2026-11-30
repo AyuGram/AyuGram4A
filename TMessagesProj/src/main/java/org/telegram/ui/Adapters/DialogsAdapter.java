@@ -24,6 +24,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -62,6 +63,7 @@ import org.telegram.ui.Cells.UserCell;
 import org.telegram.ui.Components.BlurredRecyclerView;
 import org.telegram.ui.Components.CombinedDrawable;
 import org.telegram.ui.Components.FlickerLoadingView;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ListView.AdapterWithDiffUtils;
 import org.telegram.ui.Components.PullForegroundDrawable;
@@ -720,6 +722,11 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         }
     }
 
+    private boolean shouldUseGlassDialogCards() {
+        return !isOnlySelect && !isTransitionSupport && folderId == 0 &&
+                dialogsType == DialogsActivity.DIALOGS_TYPE_DEFAULT;
+    }
+
     @Override
     public void onBindViewHolder(RecyclerView.ViewHolder holder, int i) {
         switch (holder.getItemViewType()) {
@@ -792,8 +799,8 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                     cell.setChecked(selectedDialogs.contains(cell.getDialogId()), oldDialogId == cell.getDialogId());
                 } else {
                     DialogCell cell = (DialogCell) holder.itemView;
-                    cell.useSeparator = nextDialog != null;
-                    cell.fullSeparator = dialog.pinned && nextDialog != null && !nextDialog.pinned;
+                    cell.useSeparator = !shouldUseGlassDialogCards() && nextDialog != null;
+                    cell.fullSeparator = !shouldUseGlassDialogCards() && dialog.pinned && nextDialog != null && !nextDialog.pinned;
                     if (dialogsType == DialogsActivity.DIALOGS_TYPE_DEFAULT) {
                         if (AndroidUtilities.isTablet()) {
                             cell.setDialogSelected(dialog.id == openedDialogId);
@@ -938,6 +945,20 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                 }
                 break;
             }
+        }
+        if (holder.itemView instanceof DialogCell) {
+            RecyclerView.LayoutParams params = (RecyclerView.LayoutParams) holder.itemView.getLayoutParams();
+            if (shouldUseGlassDialogCards()) {
+                float radius = AndroidUtilities.dp(18);
+                holder.itemView.setBackground(new GlassSurfaceDrawable(
+                        ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 0xc6),
+                        ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_divider), 0x52), radius));
+                params.setMargins(AndroidUtilities.dp(12), AndroidUtilities.dp(3), AndroidUtilities.dp(12), AndroidUtilities.dp(3));
+            } else {
+                holder.itemView.setBackground(null);
+                params.setMargins(0, 0, 0, 0);
+            }
+            holder.itemView.setLayoutParams(params);
         }
         if (i >= dialogsCount + 1) {
             holder.itemView.setAlpha(1f);

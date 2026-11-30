@@ -3156,7 +3156,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             viewPage.listView.setAnimateEmptyView(true, RecyclerListView.EMPTY_VIEW_ANIMATION_TYPE_ALPHA);
             viewPage.listView.setClipToPadding(false);
             viewPage.listView.setPivotY(0);
-            if (initialDialogsType == DIALOGS_TYPE_BOT_REQUEST_PEER) {
+            if (initialDialogsType == DIALOGS_TYPE_BOT_REQUEST_PEER ||
+                    initialDialogsType == DIALOGS_TYPE_DEFAULT && folderId == 0) {
                 viewPage.listView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
             }
             viewPage.dialogsItemAnimator = new DialogsItemAnimator(viewPage.listView) {

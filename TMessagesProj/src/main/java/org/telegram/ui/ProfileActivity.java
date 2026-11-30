@@ -197,6 +197,7 @@ import org.telegram.ui.Components.IdenticonDrawable;
 import org.telegram.ui.Components.ImageUpdater;
 import org.telegram.ui.Components.InstantCameraView;
 import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.Premium.GiftPremiumBottomSheet;
@@ -8886,10 +8887,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (!joinsBelow) {
                 corners[4] = corners[5] = corners[6] = corners[7] = radius;
             }
-            GradientDrawable surface = new GradientDrawable();
-            surface.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_windowBackgroundWhite), 0xd8));
-            surface.setCornerRadii(corners);
-            surface.setStroke(AndroidUtilities.dp(1), ColorUtils.setAlphaComponent(getThemedColor(Theme.key_divider), 0x38));
+            GlassSurfaceDrawable surface = new GlassSurfaceDrawable(
+                    ColorUtils.setAlphaComponent(getThemedColor(Theme.key_windowBackgroundWhite), 0xd0),
+                    ColorUtils.setAlphaComponent(getThemedColor(Theme.key_divider), 0x58), corners);
             View itemView = holder.itemView;
             itemView.setBackground(surface);
             ViewGroup.LayoutParams current = itemView.getLayoutParams();

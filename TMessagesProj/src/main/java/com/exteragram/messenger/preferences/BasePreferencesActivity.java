@@ -13,7 +13,6 @@ package com.exteragram.messenger.preferences;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -42,6 +41,7 @@ import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SlideChooseView;
@@ -203,13 +203,10 @@ public abstract class BasePreferencesActivity extends BaseFragment {
                 corners[4] = corners[5] = corners[6] = corners[7] = radius;
             }
 
-            GradientDrawable card = new GradientDrawable();
-            // Keep the grouped row genuinely translucent so the grouped page surface remains visible.
-            card.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 0xc4));
-            card.setCornerRadii(corners);
-            card.setStroke(AndroidUtilities.dp(1), ColorUtils.setAlphaComponent(
-                    Theme.getColor(Theme.key_divider), 0x28));
-            view.setBackground(card);
+            // Shared blur-free surface: translucent fill, a soft specular sheen and a fine edge.
+            view.setBackground(new GlassSurfaceDrawable(
+                    ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 0xc4),
+                    ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_divider), 0x48), corners));
 
             RecyclerView.LayoutParams params = (RecyclerView.LayoutParams) view.getLayoutParams();
             params.setMargins(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), 0);
