@@ -762,6 +762,48 @@ public class ThemeColors {
         defaultColors[key_topics_unreadCounter] = 0xff4ecc5e;
         defaultColors[key_topics_unreadCounterMuted] = 0xff8b8d8f;
 
+        // Eclipse default appearance: iOS-style grouped surfaces and system blue.
+        // The translucent toolbar color lets scrolling content softly show through,
+        // while screens with Telegram's blur host get the full frosted-glass effect.
+        int iosBlue = 0xff007aff;
+        defaultColors[key_dialogSearchBackground] = 0xfff2f2f7;
+        defaultColors[key_dialogSearchHint] = 0xff8e8e93;
+        defaultColors[key_dialogSearchIcon] = 0xff8e8e93;
+        defaultColors[key_dialogFloatingButton] = iosBlue;
+        defaultColors[key_dialogTextLink] = iosBlue;
+        defaultColors[key_dialogTextBlue] = iosBlue;
+        defaultColors[key_dialogTextBlue2] = iosBlue;
+        defaultColors[key_dialogTextBlue4] = iosBlue;
+        defaultColors[key_dialogCheckboxSquareBackground] = iosBlue;
+        defaultColors[key_dialogRadioBackgroundChecked] = iosBlue;
+        defaultColors[key_windowBackgroundGray] = 0xfff2f2f7;
+        defaultColors[key_windowBackgroundWhiteGrayText] = 0xff8e8e93;
+        defaultColors[key_windowBackgroundWhiteGrayText2] = 0xff8e8e93;
+        defaultColors[key_windowBackgroundWhiteBlueText] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueText2] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueText3] = 0xff0066cc;
+        defaultColors[key_windowBackgroundWhiteBlueText4] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueText5] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueText6] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueText7] = 0xff0066cc;
+        defaultColors[key_windowBackgroundWhiteBlueButton] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueIcon] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueHeader] = iosBlue;
+        defaultColors[key_divider] = 0x4a3c3c43;
+        defaultColors[key_switchTrackChecked] = 0xff34c759;
+        defaultColors[key_switch2TrackChecked] = 0xff34c759;
+        defaultColors[key_actionBarDefault] = 0xeef7f7fa;
+        defaultColors[key_actionBarDefaultIcon] = iosBlue;
+        defaultColors[key_actionBarDefaultTitle] = 0xff1c1c1e;
+        defaultColors[key_actionBarDefaultSubtitle] = 0xff8e8e93;
+        defaultColors[key_actionBarDefaultSelector] = 0x1f007aff;
+        defaultColors[key_actionBarDefaultSearch] = 0xff1c1c1e;
+        defaultColors[key_actionBarDefaultSearchPlaceholder] = 0xff8e8e93;
+        defaultColors[key_actionBarTabActiveText] = iosBlue;
+        defaultColors[key_actionBarTabUnactiveText] = 0xff8e8e93;
+        defaultColors[key_actionBarTabLine] = iosBlue;
+        defaultColors[key_actionBarTabSelector] = 0x1f007aff;
+
         return defaultColors;
     }
 
