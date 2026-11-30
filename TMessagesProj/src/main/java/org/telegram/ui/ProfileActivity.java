@@ -2847,8 +2847,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         avatarDrawable.setProfile(true);
 
         fragmentView.setWillNotDraw(false);
+        fragmentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
         contentView = ((NestedFrameLayout) fragmentView);
-        contentView.needBlur = true;
+        contentView.needBlur = false;
         FrameLayout frameLayout = (FrameLayout) fragmentView;
 
         listView = new RecyclerListView(context) {
@@ -8864,6 +8865,42 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             mContext = context;
         }
 
+        private boolean isGlassProfileCardType(int type) {
+            return type == VIEW_TYPE_TEXT_DETAIL || type == VIEW_TYPE_TEXT_DETAIL_MULTILINE ||
+                    type == VIEW_TYPE_ABOUT_LINK || type == VIEW_TYPE_TEXT ||
+                    type == VIEW_TYPE_NOTIFICATIONS_CHECK || type == VIEW_TYPE_NOTIFICATIONS_CHECK_SIMPLE;
+        }
+
+        private void applyGlassProfileCard(RecyclerView.ViewHolder holder, int position) {
+            int type = holder.getItemViewType();
+            if (!isGlassProfileCardType(type)) {
+                return;
+            }
+            boolean joinsAbove = position > 0 && isGlassProfileCardType(getItemViewType(position - 1));
+            boolean joinsBelow = position + 1 < getItemCount() && isGlassProfileCardType(getItemViewType(position + 1));
+            float radius = AndroidUtilities.dp(16);
+            float[] corners = new float[8];
+            if (!joinsAbove) {
+                corners[0] = corners[1] = corners[2] = corners[3] = radius;
+            }
+            if (!joinsBelow) {
+                corners[4] = corners[5] = corners[6] = corners[7] = radius;
+            }
+            GradientDrawable surface = new GradientDrawable();
+            surface.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_windowBackgroundWhite), 0xd8));
+            surface.setCornerRadii(corners);
+            surface.setStroke(AndroidUtilities.dp(1), ColorUtils.setAlphaComponent(getThemedColor(Theme.key_divider), 0x38));
+            View itemView = holder.itemView;
+            itemView.setBackground(surface);
+            ViewGroup.LayoutParams current = itemView.getLayoutParams();
+            RecyclerView.LayoutParams params = current instanceof RecyclerView.LayoutParams
+                    ? (RecyclerView.LayoutParams) current
+                    : new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                            current == null ? ViewGroup.LayoutParams.WRAP_CONTENT : current.height);
+            params.setMargins(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), 0);
+            itemView.setLayoutParams(params);
+        }
+
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             View view;
@@ -9502,6 +9539,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     textCheckCell.setTextAndCheck(LocaleController.getString("Notifications", R.string.Notifications), !getMessagesController().isDialogMuted(getDialogId(), topicId), false);
                     break;
             }
+            applyGlassProfileCard(holder, position);
         }
 
         private CharSequence alsoUsernamesString(String originalUsername, ArrayList<TLRPC.TL_username> alsoUsernames, CharSequence fallback) {

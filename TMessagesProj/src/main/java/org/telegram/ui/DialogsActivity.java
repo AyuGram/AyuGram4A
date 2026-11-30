@@ -535,13 +535,24 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private class ContentView extends SizeNotifierFrameLayout {
 
         private final Paint actionBarSearchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glassPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint windowBackgroundPaint = new Paint();
         private int inputFieldHeight;
 
+        private void drawGlassRect(Canvas canvas, int left, int top, int right, int bottom, Paint tint) {
+            int color = tint.getColor();
+            glassPaint.setColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8)));
+            canvas.drawRect(left, top, right, bottom, glassPaint);
+        }
+
+        private void drawGlassCircle(Canvas canvas, float centerX, float centerY, float radius, Paint tint) {
+            int color = tint.getColor();
+            glassPaint.setColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8)));
+            canvas.drawCircle(centerX, centerY, radius, glassPaint);
+        }
+
         public ContentView(Context context) {
             super(context);
-            needBlur = true;
-            blurBehindViews.add(this);
         }
 
         private int startedTrackingPointerId;
@@ -698,7 +709,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     }
                 }
                 AndroidUtilities.rectTmp2.set(0, top, getMeasuredWidth(), top + actionBarHeight);
-                drawBlurRect(canvas, 0, AndroidUtilities.rectTmp2, searchAnimationProgress == 1f ? actionBarSearchPaint : actionBarDefaultPaint, true);
+                drawGlassRect(canvas, AndroidUtilities.rectTmp2.left, AndroidUtilities.rectTmp2.top, AndroidUtilities.rectTmp2.right, AndroidUtilities.rectTmp2.bottom, searchAnimationProgress == 1f ? actionBarSearchPaint : actionBarDefaultPaint);
                 if (searchAnimationProgress > 0 && searchAnimationProgress < 1f) {
                     actionBarSearchPaint.setColor(ColorUtils.blendARGB(Theme.getColor(folderId == 0 ? Theme.key_actionBarDefault : Theme.key_actionBarDefaultArchived), Theme.getColor(Theme.key_windowBackgroundWhite), searchAnimationProgress));
                     if (searchIsShowed || !searchWasFullyShowed) {
@@ -707,11 +718,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         float cX = getMeasuredWidth() - AndroidUtilities.dp(24);
                         int statusBarH = actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0;
                         float cY = statusBarH + (actionBar.getMeasuredHeight() - statusBarH) / 2f;
-                        drawBlurCircle(canvas, 0, cX, cY, getMeasuredWidth() * 1.3f * searchAnimationProgress, actionBarSearchPaint, true);
+                        drawGlassCircle(canvas, cX, cY, getMeasuredWidth() * 1.3f * searchAnimationProgress, actionBarSearchPaint);
                         canvas.restore();
                     } else {
                         AndroidUtilities.rectTmp2.set(0, top, getMeasuredWidth(), top + actionBarHeight);
-                        drawBlurRect(canvas, 0, AndroidUtilities.rectTmp2, actionBarSearchPaint, true);
+                        drawGlassRect(canvas, AndroidUtilities.rectTmp2.left, AndroidUtilities.rectTmp2.top, AndroidUtilities.rectTmp2.right, AndroidUtilities.rectTmp2.bottom, actionBarSearchPaint);
                     }
                     if (filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE) {
                         filterTabsView.setTranslationY(actionBarHeight - (actionBar.getHeight() + filterTabsView.getMeasuredHeight()));
@@ -737,10 +748,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 if (progressToActionMode > 0) {
                     actionBarSearchPaint.setColor(ColorUtils.blendARGB(Theme.getColor(folderId == 0 ? Theme.key_actionBarDefault : Theme.key_actionBarDefaultArchived), Theme.getColor(Theme.key_windowBackgroundWhite), progressToActionMode));
                     AndroidUtilities.rectTmp2.set(0, top, getMeasuredWidth(), top + actionBarHeight);
-                    drawBlurRect(canvas, 0, AndroidUtilities.rectTmp2, actionBarSearchPaint, true);
+                    drawGlassRect(canvas, AndroidUtilities.rectTmp2.left, AndroidUtilities.rectTmp2.top, AndroidUtilities.rectTmp2.right, AndroidUtilities.rectTmp2.bottom, actionBarSearchPaint);
                 } else {
                     AndroidUtilities.rectTmp2.set(0, top, getMeasuredWidth(), top + actionBarHeight);
-                    drawBlurRect(canvas, 0, AndroidUtilities.rectTmp2, actionBarDefaultPaint, true);
+                    drawGlassRect(canvas, AndroidUtilities.rectTmp2.left, AndroidUtilities.rectTmp2.top, AndroidUtilities.rectTmp2.right, AndroidUtilities.rectTmp2.bottom, actionBarDefaultPaint);
                 }
             }
             tabsYOffset = 0;
@@ -756,7 +767,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             updateContextViewPosition();
             super.dispatchDraw(canvas);
             if (whiteActionBar && searchAnimationProgress > 0 && searchAnimationProgress < 1f && searchTabsView != null) {
-                windowBackgroundPaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                windowBackgroundPaint.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 0xd8));
                 windowBackgroundPaint.setAlpha((int) (windowBackgroundPaint.getAlpha() * searchAnimationProgress));
                 canvas.drawRect(0, top + actionBarHeight, getMeasuredWidth(), top + actionBar.getMeasuredHeight() + searchTabsView.getMeasuredHeight(), windowBackgroundPaint);
             }
