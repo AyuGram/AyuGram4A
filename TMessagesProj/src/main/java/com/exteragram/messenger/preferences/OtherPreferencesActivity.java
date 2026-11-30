@@ -201,6 +201,7 @@ public class OtherPreferencesActivity extends BasePreferencesActivity {
                     }
                     break;
             }
+            super.onBindViewHolder(holder, position);
         }
 
         @Override

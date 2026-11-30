@@ -298,6 +298,7 @@ public class MainPreferencesActivity extends BasePreferencesActivity {
                     headerSettingsCell.setPadding(0, ActionBar.getCurrentActionBarHeight() + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0) - AndroidUtilities.dp(40), 0, 0);
                     break;
             }
+            super.onBindViewHolder(holder, position);
         }
 
         @Override

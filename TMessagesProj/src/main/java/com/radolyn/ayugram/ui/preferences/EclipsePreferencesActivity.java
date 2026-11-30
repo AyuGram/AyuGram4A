@@ -1,7 +1,6 @@
 package com.radolyn.ayugram.ui.preferences;
 
 import android.content.Context;
-import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 
@@ -11,7 +10,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.exteragram.messenger.preferences.BasePreferencesActivity;
 import com.radolyn.ayugram.AyuConfig;
 
-import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
@@ -84,7 +82,6 @@ public class EclipsePreferencesActivity extends BasePreferencesActivity {
                     } else if (position == saveDeletedRow) {
                         cell.setTextAndCheck(LocaleController.getString(R.string.EclipseSaveDeletedMessages), AyuConfig.saveDeletedMessages, false);
                     }
-                    applyInsetCard(cell, position);
                 }
             }
 
@@ -112,27 +109,6 @@ public class EclipsePreferencesActivity extends BasePreferencesActivity {
                 return new RecyclerListView.Holder(view);
             }
         };
-    }
-
-    private void applyInsetCard(TextCheckCell cell, int position) {
-        int white = Theme.getColor(Theme.key_windowBackgroundWhite);
-        float radius = AndroidUtilities.dp(14);
-        float[] corners = new float[8];
-        if (position == ghostModeRow || position == saveDeletedRow) {
-            for (int i = 0; i < corners.length; i++) corners[i] = radius;
-        } else if (position == readReceiptsRow || position == onlineStatusRow || position == uploadStatusRow) {
-            corners[0] = corners[1] = corners[2] = corners[3] = radius;
-        } else if (position == offlineAfterOnlineRow) {
-            corners[4] = corners[5] = corners[6] = corners[7] = radius;
-        }
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(white);
-        background.setCornerRadii(corners);
-        cell.setBackground(background);
-
-        RecyclerView.LayoutParams params = (RecyclerView.LayoutParams) cell.getLayoutParams();
-        params.setMargins(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), 0);
-        cell.setLayoutParams(params);
     }
 
     @Override
