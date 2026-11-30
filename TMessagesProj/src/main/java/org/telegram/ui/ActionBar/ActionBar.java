@@ -976,11 +976,14 @@ public class ActionBar extends FrameLayout {
 
     @Override
     public void setBackgroundColor(int color) {
-        super.setBackgroundColor(actionBarColor = color);
+        // Keep navigation bars translucent across both the default palette and custom themes.
+        // This is a tinted glass surface, not a backdrop blur.
+        int glassColor = ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xd8));
+        super.setBackgroundColor(actionBarColor = glassColor);
         if (backButtonImageView != null) {
             Drawable drawable = backButtonImageView.getDrawable();
             if (drawable instanceof MenuDrawable) {
-                ((MenuDrawable) drawable).setBackColor(color);
+                ((MenuDrawable) drawable).setBackColor(glassColor);
             }
         }
     }
