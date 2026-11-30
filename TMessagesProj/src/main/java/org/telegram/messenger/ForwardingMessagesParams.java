@@ -4,6 +4,8 @@ import android.text.TextUtils;
 import android.util.LongSparseArray;
 import android.util.SparseBooleanArray;
 
+import com.exteragram.messenger.ExteraConfig;
+
 import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
@@ -29,6 +31,8 @@ public class ForwardingMessagesParams {
         this.messages = messages;
         hasCaption = false;
         hasSenders = false;
+        hideForwardSendersName = !ExteraConfig.forwardAuthorship;
+        hideCaption = !ExteraConfig.forwardCaptions;
         isSecret = DialogObject.isEncryptedDialog(newDialogId);
         hasSpoilers = false;
         ArrayList<String> hiddenSendersName = new ArrayList<>();

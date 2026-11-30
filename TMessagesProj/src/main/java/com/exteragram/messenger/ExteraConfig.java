@@ -109,6 +109,8 @@ public class ExteraConfig {
     public static boolean showReportButton;
     public static boolean showHistoryButton;
     public static boolean addCommaAfterMention;
+    public static boolean forwardCaptions;
+    public static boolean forwardAuthorship;
 
     public static int sendPhotosQuality;
     public static boolean hideCameraTile;
@@ -241,6 +243,8 @@ public class ExteraConfig {
             showHistoryButton = preferences.getBoolean("showHistoryButton", false);
 
             addCommaAfterMention = preferences.getBoolean("addCommaAfterMention", true);
+            forwardCaptions = preferences.getBoolean("forwardCaptions", true);
+            forwardAuthorship = preferences.getBoolean("forwardAuthorship", true);
 
             sendPhotosQuality = preferences.getInt("sendPhotosQuality", 2);
             hidePhotoCounter = preferences.getBoolean("hidePhotoCounter", true);

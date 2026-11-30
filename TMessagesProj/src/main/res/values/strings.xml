@@ -1602,6 +1602,8 @@
     <string name="SortedByName">Sorted by name</string>
     <string name="SortedByLastSeen">Sorted by last seen time</string>
     <string name="SortDialogsByUnread">Sort unread chats to the top</string>
+    <string name="KeepCaptionsWhenForwarding">Keep captions when forwarding</string>
+    <string name="KeepOriginalAuthorWhenForwarding">Keep original author when forwarding</string>
     <string name="AddContactByPhone">Add %1$s</string>
     <string name="PhoneNumberSearch">Phone number</string>
     <string name="NoContactsYet">You have no contacts on Telegram yet</string>
