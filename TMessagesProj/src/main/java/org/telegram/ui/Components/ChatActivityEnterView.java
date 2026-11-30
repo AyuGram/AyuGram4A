@@ -1919,7 +1919,8 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
         };
         frameLayout.setClipChildren(false);
         GradientDrawable glassInputBackground = new GradientDrawable();
-        glassInputBackground.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelBackground), 0xe8));
+        // A visibly translucent tint is required here; the previous 0xe8 alpha read as a solid fill.
+        glassInputBackground.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelBackground), 0xc0));
         glassInputBackground.setCornerRadius(AndroidUtilities.dp(25));
         glassInputBackground.setStroke(AndroidUtilities.dp(1), ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelIcons), 0x28));
         frameLayout.setBackground(glassInputBackground);
@@ -3449,7 +3450,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
 
         bottom += chatSearchExpandOffset;
         if (allowBlur) {
-            backgroundPaint.setColor(getThemedColor(Theme.key_chat_messagePanelBackground));
+            backgroundPaint.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelBackground), 0xb8));
             if (SharedConfig.chatBlurEnabled() && sizeNotifierLayout != null) {
                 AndroidUtilities.rectTmp2.set(0, bottom, getWidth(), getHeight());
                 sizeNotifierLayout.drawBlurRect(canvas, getTop(), AndroidUtilities.rectTmp2, backgroundPaint, false);

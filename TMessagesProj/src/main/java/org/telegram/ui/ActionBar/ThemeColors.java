@@ -766,7 +766,7 @@ public class ThemeColors {
         // The translucent toolbar color lets scrolling content softly show through,
         // while screens with Telegram's blur host get the full frosted-glass effect.
         int iosBlue = 0xff007aff;
-        defaultColors[key_dialogBackground] = 0xf8ffffff;
+        defaultColors[key_dialogBackground] = 0xe0ffffff;
         defaultColors[key_dialogBackgroundGray] = 0xfff2f2f7;
         defaultColors[key_dialogGrayLine] = 0x3a3c3c43;
         defaultColors[key_dialogButton] = iosBlue;
@@ -811,12 +811,13 @@ public class ThemeColors {
         defaultColors[key_chat_outSentClockSelected] = iosBlue;
         defaultColors[key_chat_messageLinkIn] = iosBlue;
         defaultColors[key_chat_messageLinkOut] = iosBlue;
-        defaultColors[key_chat_messagePanelBackground] = 0xfff2f2f7;
+        // Translucent iOS system material for the composer and chat controls.
+        defaultColors[key_chat_messagePanelBackground] = 0xb8f2f2f7;
         defaultColors[key_chat_messagePanelText] = 0xff1c1c1e;
         defaultColors[key_chat_messagePanelHint] = 0xff8e8e93;
         defaultColors[key_chat_messagePanelIcons] = iosBlue;
         defaultColors[key_chat_messagePanelCursor] = iosBlue;
-        defaultColors[key_actionBarDefault] = 0xeef7f7fa;
+        defaultColors[key_actionBarDefault] = 0xd0f7f7fa;
         defaultColors[key_actionBarDefaultIcon] = iosBlue;
         defaultColors[key_actionBarDefaultTitle] = 0xff1c1c1e;
         defaultColors[key_actionBarDefaultSubtitle] = 0xff8e8e93;
@@ -824,7 +825,7 @@ public class ThemeColors {
         defaultColors[key_actionBarDefaultSearch] = 0xff1c1c1e;
         defaultColors[key_actionBarDefaultSearchPlaceholder] = 0xff8e8e93;
         defaultColors[key_actionBarDefaultSubmenuItemIcon] = iosBlue;
-        defaultColors[key_actionBarDefaultSubmenuBackground] = 0xf5f7f7fa;
+        defaultColors[key_actionBarDefaultSubmenuBackground] = 0xd8f7f7fa;
         defaultColors[key_actionBarDefaultSubmenuSeparator] = 0x2a3c3c43;
         defaultColors[key_actionBarTabActiveText] = iosBlue;
         defaultColors[key_actionBarTabUnactiveText] = 0xff8e8e93;

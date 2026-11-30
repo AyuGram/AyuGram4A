@@ -204,7 +204,8 @@ public abstract class BasePreferencesActivity extends BaseFragment {
             }
 
             GradientDrawable card = new GradientDrawable();
-            card.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 0xf8));
+            // Keep the grouped row genuinely translucent so the grouped page surface remains visible.
+            card.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 0xc4));
             card.setCornerRadii(corners);
             card.setStroke(AndroidUtilities.dp(1), ColorUtils.setAlphaComponent(
                     Theme.getColor(Theme.key_divider), 0x28));
