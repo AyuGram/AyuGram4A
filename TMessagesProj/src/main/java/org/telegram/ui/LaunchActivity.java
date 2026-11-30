@@ -343,7 +343,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 ? new float[]{radius, radius, 0, 0, 0, 0, radius, radius}
                 : new float[]{0, 0, radius, radius, radius, radius, 0, 0};
         GradientDrawable surface = new GradientDrawable();
-        surface.setColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xe8)));
+        surface.setColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8)));
         surface.setCornerRadii(corners);
         surface.setStroke(AndroidUtilities.dp(1), 0x38ffffff);
         sideMenuContainer.setBackground(surface);

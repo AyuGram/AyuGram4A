@@ -282,7 +282,7 @@ public class ActionBarPopupWindow extends PopupWindow {
             }
             backgroundColor = color;
             if (glassBackgroundDrawable != null) {
-                glassBackgroundDrawable.setColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xe6)));
+                glassBackgroundDrawable.setColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8)));
                 invalidate();
             } else {
                 backgroundDrawable.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY));

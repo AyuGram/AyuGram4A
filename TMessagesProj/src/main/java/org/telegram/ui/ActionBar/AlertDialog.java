@@ -276,7 +276,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         // Use translucent glass material rather than backdrop blur for standard alerts.
         blurredNativeBackground = false;
         backgroundColor = ColorUtils.setAlphaComponent(getThemedColor(Theme.key_dialogBackground),
-                Math.min(Color.alpha(getThemedColor(Theme.key_dialogBackground)), 0xe6));
+                Math.min(Color.alpha(getThemedColor(Theme.key_dialogBackground)), 0xc8));
         final boolean isDark = AndroidUtilities.computePerceivedBrightness(backgroundColor) < 0.721f;
         blurredBackground = false;
 
@@ -1142,7 +1142,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     }
 
     public void setBackgroundColor(int color) {
-        backgroundColor = ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xe6));
+        backgroundColor = ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8));
         if (shadowDrawable != null) {
             shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
         }

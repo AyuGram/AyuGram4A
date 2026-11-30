@@ -1210,7 +1210,7 @@ public class BottomSheet extends Dialog {
     }
 
     private int glassBackgroundColor(int color) {
-        return ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xe6));
+        return ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8));
     }
 
     public void setBackgroundColor(int color) {
