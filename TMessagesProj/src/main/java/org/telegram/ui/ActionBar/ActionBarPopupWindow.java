@@ -35,12 +35,14 @@ import android.widget.ScrollView;
 
 import androidx.annotation.Keep;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.PopupSwipeBackLayout;
 
@@ -117,8 +119,9 @@ public class ActionBarPopupWindow extends PopupWindow {
         private ScrollView scrollView;
         protected LinearLayout linearLayout;
 
-        private int backgroundColor = Color.WHITE;
+        private int backgroundColor;
         protected Drawable backgroundDrawable;
+        private GlassSurfaceDrawable glassBackgroundDrawable;
 
         private boolean fitItems;
         private final Theme.ResourcesProvider resourcesProvider;
@@ -144,11 +147,16 @@ public class ActionBarPopupWindow extends PopupWindow {
             super(context);
             this.resourcesProvider = resourcesProvider;
             if (resId != 0) {
-                backgroundDrawable = getResources().getDrawable(resId).mutate();
-                setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+                // Reuse the common translucent glass material; menu contents keep their existing
+                // layout and the backdrop remains unblurred.
+                glassBackgroundDrawable = new GlassSurfaceDrawable(Color.WHITE, Color.WHITE, AndroidUtilities.dp(20));
+                backgroundDrawable = glassBackgroundDrawable;
+                int inset = AndroidUtilities.dp(10);
+                bgPaddings.set(inset, inset, inset, inset);
+                setPadding(inset, inset, inset, inset);
+                setElevation(AndroidUtilities.dp(12));
             }
             if (backgroundDrawable != null) {
-                backgroundDrawable.getPadding(bgPaddings);
                 setBackgroundColor(getThemedColor(Theme.key_actionBarDefaultSubmenuBackground));
             }
 
@@ -266,8 +274,15 @@ public class ActionBarPopupWindow extends PopupWindow {
         }
 
         public void setBackgroundColor(int color) {
-            if (backgroundColor != color && backgroundDrawable != null) {
-                backgroundDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor = color, PorterDuff.Mode.MULTIPLY));
+            if (backgroundDrawable == null) {
+                return;
+            }
+            backgroundColor = color;
+            if (glassBackgroundDrawable != null) {
+                glassBackgroundDrawable.setFillColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8)));
+                invalidate();
+            } else {
+                backgroundDrawable.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY));
             }
         }
 
@@ -341,6 +356,7 @@ public class ActionBarPopupWindow extends PopupWindow {
 
         public void setBackgroundDrawable(Drawable drawable) {
             backgroundColor = Color.WHITE;
+            glassBackgroundDrawable = null;
             backgroundDrawable = drawable;
             if (backgroundDrawable != null) {
                 backgroundDrawable.getPadding(bgPaddings);

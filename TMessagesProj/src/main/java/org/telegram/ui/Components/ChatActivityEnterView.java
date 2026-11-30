@@ -37,6 +37,7 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -1830,8 +1831,8 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
     public ChatActivityEnterView(Activity context, SizeNotifierFrameLayout parent, ChatActivity fragment, final boolean isChat, Theme.ResourcesProvider resourcesProvider) {
         super(context, fragment == null ? null : fragment.contentView);
         this.resourcesProvider = resourcesProvider;
-        this.backgroundColor = getThemedColor(Theme.key_chat_messagePanelBackground);
-        this.drawBlur = false;
+        this.backgroundColor = ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelBackground), 0xe8);
+        this.drawBlur = true;
         this.isChat = isChat;
 
         smoothKeyboard = isChat && !AndroidUtilities.isInMultiwindow && (fragment == null || !fragment.isInBubbleMode());
@@ -1917,6 +1918,12 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
             }
         };
         frameLayout.setClipChildren(false);
+        GradientDrawable glassInputBackground = new GradientDrawable();
+        // A visibly translucent tint is required here; the previous 0xe8 alpha read as a solid fill.
+        glassInputBackground.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelBackground), 0xc0));
+        glassInputBackground.setCornerRadius(AndroidUtilities.dp(25));
+        glassInputBackground.setStroke(AndroidUtilities.dp(1), ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelIcons), 0x28));
+        frameLayout.setBackground(glassInputBackground);
         textFieldContainer.addView(frameLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM, 0, 0, 48, 0));
 
         if (!ExteraConfig.useSolarIcons) {
@@ -3443,13 +3450,9 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
 
         bottom += chatSearchExpandOffset;
         if (allowBlur) {
-            backgroundPaint.setColor(getThemedColor(Theme.key_chat_messagePanelBackground));
-            if (SharedConfig.chatBlurEnabled() && sizeNotifierLayout != null) {
-                AndroidUtilities.rectTmp2.set(0, bottom, getWidth(), getHeight());
-                sizeNotifierLayout.drawBlurRect(canvas, getTop(), AndroidUtilities.rectTmp2, backgroundPaint, false);
-            } else {
-                canvas.drawRect(0, bottom, getWidth(), getHeight(), backgroundPaint);
-            }
+            // Liquid-glass here is translucent tinted material, not a blurred screenshot.
+            backgroundPaint.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelBackground), 0xb8));
+            canvas.drawRect(0, bottom, getWidth(), getHeight(), backgroundPaint);
         } else {
             canvas.drawRect(0, bottom, getWidth(), getHeight(), getThemedPaint(Theme.key_paint_chatComposeBackground));
         }

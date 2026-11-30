@@ -41,6 +41,7 @@ import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SlideChooseView;
@@ -171,6 +172,49 @@ public abstract class BasePreferencesActivity extends BaseFragment {
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
             onBindViewHolder(holder, position, payload.equals(holder.getPayload()));
+            applyLiquidGlassStyle(holder, position);
+        }
+
+        private void applyLiquidGlassStyle(RecyclerView.ViewHolder holder, int position) {
+            int type = holder.getItemViewType();
+            View view = holder.itemView;
+            if (type == 3 && view instanceof HeaderCell) {
+                HeaderCell header = (HeaderCell) view;
+                header.setTextSize(13);
+                header.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+                header.setTopMargin(12);
+                header.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+                return;
+            }
+            if (type == 4 && view instanceof HeaderSettingsCell) {
+                view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+                return;
+            }
+            if (!isGlassCardRow(type)) return;
+
+            boolean joinsAbove = position > 0 && isGlassCardRow(getItemViewType(position - 1));
+            boolean joinsBelow = position + 1 < getItemCount() && isGlassCardRow(getItemViewType(position + 1));
+            float radius = AndroidUtilities.dp(14);
+            float[] corners = new float[8];
+            if (!joinsAbove) {
+                corners[0] = corners[1] = corners[2] = corners[3] = radius;
+            }
+            if (!joinsBelow) {
+                corners[4] = corners[5] = corners[6] = corners[7] = radius;
+            }
+
+            // Shared blur-free surface: translucent fill, a soft specular sheen and a fine edge.
+            view.setBackground(new GlassSurfaceDrawable(
+                    ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 0xc4),
+                    ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_divider), 0x48), corners));
+
+            RecyclerView.LayoutParams params = (RecyclerView.LayoutParams) view.getLayoutParams();
+            params.setMargins(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), 0);
+            view.setLayoutParams(params);
+        }
+
+        private boolean isGlassCardRow(int type) {
+            return type == 2 || type == 5 || type == 7 || type == 13 || type == 18 || type == 19;
         }
 
         @NonNull

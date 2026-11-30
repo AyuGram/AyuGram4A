@@ -571,10 +571,7 @@ public class UserConfig extends BaseController {
     }
 
     public boolean isPremium() {
-        if (currentUser == null) {
-            return AyuConfig.localPremium;
-        }
-        return AyuConfig.localPremium || currentUser.premium;
+        return currentUser != null && currentUser.premium;
     }
 
     public Long getEmojiStatus() {

@@ -18,6 +18,7 @@ import android.content.DialogInterface;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -27,6 +28,8 @@ import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.RoundRectShape;
@@ -62,6 +65,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.EffectsTextView;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.LineProgressView;
 import org.telegram.ui.Components.LinkSpanDrawable;
@@ -149,6 +153,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     private boolean checkFocusable = true;
 
     private Drawable shadowDrawable;
+    private GlassSurfaceDrawable glassOverlayDrawable;
     private Rect backgroundPaddings;
 
     private float blurOpacity;
@@ -272,10 +277,12 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         super(context, R.style.TransparentDialog);
         this.resourcesProvider = resourcesProvider;
 
-        blurredNativeBackground = supportsNativeBlur() && progressViewStyle == ALERT_TYPE_MESSAGE;
-        backgroundColor = getThemedColor(Theme.key_dialogBackground);
+        // Use translucent glass material rather than backdrop blur for standard alerts.
+        blurredNativeBackground = false;
+        backgroundColor = ColorUtils.setAlphaComponent(getThemedColor(Theme.key_dialogBackground),
+                Math.min(Color.alpha(getThemedColor(Theme.key_dialogBackground)), 0xc8));
         final boolean isDark = AndroidUtilities.computePerceivedBrightness(backgroundColor) < 0.721f;
-        blurredBackground = blurredNativeBackground || !supportsNativeBlur() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH && isDark;
+        blurredBackground = false;
 
         backgroundPaddings = new Rect();
         if (progressStyle != ALERT_TYPE_SPINNER || blurredBackground) {
@@ -283,9 +290,19 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             blurOpacity = progressStyle == ALERT_TYPE_SPINNER ? 0.55f : (isDark ? 0.80f : 0.985f);
             shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
             shadowDrawable.getPadding(backgroundPaddings);
+            glassOverlayDrawable = new GlassSurfaceDrawable(Color.TRANSPARENT, Color.WHITE, AndroidUtilities.dp(20));
         }
 
         progressViewStyle = progressStyle;
+    }
+
+    private void drawGlassOverlay(Canvas canvas, int width, int height) {
+        if (glassOverlayDrawable == null || backgroundPaddings == null) {
+            return;
+        }
+        glassOverlayDrawable.setBounds(backgroundPaddings.left, backgroundPaddings.top,
+                width - backgroundPaddings.right, height - backgroundPaddings.bottom);
+        glassOverlayDrawable.draw(canvas);
     }
 
     @Override
@@ -561,9 +578,11 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                         canvas.save();
                         canvas.clipRect(0, clipTop, getMeasuredWidth(), getMeasuredHeight());
                         shadowDrawable.draw(canvas);
+                        drawGlassOverlay(canvas, getMeasuredWidth(), getMeasuredHeight());
                         canvas.restore();
                     } else {
                         shadowDrawable.draw(canvas);
+                        drawGlassOverlay(canvas, getMeasuredWidth(), getMeasuredHeight());
                     }
                 }
                 super.dispatchDraw(canvas);
@@ -586,7 +605,10 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             } else {
                 containerView.setBackgroundDrawable(null);
                 containerView.setPadding(0, 0, 0, 0);
-                containerView.setBackgroundDrawable(shadowDrawable);
+                Drawable glassEdge = new InsetDrawable(glassOverlayDrawable,
+                        backgroundPaddings.left, backgroundPaddings.top,
+                        backgroundPaddings.right, backgroundPaddings.bottom);
+                containerView.setBackgroundDrawable(new LayerDrawable(new Drawable[]{shadowDrawable, glassEdge}));
                 drawBackground = false;
             }
         }
@@ -1139,7 +1161,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     }
 
     public void setBackgroundColor(int color) {
-        backgroundColor = color;
+        backgroundColor = ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8));
         if (shadowDrawable != null) {
             shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
         }

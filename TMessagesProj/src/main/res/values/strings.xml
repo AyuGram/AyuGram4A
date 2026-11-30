@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="AppName">Telegram</string>
+    <string name="AppName">EclipseGram</string>
     <string name="AppNameBeta">Telegram Beta</string>
     <string name="LanguageName">English</string>
     <string name="English">English</string>
@@ -1601,6 +1601,9 @@
     <string name="UpdateContactsMessage">Telegram has detected many unsynced contacts, would you like to sync them now? Choose \'OK\' if you\'re using your own device, SIM card and Google account.</string>
     <string name="SortedByName">Sorted by name</string>
     <string name="SortedByLastSeen">Sorted by last seen time</string>
+    <string name="SortDialogsByUnread">Sort unread chats to the top</string>
+    <string name="KeepCaptionsWhenForwarding">Keep captions when forwarding</string>
+    <string name="KeepOriginalAuthorWhenForwarding">Keep original author when forwarding</string>
     <string name="AddContactByPhone">Add %1$s</string>
     <string name="PhoneNumberSearch">Phone number</string>
     <string name="NoContactsYet">You have no contacts on Telegram yet</string>

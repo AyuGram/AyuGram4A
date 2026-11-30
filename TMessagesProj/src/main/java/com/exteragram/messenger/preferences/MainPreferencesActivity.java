@@ -22,6 +22,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -126,7 +127,7 @@ public class MainPreferencesActivity extends BasePreferencesActivity {
 
             @Override
             protected void onDraw(Canvas canvas) {
-                paint.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                paint.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 0xc8));
                 int h = getMeasuredHeight() - AndroidUtilities.dp(3);
                 canvas.drawRect(0, 0, getMeasuredWidth(), h, paint);
                 parentLayout.drawHeaderShadow(canvas, h);
@@ -298,6 +299,7 @@ public class MainPreferencesActivity extends BasePreferencesActivity {
                     headerSettingsCell.setPadding(0, ActionBar.getCurrentActionBarHeight() + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0) - AndroidUtilities.dp(40), 0, 0);
                     break;
             }
+            super.onBindViewHolder(holder, position);
         }
 
         @Override

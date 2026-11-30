@@ -93,6 +93,7 @@ public class ExteraConfig {
 
     public static int doubleTapSeekDuration;
     public static int bottomButton;
+    public static boolean sortDialogsByUnread;
     public static boolean hideKeyboardOnScroll;
     public static boolean permissionsShortcut;
     public static boolean administratorsShortcut;
@@ -108,6 +109,8 @@ public class ExteraConfig {
     public static boolean showReportButton;
     public static boolean showHistoryButton;
     public static boolean addCommaAfterMention;
+    public static boolean forwardCaptions;
+    public static boolean forwardAuthorship;
 
     public static int sendPhotosQuality;
     public static boolean hideCameraTile;
@@ -178,10 +181,10 @@ public class ExteraConfig {
             disableUnarchiveSwipe = preferences.getBoolean("disableUnarchiveSwipe", true);
 
             // Appearance
-            avatarCorners = preferences.getFloat("avatarCorners", 30.0f);
+            avatarCorners = 28.0f; // Circular iOS-style avatars.
             hideActionBarStatus = preferences.getBoolean("hideActionBarStatus", false);
             hideAllChats = preferences.getBoolean("hideAllChats", false);
-            centerTitle = preferences.getBoolean("centerTitle", false);
+            centerTitle = true; // Eclipse's iOS-inspired action bar is centered by default.
             tabCounter = preferences.getBoolean("tabCounter", true);
             tabIcons = preferences.getInt("tabIcons", 1);
             tabStyle = preferences.getInt("tabStyle", 4);
@@ -194,7 +197,7 @@ public class ExteraConfig {
             forceSnow = preferences.getBoolean("forceSnow", false);
             useSystemFonts = preferences.getBoolean("useSystemFonts", true);
             newSwitchStyle = preferences.getBoolean("newSwitchStyle", true);
-            disableDividers = preferences.getBoolean("disableDividers", false);
+            disableDividers = true; // Match the cleaner, separator-light Cherrygram/iOS presentation.
             useLNavigation = preferences.getBoolean("useLNavigation", false);
 
             eventType = preferences.getInt("eventType", 0);
@@ -223,6 +226,7 @@ public class ExteraConfig {
             doubleTapActionOutOwner = preferences.getInt("doubleTapActionOutOwner", 1);
 
             bottomButton = preferences.getInt("bottomButton", 2);
+            sortDialogsByUnread = preferences.getBoolean("sortDialogsByUnread", false);
             hideKeyboardOnScroll = preferences.getBoolean("hideKeyboardOnScroll", true);
             permissionsShortcut = preferences.getBoolean("permissionsShortcut", false);
             administratorsShortcut = preferences.getBoolean("administratorsShortcut", false);
@@ -239,6 +243,8 @@ public class ExteraConfig {
             showHistoryButton = preferences.getBoolean("showHistoryButton", false);
 
             addCommaAfterMention = preferences.getBoolean("addCommaAfterMention", true);
+            forwardCaptions = preferences.getBoolean("forwardCaptions", true);
+            forwardAuthorship = preferences.getBoolean("forwardAuthorship", true);
 
             sendPhotosQuality = preferences.getInt("sendPhotosQuality", 2);
             hidePhotoCounter = preferences.getBoolean("hidePhotoCounter", true);

@@ -12,13 +12,18 @@
 package com.exteragram.messenger.utils;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.OvalShape;
 import android.graphics.drawable.shapes.RoundRectShape;
 
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
 
 import com.exteragram.messenger.ExteraConfig;
 
@@ -26,6 +31,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.CombinedDrawable;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 
 import java.util.Objects;
 
@@ -36,10 +42,17 @@ public class CanvasUtils {
     }
 
     public static Drawable createFabBackground(boolean altColor) {
-        int r = AndroidUtilities.dp(ExteraConfig.squareFab ? 16 : 100);
-        int c = Theme.getColor(altColor ? Theme.key_dialogFloatingButton : Theme.key_chats_actionBackground);
-        int pc = Theme.getColor(altColor ? Theme.key_dialogFloatingButtonPressed : Theme.key_chats_actionPressedBackground);
-        return Theme.createSimpleSelectorRoundRectDrawable(r, c, pc);
+        int radius = AndroidUtilities.dp(ExteraConfig.squareFab ? 16 : 100);
+        int fillColor = Theme.getColor(altColor ? Theme.key_dialogFloatingButton : Theme.key_chats_actionBackground);
+        int pressedColor = Theme.getColor(altColor ? Theme.key_dialogFloatingButtonPressed : Theme.key_chats_actionPressedBackground);
+        GlassSurfaceDrawable surface = new GlassSurfaceDrawable(
+                ColorUtils.setAlphaComponent(fillColor, 0xe8),
+                ColorUtils.setAlphaComponent(Color.WHITE, 0x86), radius);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        mask.setCornerRadius(radius);
+        int rippleColor = ColorUtils.setAlphaComponent(pressedColor, 0x72);
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), surface, mask);
     }
 
     public static CombinedDrawable createCircleDrawableWithIcon(Context context, int iconRes, int size) {

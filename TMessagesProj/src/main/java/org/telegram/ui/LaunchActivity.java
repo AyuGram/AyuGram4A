@@ -31,6 +31,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -88,7 +89,6 @@ import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.ExteraResources;
 import com.exteragram.messenger.utils.ChatUtils;
 import com.exteragram.messenger.utils.MonetUtils;
-import com.exteragram.messenger.preferences.MainPreferencesActivity;
 import com.exteragram.messenger.utils.UpdaterUtils;
 import com.google.android.gms.common.api.Status;
 import com.google.firebase.appindexing.Action;
@@ -333,6 +333,27 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     public static LaunchActivity instance;
 
+    private void updateGlassDrawerSurface() {
+        if (sideMenuContainer == null) {
+            return;
+        }
+        int color = Theme.getColor(Theme.key_chats_menuBackground);
+        float radius = AndroidUtilities.dp(28);
+        float[] corners = LocaleController.isRTL
+                ? new float[]{radius, radius, 0, 0, 0, 0, radius, radius}
+                : new float[]{0, 0, radius, radius, radius, radius, 0, 0};
+        GradientDrawable surface = new GradientDrawable();
+        surface.setColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8)));
+        surface.setCornerRadii(corners);
+        surface.setStroke(AndroidUtilities.dp(1), 0x38ffffff);
+        sideMenuContainer.setBackground(surface);
+        sideMenuContainer.setClipToOutline(true);
+        sideMenuContainer.setElevation(AndroidUtilities.dp(12));
+        if (sideMenu != null) {
+            sideMenu.setBackgroundColor(Color.TRANSPARENT);
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         if (BuildVars.DEBUG_VERSION) {
@@ -488,13 +509,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         };
         itemAnimator = new SideMenultItemAnimator(sideMenu);
         sideMenu.setItemAnimator(itemAnimator);
-        sideMenu.setBackgroundColor(Theme.getColor(Theme.key_chats_menuBackground));
-        sideMenuContainer.setBackgroundColor(Theme.getColor(Theme.key_chats_menuBackground));
+        sideMenu.setBackgroundColor(Color.TRANSPARENT);
         sideMenu.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.VERTICAL, false));
         sideMenu.setAllowItemsInteractionDuringAnimation(false);
         sideMenu.setAdapter(drawerLayoutAdapter = new DrawerLayoutAdapter(this, itemAnimator, drawerLayoutContainer));
         drawerLayoutAdapter.setOnPremiumDrawableClick(e -> showSelectStatusDialog());
         sideMenuContainer.addView(sideMenu, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        updateGlassDrawerSurface();
         drawerLayoutContainer.setDrawerLayout(sideMenuContainer, sideMenu);
         FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) sideMenuContainer.getLayoutParams();
         Point screenSize = AndroidUtilities.getRealScreenSize();
@@ -2997,7 +3018,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 } else if (open_settings == 6) {
                     fragment = new EditWidgetActivity(open_widget_edit_type, open_widget_edit);
                 } else if (open_settings == 7) {
-                    fragment = new MainPreferencesActivity();
+                    fragment = new com.radolyn.ayugram.ui.preferences.EclipsePreferencesActivity();
                 } else {
                     fragment = null;
                 }
@@ -6098,10 +6119,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             Boolean nightTheme = (Boolean) args[0];
             if (!nightTheme) {
                 if (sideMenu != null) {
-                    if (sideMenuContainer != null) {
-                        sideMenuContainer.setBackgroundColor(Theme.getColor(Theme.key_chats_menuBackground));
-                    }
-                    sideMenu.setBackgroundColor(Theme.getColor(Theme.key_chats_menuBackground));
+                    updateGlassDrawerSurface();
                     sideMenu.setGlowColor(Theme.getColor(Theme.key_chats_menuBackground));
                     sideMenu.setListSelectorColor(Theme.getColor(Theme.key_listSelector));
                     sideMenu.getAdapter().notifyDataSetChanged();

@@ -34,7 +34,7 @@ public class ActionBarMenuSubItem extends FrameLayout {
     boolean top;
     boolean bottom;
 
-    private int itemHeight = 48;
+    private int itemHeight = 50;
     private final Theme.ResourcesProvider resourcesProvider;
     Runnable openSwipeBackLayout;
 
@@ -258,7 +258,7 @@ public class ActionBarMenuSubItem extends FrameLayout {
     }
 
     void updateBackground() {
-        setBackground(Theme.createRadSelectorDrawable(selectorColor, top ? 6 : 0, bottom ? 6 : 0));
+        setBackground(Theme.createRadSelectorDrawable(selectorColor, top ? 10 : 0, bottom ? 10 : 0));
     }
 
     private int getThemedColor(int key) {

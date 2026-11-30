@@ -12,8 +12,8 @@
 -->
 
 <resources>
-    <string name="exteraAppName" translatable="false">AyuGram</string>
-    <string name="Preferences">exteraGram Preferences</string>
+    <string name="exteraAppName" translatable="false">EclipseGram</string>
+    <string name="Preferences">EclipseGram</string>
 
     <!-- Main Menu -->
     <string name="Links">Links</string>

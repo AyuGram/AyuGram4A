@@ -75,9 +75,9 @@ def isPmBuild = "false"
 def abis = [9: 'universal', 1: 'armeabi-v7a', 5: 'arm64-v8a', 2: 'x86', 6: 'x86_64']
 
 android {
-    compileSdkVersion 33
-    buildToolsVersion '33.0.1'
-    ndkVersion "21.4.7075529"
+    compileSdkVersion Integer.parseInt(System.getenv('ANDROID_COMPILE_SDK') ?: '33')
+    buildToolsVersion System.getenv('ANDROID_BUILD_TOOLS') ?: '33.0.1'
+    ndkVersion System.getenv('ANDROID_NDK_VERSION') ?: '21.4.7075529'
     namespace 'org.telegram.messenger'
 
     defaultConfig.applicationId = APP_PACKAGE
@@ -88,22 +88,39 @@ android {
         localProperties.load(project.rootProject.file('API_KEYS').newDataInputStream())
     }
 
+    // API_KEYS is optional for local builds. Keep missing values valid so Gradle
+    // configuration does not pass null to buildConfigField/resValue.
+    def appId = localProperties.getProperty('APP_ID')?.trim()
+    if (!appId || !(appId ==~ /[0-9]+/)) {
+        appId = '0'
+    }
+
+    def appHash = localProperties.getProperty('APP_HASH')?.trim() ?: ''
+    if (!(appHash.startsWith('"') && appHash.endsWith('"'))) {
+        appHash = '"' + appHash.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    }
+
+    def mapsApiKey = localProperties.getProperty('MAPS_V2_API')?.trim() ?: ''
+    if (mapsApiKey.startsWith('"') && mapsApiKey.endsWith('"')) {
+        mapsApiKey = mapsApiKey.substring(1, mapsApiKey.length() - 1)
+    }
+
     defaultConfig {
         minSdkVersion 21
         targetSdkVersion 33
         versionName APP_VERSION_NAME
 
         // Obtain your own keys at: https://core.telegram.org/api/obtaining_api_id
-        buildConfigField 'int', 'APP_ID', localProperties.getProperty("APP_ID")
-        buildConfigField 'String', 'APP_HASH', localProperties.getProperty("APP_HASH")
+        buildConfigField 'int', 'APP_ID', appId
+        buildConfigField 'String', 'APP_HASH', appHash
         buildConfigField 'String', 'AYU_VERSION', '"' + new Date().format("yyyyMMdd") + '"'
 
         // Google Console: https://console.cloud.google.com/google/maps-apis/credentials
-        resValue 'string', 'MAPS_V2_API', localProperties.getProperty("MAPS_V2_API")
+        resValue 'string', 'MAPS_V2_API', mapsApiKey
 
         externalNativeBuild {
             cmake {
-                version '3.10.2'
+                version System.getenv('ANDROID_CMAKE_VERSION') ?: '3.10.2'
                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-21'
             }
         }
@@ -151,7 +168,7 @@ android {
         debug {
             debuggable true
             jniDebuggable false
-            signingConfig signingConfigs.release
+            // Hosted CI builds use Android's local debug key; no private release key needed.
             minifyEnabled false
             shrinkResources false
             multiDexEnabled true

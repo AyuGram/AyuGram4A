@@ -44,7 +44,6 @@ public class AyuConfig {
     public static boolean markReadAfterSend;
     public static boolean keepAliveService;
     public static boolean disableAds;
-    public static boolean localPremium;
     public static boolean regexFiltersEnabled;
     public static boolean regexFiltersInChats;
     public static boolean regexFiltersCaseInsensitive;
@@ -75,32 +74,28 @@ public class AyuConfig {
             sendUploadProgress = preferences.getBoolean("sendUploadProgress", true);
             sendOfflinePacketAfterOnline = preferences.getBoolean("sendOfflinePacketAfterOnline", false);
 
-            markReadAfterSend = preferences.getBoolean("markReadAfterSend", true);
-            useScheduledMessages = preferences.getBoolean("useScheduledMessages", false);
+            markReadAfterSend = false;
+            useScheduledMessages = false;
 
-            // ~ Message edits & deletion history
+            // Keep the deleted-message archive, but disable unrelated AyuGram features.
             saveDeletedMessages = preferences.getBoolean("saveDeletedMessages", true);
-            saveMessagesHistory = preferences.getBoolean("saveMessagesHistory", true);
-
-            // ~ Message saving preferences
-            saveMedia = preferences.getBoolean("saveMedia", true);
-            saveMediaInPrivateChats = preferences.getBoolean("saveMediaInPrivateChats", true);
-            saveMediaInPublicChannels = preferences.getBoolean("saveMediaInPublicChannels", false);
-            saveMediaInPrivateChannels = preferences.getBoolean("saveMediaInPrivateChannels", true);
-            saveMediaInPublicGroups = preferences.getBoolean("saveMediaInPublicGroups", false);
-            saveMediaInPrivateGroups = preferences.getBoolean("saveMediaInPrivateGroups", true);
-            saveForBots = preferences.getBoolean("saveForBots", true);
-
-            saveFormatting = preferences.getBoolean("saveFormatting", true);
+            saveMessagesHistory = false;
+            saveMedia = true;
+            saveMediaInPrivateChats = true;
+            saveMediaInPublicChannels = true;
+            saveMediaInPrivateChannels = true;
+            saveMediaInPublicGroups = true;
+            saveMediaInPrivateGroups = true;
+            saveForBots = true;
+            saveFormatting = true;
             saveReactions = preferences.getBoolean("saveReactions", true);
 
-            // ~ Useful features
-            keepAliveService = preferences.getBoolean("keepAliveService", true);
-            disableAds = preferences.getBoolean("disableAds", true);
-            localPremium = preferences.getBoolean("localPremium", false);
-            regexFiltersEnabled = preferences.getBoolean("regexFiltersEnabled", false);
-            regexFiltersInChats = preferences.getBoolean("regexFiltersInChats", false);
-            regexFiltersCaseInsensitive = preferences.getBoolean("regexFiltersCaseInsensitive", true);
+            // Features outside the Eclipse keep-set are deliberately disabled.
+            keepAliveService = false;
+            disableAds = false;
+            regexFiltersEnabled = false;
+            regexFiltersInChats = false;
+            regexFiltersCaseInsensitive = true;
             // regexFilters
 
             // ~ Customization
@@ -112,8 +107,8 @@ public class AyuConfig {
             // ~ AyuSync
             // syncServerURL
             // syncServerToken
-            syncEnabled = preferences.getBoolean("syncEnabled", false);
-            useSecureConnection = preferences.getBoolean("useSecureConnection", !BuildVars.isBetaApp());
+            syncEnabled = false;
+            useSecureConnection = true;
 
             // ~ Debug
             WALMode = preferences.getBoolean("walMode", true);

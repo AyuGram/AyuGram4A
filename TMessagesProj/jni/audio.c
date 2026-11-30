@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <ogg/ogg.h>
 #include <stdio.h>
+#include <string.h>
 #include <opus.h>
 #include <stdlib.h>
 #include <time.h>

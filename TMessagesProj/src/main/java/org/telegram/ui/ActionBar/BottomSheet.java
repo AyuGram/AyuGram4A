@@ -18,6 +18,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
@@ -26,6 +27,8 @@ import android.graphics.Rect;
 import android.graphics.Region;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -47,6 +50,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
+import androidx.core.graphics.ColorUtils;
 import androidx.core.view.NestedScrollingParent;
 import androidx.core.view.NestedScrollingParentHelper;
 import androidx.core.view.ViewCompat;
@@ -62,6 +66,7 @@ import org.telegram.messenger.camera.CameraView;
 import org.telegram.ui.Components.AnimationProperties;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.GlassSurfaceDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 
 import com.exteragram.messenger.camera.CameraXView;
@@ -147,6 +152,8 @@ public class BottomSheet extends Dialog {
     protected Drawable shadowDrawable;
     protected int backgroundPaddingTop;
     protected int backgroundPaddingLeft;
+    private int backgroundPaddingRight;
+    private int backgroundPaddingBottom;
 
     private boolean applyTopPadding = true;
     private boolean applyBottomPadding = true;
@@ -947,10 +954,12 @@ public class BottomSheet extends Dialog {
 
         Rect padding = new Rect();
         shadowDrawable = context.getResources().getDrawable(R.drawable.sheet_shadow_round).mutate();
-        shadowDrawable.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_dialogBackground), PorterDuff.Mode.MULTIPLY));
+        shadowDrawable.setColorFilter(new PorterDuffColorFilter(glassBackgroundColor(getThemedColor(Theme.key_dialogBackground)), PorterDuff.Mode.MULTIPLY));
         shadowDrawable.getPadding(padding);
         backgroundPaddingLeft = padding.left;
         backgroundPaddingTop = padding.top;
+        backgroundPaddingRight = padding.right;
+        backgroundPaddingBottom = padding.bottom;
 
         container = new ContainerView(getContext()) {
             @Override
@@ -1050,7 +1059,10 @@ public class BottomSheet extends Dialog {
                     onContainerTranslationYChanged(translationY);
                 }
             };
-            containerView.setBackgroundDrawable(shadowDrawable);
+            Drawable glassEdge = new InsetDrawable(
+                    new GlassSurfaceDrawable(Color.TRANSPARENT, Color.WHITE, AndroidUtilities.dp(18)),
+                    backgroundPaddingLeft, backgroundPaddingTop, backgroundPaddingRight, backgroundPaddingBottom);
+            containerView.setBackgroundDrawable(new LayerDrawable(new Drawable[]{shadowDrawable, glassEdge}));
             containerView.setPadding(backgroundPaddingLeft, (applyTopPadding ? AndroidUtilities.dp(8) : 0) + backgroundPaddingTop - 1, backgroundPaddingLeft, (applyBottomPadding ? AndroidUtilities.dp(8) : 0));
         }
         containerView.setVisibility(View.INVISIBLE);
@@ -1207,8 +1219,12 @@ public class BottomSheet extends Dialog {
         showWithoutAnimation = value;
     }
 
+    private int glassBackgroundColor(int color) {
+        return ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xc8));
+    }
+
     public void setBackgroundColor(int color) {
-        shadowDrawable.setColorFilter(color, PorterDuff.Mode.MULTIPLY);
+        shadowDrawable.setColorFilter(glassBackgroundColor(color), PorterDuff.Mode.MULTIPLY);
     }
 
     @Override

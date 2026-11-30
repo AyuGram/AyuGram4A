@@ -31,6 +31,7 @@ import com.exteragram.messenger.utils.PopupUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBarMenu;
@@ -110,6 +111,7 @@ public class ChatsPreferencesActivity extends BasePreferencesActivity implements
 
     private int chatsHeaderRow;
     private int bottomButtonRow;
+    private int sortDialogsByUnreadRow;
     private int disableJumpToNextChannelRow;
     private int hideKeyboardOnScrollRow;
     private int adminShortcutsRow;
@@ -123,6 +125,8 @@ public class ChatsPreferencesActivity extends BasePreferencesActivity implements
 
     private int messagesHeaderRow;
     private int hideShareButtonRow;
+    private int forwardCaptionsRow;
+    private int forwardAuthorshipRow;
     private int messageMenuRow;
     private int copyPhotoRow;
     private int saveRow;
@@ -265,6 +269,7 @@ public class ChatsPreferencesActivity extends BasePreferencesActivity implements
 
         chatsHeaderRow = newRow();
         bottomButtonRow = newRow();
+        sortDialogsByUnreadRow = newRow();
         adminShortcutsRow = newRow();
         if (adminShortcutsExpanded) {
             permissionsRow = newRow();
@@ -284,6 +289,8 @@ public class ChatsPreferencesActivity extends BasePreferencesActivity implements
 
         messagesHeaderRow = newRow();
         hideShareButtonRow = newRow();
+        forwardCaptionsRow = newRow();
+        forwardAuthorshipRow = newRow();
         messageMenuRow = newRow();
         if (messageMenuExpanded) {
             copyPhotoRow = newRow();
@@ -334,12 +341,23 @@ public class ChatsPreferencesActivity extends BasePreferencesActivity implements
         } else if (position == addCommaAfterMentionRow) {
             ExteraConfig.editor.putBoolean("addCommaAfterMention", ExteraConfig.addCommaAfterMention ^= true).apply();
             ((TextCheckCell) view).setChecked(ExteraConfig.addCommaAfterMention);
+        } else if (position == sortDialogsByUnreadRow) {
+            ExteraConfig.editor.putBoolean("sortDialogsByUnread", ExteraConfig.sortDialogsByUnread ^= true).apply();
+            ((TextCheckCell) view).setChecked(ExteraConfig.sortDialogsByUnread);
+            MessagesController.getInstance(currentAccount).sortDialogs(null);
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.dialogsNeedReload);
         } else if (position == hideKeyboardOnScrollRow) {
             ExteraConfig.editor.putBoolean("hideKeyboardOnScroll", ExteraConfig.hideKeyboardOnScroll ^= true).apply();
             ((TextCheckCell) view).setChecked(ExteraConfig.hideKeyboardOnScroll);
         } else if (position == hideShareButtonRow) {
             ExteraConfig.editor.putBoolean("hideShareButton", ExteraConfig.hideShareButton ^= true).apply();
             ((TextCheckCell) view).setChecked(ExteraConfig.hideShareButton);
+        } else if (position == forwardCaptionsRow) {
+            ExteraConfig.editor.putBoolean("forwardCaptions", ExteraConfig.forwardCaptions ^= true).apply();
+            ((TextCheckCell) view).setChecked(ExteraConfig.forwardCaptions);
+        } else if (position == forwardAuthorshipRow) {
+            ExteraConfig.editor.putBoolean("forwardAuthorship", ExteraConfig.forwardAuthorship ^= true).apply();
+            ((TextCheckCell) view).setChecked(ExteraConfig.forwardAuthorship);
         } else if (position == bottomButtonRow) {
             if (getParentActivity() == null) {
                 return;
@@ -643,10 +661,16 @@ public class ChatsPreferencesActivity extends BasePreferencesActivity implements
                         textCheckCell.setTextAndCheck(LocaleController.getString("HideCategories", R.string.HideCategories), ExteraConfig.hideCategories, false);
                     } else if (position == addCommaAfterMentionRow) {
                         textCheckCell.setTextAndCheck(LocaleController.getString("AddCommaAfterMention", R.string.AddCommaAfterMention), ExteraConfig.addCommaAfterMention, false);
+                    } else if (position == sortDialogsByUnreadRow) {
+                        textCheckCell.setTextAndCheck(LocaleController.getString("SortDialogsByUnread", R.string.SortDialogsByUnread), ExteraConfig.sortDialogsByUnread, true);
                     } else if (position == hideKeyboardOnScrollRow) {
                         textCheckCell.setTextAndCheck(LocaleController.getString("HideKeyboardOnScroll", R.string.HideKeyboardOnScroll), ExteraConfig.hideKeyboardOnScroll, true);
                     } else if (position == hideShareButtonRow) {
                         textCheckCell.setTextAndCheck(LocaleController.formatString("HideShareButton", R.string.HideShareButton, LocaleController.getString("ShareFile", R.string.ShareFile)), ExteraConfig.hideShareButton, true);
+                    } else if (position == forwardCaptionsRow) {
+                        textCheckCell.setTextAndCheck(LocaleController.getString("KeepCaptionsWhenForwarding", R.string.KeepCaptionsWhenForwarding), ExteraConfig.forwardCaptions, true);
+                    } else if (position == forwardAuthorshipRow) {
+                        textCheckCell.setTextAndCheck(LocaleController.getString("KeepOriginalAuthorWhenForwarding", R.string.KeepOriginalAuthorWhenForwarding), ExteraConfig.forwardAuthorship, true);
                     } else if (position == disableJumpToNextChannelRow) {
                         textCheckCell.setTextAndCheck(LocaleController.getString("DisableJumpToNextChannel", R.string.DisableJumpToNextChannel), ExteraConfig.disableJumpToNextChannel, true);
                     } else if (position == showActionTimestampsRow) {

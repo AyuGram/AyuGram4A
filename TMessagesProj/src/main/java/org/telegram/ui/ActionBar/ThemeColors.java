@@ -762,6 +762,76 @@ public class ThemeColors {
         defaultColors[key_topics_unreadCounter] = 0xff4ecc5e;
         defaultColors[key_topics_unreadCounterMuted] = 0xff8b8d8f;
 
+        // Eclipse default appearance: iOS-style grouped surfaces and system blue.
+        // The translucent toolbar color lets scrolling content softly show through,
+        // while screens with Telegram's blur host get the full frosted-glass effect.
+        int iosBlue = 0xff007aff;
+        defaultColors[key_dialogBackground] = 0xe0ffffff;
+        defaultColors[key_dialogBackgroundGray] = 0xfff2f2f7;
+        defaultColors[key_dialogGrayLine] = 0x3a3c3c43;
+        defaultColors[key_dialogButton] = iosBlue;
+        defaultColors[key_dialogButtonSelector] = 0x1f007aff;
+        defaultColors[key_dialogRoundCheckBox] = iosBlue;
+        defaultColors[key_dialogSearchBackground] = 0xfff2f2f7;
+        defaultColors[key_dialogSearchHint] = 0xff8e8e93;
+        defaultColors[key_dialogSearchIcon] = 0xff8e8e93;
+        defaultColors[key_dialogFloatingButton] = iosBlue;
+        defaultColors[key_dialogTextLink] = iosBlue;
+        defaultColors[key_dialogTextBlue] = iosBlue;
+        defaultColors[key_dialogTextBlue2] = iosBlue;
+        defaultColors[key_dialogTextBlue4] = iosBlue;
+        defaultColors[key_dialogCheckboxSquareBackground] = iosBlue;
+        defaultColors[key_dialogRadioBackgroundChecked] = iosBlue;
+        defaultColors[key_windowBackgroundGray] = 0xfff2f2f7;
+        defaultColors[key_windowBackgroundWhiteGrayText] = 0xff8e8e93;
+        defaultColors[key_windowBackgroundWhiteGrayText2] = 0xff8e8e93;
+        defaultColors[key_windowBackgroundWhiteBlueText] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueText2] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueText3] = 0xff0066cc;
+        defaultColors[key_windowBackgroundWhiteBlueText4] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueText5] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueText6] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueText7] = 0xff0066cc;
+        defaultColors[key_windowBackgroundWhiteBlueButton] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueIcon] = iosBlue;
+        defaultColors[key_windowBackgroundWhiteBlueHeader] = iosBlue;
+        defaultColors[key_divider] = 0x4a3c3c43;
+        defaultColors[key_switchTrackChecked] = 0xff34c759;
+        defaultColors[key_switch2TrackChecked] = 0xff34c759;
+        defaultColors[key_chat_outBubble] = 0xffe5f1ff;
+        defaultColors[key_chat_outBubbleSelected] = 0xffcfe4ff;
+        defaultColors[key_chat_outBubbleShadow] = 0xff9bc4ef;
+        defaultColors[key_chat_outMediaIcon] = 0xffe5f1ff;
+        defaultColors[key_chat_outMediaIconSelected] = 0xffcfe4ff;
+        defaultColors[key_chat_outSentCheck] = iosBlue;
+        defaultColors[key_chat_outSentCheckSelected] = iosBlue;
+        defaultColors[key_chat_outSentCheckRead] = iosBlue;
+        defaultColors[key_chat_outSentCheckReadSelected] = iosBlue;
+        defaultColors[key_chat_outSentClock] = iosBlue;
+        defaultColors[key_chat_outSentClockSelected] = iosBlue;
+        defaultColors[key_chat_messageLinkIn] = iosBlue;
+        defaultColors[key_chat_messageLinkOut] = iosBlue;
+        // Translucent iOS system material for the composer and chat controls.
+        defaultColors[key_chat_messagePanelBackground] = 0xb8f2f2f7;
+        defaultColors[key_chat_messagePanelText] = 0xff1c1c1e;
+        defaultColors[key_chat_messagePanelHint] = 0xff8e8e93;
+        defaultColors[key_chat_messagePanelIcons] = iosBlue;
+        defaultColors[key_chat_messagePanelCursor] = iosBlue;
+        defaultColors[key_actionBarDefault] = 0xd0f7f7fa;
+        defaultColors[key_actionBarDefaultIcon] = iosBlue;
+        defaultColors[key_actionBarDefaultTitle] = 0xff1c1c1e;
+        defaultColors[key_actionBarDefaultSubtitle] = 0xff8e8e93;
+        defaultColors[key_actionBarDefaultSelector] = 0x1f007aff;
+        defaultColors[key_actionBarDefaultSearch] = 0xff1c1c1e;
+        defaultColors[key_actionBarDefaultSearchPlaceholder] = 0xff8e8e93;
+        defaultColors[key_actionBarDefaultSubmenuItemIcon] = iosBlue;
+        defaultColors[key_actionBarDefaultSubmenuBackground] = 0xd8f7f7fa;
+        defaultColors[key_actionBarDefaultSubmenuSeparator] = 0x2a3c3c43;
+        defaultColors[key_actionBarTabActiveText] = iosBlue;
+        defaultColors[key_actionBarTabUnactiveText] = 0xff8e8e93;
+        defaultColors[key_actionBarTabLine] = iosBlue;
+        defaultColors[key_actionBarTabSelector] = 0x1f007aff;
+
         return defaultColors;
     }
 
