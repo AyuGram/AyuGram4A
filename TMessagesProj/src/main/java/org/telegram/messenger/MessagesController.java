@@ -86,6 +86,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 
+import com.exteragram.messenger.ExteraConfig;
 import com.radolyn.ayugram.AyuConfig;
 import com.radolyn.ayugram.AyuConstants;
 import com.radolyn.ayugram.messages.AyuMessagesController;
@@ -1063,6 +1064,19 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     private DialogFilter sortingDialogFilter;
+
+    private int compareUnreadDialogs(TLRPC.Dialog dialog1, TLRPC.Dialog dialog2) {
+        if (!ExteraConfig.sortDialogsByUnread) {
+            return 0;
+        }
+        boolean firstUnread = dialog1.unread_count > 0;
+        boolean secondUnread = dialog2.unread_count > 0;
+        if (firstUnread == secondUnread) {
+            return 0;
+        }
+        return firstUnread ? -1 : 1;
+    }
+
     private final Comparator<TLRPC.Dialog> dialogDateComparator = (dialog1, dialog2) -> {
         int pinnedNum1 = sortingDialogFilter == null ? Integer.MIN_VALUE : sortingDialogFilter.pinnedDialogs.get(dialog1.id, Integer.MIN_VALUE);
         int pinnedNum2 = sortingDialogFilter == null ? Integer.MIN_VALUE : sortingDialogFilter.pinnedDialogs.get(dialog2.id, Integer.MIN_VALUE);
@@ -1082,6 +1096,10 @@ public class MessagesController extends BaseController implements NotificationCe
             } else {
                 return 0;
             }
+        }
+        int unreadOrder = compareUnreadDialogs(dialog1, dialog2);
+        if (unreadOrder != 0) {
+            return unreadOrder;
         }
         MediaDataController mediaDataController = getMediaDataController();
         long date1 = DialogObject.getLastMessageOrDraftDate(dialog1, mediaDataController.getDraft(dialog1.id, 0));
@@ -1118,6 +1136,10 @@ public class MessagesController extends BaseController implements NotificationCe
             } else {
                 return 0;
             }
+        }
+        int unreadOrder = compareUnreadDialogs(dialog1, dialog2);
+        if (unreadOrder != 0) {
+            return unreadOrder;
         }
         MediaDataController mediaDataController = getMediaDataController();
         long date1 = DialogObject.getLastMessageOrDraftDate(dialog1, mediaDataController.getDraft(dialog1.id, 0));

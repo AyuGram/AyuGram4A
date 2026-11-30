@@ -31,6 +31,7 @@ import com.exteragram.messenger.utils.PopupUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBarMenu;
@@ -110,6 +111,7 @@ public class ChatsPreferencesActivity extends BasePreferencesActivity implements
 
     private int chatsHeaderRow;
     private int bottomButtonRow;
+    private int sortDialogsByUnreadRow;
     private int disableJumpToNextChannelRow;
     private int hideKeyboardOnScrollRow;
     private int adminShortcutsRow;
@@ -265,6 +267,7 @@ public class ChatsPreferencesActivity extends BasePreferencesActivity implements
 
         chatsHeaderRow = newRow();
         bottomButtonRow = newRow();
+        sortDialogsByUnreadRow = newRow();
         adminShortcutsRow = newRow();
         if (adminShortcutsExpanded) {
             permissionsRow = newRow();
@@ -334,6 +337,11 @@ public class ChatsPreferencesActivity extends BasePreferencesActivity implements
         } else if (position == addCommaAfterMentionRow) {
             ExteraConfig.editor.putBoolean("addCommaAfterMention", ExteraConfig.addCommaAfterMention ^= true).apply();
             ((TextCheckCell) view).setChecked(ExteraConfig.addCommaAfterMention);
+        } else if (position == sortDialogsByUnreadRow) {
+            ExteraConfig.editor.putBoolean("sortDialogsByUnread", ExteraConfig.sortDialogsByUnread ^= true).apply();
+            ((TextCheckCell) view).setChecked(ExteraConfig.sortDialogsByUnread);
+            MessagesController.getInstance(currentAccount).sortDialogs(null);
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.dialogsNeedReload);
         } else if (position == hideKeyboardOnScrollRow) {
             ExteraConfig.editor.putBoolean("hideKeyboardOnScroll", ExteraConfig.hideKeyboardOnScroll ^= true).apply();
             ((TextCheckCell) view).setChecked(ExteraConfig.hideKeyboardOnScroll);
@@ -643,6 +651,8 @@ public class ChatsPreferencesActivity extends BasePreferencesActivity implements
                         textCheckCell.setTextAndCheck(LocaleController.getString("HideCategories", R.string.HideCategories), ExteraConfig.hideCategories, false);
                     } else if (position == addCommaAfterMentionRow) {
                         textCheckCell.setTextAndCheck(LocaleController.getString("AddCommaAfterMention", R.string.AddCommaAfterMention), ExteraConfig.addCommaAfterMention, false);
+                    } else if (position == sortDialogsByUnreadRow) {
+                        textCheckCell.setTextAndCheck(LocaleController.getString("SortDialogsByUnread", R.string.SortDialogsByUnread), ExteraConfig.sortDialogsByUnread, true);
                     } else if (position == hideKeyboardOnScrollRow) {
                         textCheckCell.setTextAndCheck(LocaleController.getString("HideKeyboardOnScroll", R.string.HideKeyboardOnScroll), ExteraConfig.hideKeyboardOnScroll, true);
                     } else if (position == hideShareButtonRow) {

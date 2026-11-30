@@ -93,6 +93,7 @@ public class ExteraConfig {
 
     public static int doubleTapSeekDuration;
     public static int bottomButton;
+    public static boolean sortDialogsByUnread;
     public static boolean hideKeyboardOnScroll;
     public static boolean permissionsShortcut;
     public static boolean administratorsShortcut;
@@ -223,6 +224,7 @@ public class ExteraConfig {
             doubleTapActionOutOwner = preferences.getInt("doubleTapActionOutOwner", 1);
 
             bottomButton = preferences.getInt("bottomButton", 2);
+            sortDialogsByUnread = preferences.getBoolean("sortDialogsByUnread", false);
             hideKeyboardOnScroll = preferences.getBoolean("hideKeyboardOnScroll", true);
             permissionsShortcut = preferences.getBoolean("permissionsShortcut", false);
             administratorsShortcut = preferences.getBoolean("administratorsShortcut", false);
