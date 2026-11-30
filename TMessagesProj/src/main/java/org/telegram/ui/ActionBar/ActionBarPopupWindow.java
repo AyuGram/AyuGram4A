@@ -20,6 +20,7 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -35,6 +36,7 @@ import android.widget.ScrollView;
 
 import androidx.annotation.Keep;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
@@ -117,8 +119,9 @@ public class ActionBarPopupWindow extends PopupWindow {
         private ScrollView scrollView;
         protected LinearLayout linearLayout;
 
-        private int backgroundColor = Color.WHITE;
+        private int backgroundColor;
         protected Drawable backgroundDrawable;
+        private GradientDrawable glassBackgroundDrawable;
 
         private boolean fitItems;
         private final Theme.ResourcesProvider resourcesProvider;
@@ -144,11 +147,19 @@ public class ActionBarPopupWindow extends PopupWindow {
             super(context);
             this.resourcesProvider = resourcesProvider;
             if (resId != 0) {
-                backgroundDrawable = getResources().getDrawable(resId).mutate();
-                setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+                // iOS-like menu material: translucent fill, generous continuous-looking corners,
+                // a fine highlight edge, and a small shadow. No backdrop blur is applied.
+                glassBackgroundDrawable = new GradientDrawable();
+                glassBackgroundDrawable.setColor(Color.WHITE);
+                glassBackgroundDrawable.setCornerRadius(AndroidUtilities.dp(20));
+                glassBackgroundDrawable.setStroke(AndroidUtilities.dp(1), 0x55ffffff);
+                backgroundDrawable = glassBackgroundDrawable;
+                int inset = AndroidUtilities.dp(10);
+                bgPaddings.set(inset, inset, inset, inset);
+                setPadding(inset, inset, inset, inset);
+                setElevation(AndroidUtilities.dp(12));
             }
             if (backgroundDrawable != null) {
-                backgroundDrawable.getPadding(bgPaddings);
                 setBackgroundColor(getThemedColor(Theme.key_actionBarDefaultSubmenuBackground));
             }
 
@@ -266,8 +277,15 @@ public class ActionBarPopupWindow extends PopupWindow {
         }
 
         public void setBackgroundColor(int color) {
-            if (backgroundColor != color && backgroundDrawable != null) {
-                backgroundDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor = color, PorterDuff.Mode.MULTIPLY));
+            if (backgroundDrawable == null) {
+                return;
+            }
+            backgroundColor = color;
+            if (glassBackgroundDrawable != null) {
+                glassBackgroundDrawable.setColor(ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xe6)));
+                invalidate();
+            } else {
+                backgroundDrawable.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY));
             }
         }
 
@@ -341,6 +359,7 @@ public class ActionBarPopupWindow extends PopupWindow {
 
         public void setBackgroundDrawable(Drawable drawable) {
             backgroundColor = Color.WHITE;
+            glassBackgroundDrawable = null;
             backgroundDrawable = drawable;
             if (backgroundDrawable != null) {
                 backgroundDrawable.getPadding(bgPaddings);

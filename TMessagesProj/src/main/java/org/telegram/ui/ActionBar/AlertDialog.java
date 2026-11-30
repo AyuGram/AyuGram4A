@@ -18,6 +18,7 @@ import android.content.DialogInterface;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -272,10 +273,12 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         super(context, R.style.TransparentDialog);
         this.resourcesProvider = resourcesProvider;
 
-        blurredNativeBackground = supportsNativeBlur() && progressViewStyle == ALERT_TYPE_MESSAGE;
-        backgroundColor = getThemedColor(Theme.key_dialogBackground);
+        // Use translucent glass material rather than backdrop blur for standard alerts.
+        blurredNativeBackground = false;
+        backgroundColor = ColorUtils.setAlphaComponent(getThemedColor(Theme.key_dialogBackground),
+                Math.min(Color.alpha(getThemedColor(Theme.key_dialogBackground)), 0xe6));
         final boolean isDark = AndroidUtilities.computePerceivedBrightness(backgroundColor) < 0.721f;
-        blurredBackground = blurredNativeBackground || !supportsNativeBlur() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH && isDark;
+        blurredBackground = false;
 
         backgroundPaddings = new Rect();
         if (progressStyle != ALERT_TYPE_SPINNER || blurredBackground) {
@@ -1139,7 +1142,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     }
 
     public void setBackgroundColor(int color) {
-        backgroundColor = color;
+        backgroundColor = ColorUtils.setAlphaComponent(color, Math.min(Color.alpha(color), 0xe6));
         if (shadowDrawable != null) {
             shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
         }
