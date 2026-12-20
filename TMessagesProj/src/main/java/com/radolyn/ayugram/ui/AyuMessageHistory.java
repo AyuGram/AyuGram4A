@@ -186,7 +186,7 @@ public class AyuMessageHistory extends BaseFragment implements NotificationCente
         private MessageObject createMessageObject(EditedMessage editedMessage) {
             // shamefully copied from Extera's sticker size preview
             var msg = new TLRPC.TL_message();
-            msg.message = editedMessage.message;
+            msg.message = editedMessage.text != null ? editedMessage.text : "";
 
             msg.date = editedMessage.entityCreateDate;
             msg.edit_hide = true;
