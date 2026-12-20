@@ -1,0 +1,81 @@
+name: MyClouX Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - mycloux/android-bootstrap
+      - mycloux/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          fetch-depth: 0
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $SDK_ROOT/cmdline-tools"
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
+          sdk_status=$?
+          set -o pipefail
+          if [ "$sdk_status" -ne 0 ]; then
+            echo "sdkmanager license step failed: $sdk_status"
+            exit "$sdk_status"
+          fi
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Create temporary build configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > API_KEYS <<'EOF'
+          APP_ID = 6
+          APP_HASH = "eb06d4abfb49dc3eeb1aeb98ae0f581e"
+          MAPS_V2_API = ${{ secrets.MAPS_V2_API }}
+          SIGNING_KEY_PASSWORD = mycloux-ci
+          SIGNING_KEY_ALIAS = mycloux
+          SIGNING_KEY_STORE_PASSWORD = mycloux-ci
+          EOF
+          keytool -genkeypair -v \
+            -keystore /tmp/mycloux-ci.jks \
+            -storepass mycloux-ci -keypass mycloux-ci \
+            -alias mycloux -keyalg RSA -keysize 2048 -validity 2 \
+            -dname "CN=MyClouX CI,O=MyClouX,C=US"
+          install -D /tmp/mycloux-ci.jks TMessagesProj/config/extera.jks
+
+      - name: Build universal beta APK
+        run: ./gradlew --no-daemon --stacktrace assembleBetaDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyClouX-Android-debug
+          path: TMessagesProj/build/outputs/apk/beta/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

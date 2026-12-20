@@ -117,7 +117,6 @@ import com.radolyn.ayugram.AyuConstants;
 import com.radolyn.ayugram.AyuFilter;
 import com.radolyn.ayugram.AyuUtils;
 import com.radolyn.ayugram.messages.AyuMessagesController;
-import com.radolyn.ayugram.proprietary.AyuHistoryHook;
 import com.radolyn.ayugram.ui.DummyView;
 import com.radolyn.ayugram.utils.AyuState;
 import com.radolyn.ayugram.utils.AyuGhostUtils;
@@ -15805,7 +15804,17 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
             var limit = 500;
 
-            var msgIds = AyuHistoryHook.getMinAndMaxIds(messArr);
+            int firstMessageId = Integer.MAX_VALUE;
+            int lastMessageId = Integer.MIN_VALUE;
+            for (MessageObject item : messArr) {
+                int itemId = item.getId();
+                firstMessageId = Math.min(firstMessageId, itemId);
+                lastMessageId = Math.max(lastMessageId, itemId);
+            }
+            android.util.Pair<Integer, Integer> msgIds = new android.util.Pair<>(
+                    messArr.isEmpty() ? 0 : firstMessageId,
+                    messArr.isEmpty() ? 0 : lastMessageId
+            );
 
             if (!DialogObject.isEncryptedDialog(dialogId)) {
                 if (!messArr.isEmpty()) {
@@ -15899,7 +15908,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             );
             if (!isInScheduleMode() && chatMode != MODE_PINNED && (startId != minVal || endId != minVal)) {
                 var needToReset = messArr.size() == count;
-                AyuHistoryHook.doHook(currentAccount, messArr, messagesDict, startId, endId, dialogId, limit, topicId, isSecretChat());
+                // Proprietary history expansion is unavailable in this open-source build.
                 if (needToReset) {
                     count = messArr.size();
                 }

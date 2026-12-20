@@ -18,7 +18,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.radolyn.ayugram.AyuConstants;
 import com.radolyn.ayugram.database.entities.EditedMessage;
 import com.radolyn.ayugram.messages.AyuMessagesController;
-import com.radolyn.ayugram.proprietary.AyuMessageUtils;
 import org.telegram.messenger.*;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -187,8 +186,7 @@ public class AyuMessageHistory extends BaseFragment implements NotificationCente
         private MessageObject createMessageObject(EditedMessage editedMessage) {
             // shamefully copied from Extera's sticker size preview
             var msg = new TLRPC.TL_message();
-            AyuMessageUtils.map(editedMessage, msg, currentAccount);
-            AyuMessageUtils.mapMedia(editedMessage, msg);
+            msg.message = editedMessage.text != null ? editedMessage.text : "";
 
             msg.date = editedMessage.entityCreateDate;
             msg.edit_hide = true;

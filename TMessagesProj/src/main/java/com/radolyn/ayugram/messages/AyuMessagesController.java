@@ -21,7 +21,6 @@ import com.radolyn.ayugram.database.entities.DeletedMessage;
 import com.radolyn.ayugram.database.entities.DeletedMessageFull;
 import com.radolyn.ayugram.database.entities.DeletedMessageReaction;
 import com.radolyn.ayugram.database.entities.EditedMessage;
-import com.radolyn.ayugram.proprietary.AyuMessageUtils;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.NotificationCenter;
@@ -109,8 +108,6 @@ public class AyuMessagesController {
         }
 
         var revision = new EditedMessage();
-        AyuMessageUtils.map(prefs, revision);
-        AyuMessageUtils.mapMedia(prefs, revision, !sameMedia);
 
         if (!sameMedia && !TextUtils.isEmpty(revision.mediaPath)) {
             var lastRevision = editedMessageDao.getLastRevision(prefs.getUserId(), prefs.getDialogId(), prefs.getMessageId());
@@ -162,8 +159,6 @@ public class AyuMessagesController {
 
         Log.d("AyuGram", "saving message " + prefs.getMessageId() + " for " + prefs.getDialogId() + " with topic " + prefs.getTopicId());
 
-        AyuMessageUtils.map(prefs, deletedMessage);
-        AyuMessageUtils.mapMedia(prefs, deletedMessage, true);
 
         var fakeMsgId = deletedMessageDao.insert(deletedMessage);
 
