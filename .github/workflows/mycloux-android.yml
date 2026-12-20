@@ -63,10 +63,11 @@ jobs:
           SIGNING_KEY_STORE_PASSWORD = mycloux-ci
           EOF
           keytool -genkeypair -v \
-            -keystore TMessagesProj/config/extera.jks \
+            -keystore /tmp/mycloux-ci.jks \
             -storepass mycloux-ci -keypass mycloux-ci \
             -alias mycloux -keyalg RSA -keysize 2048 -validity 2 \
             -dname "CN=MyClouX CI,O=MyClouX,C=US"
+          install -D /tmp/mycloux-ci.jks TMessagesProj/config/extera.jks
 
       - name: Build universal beta APK
         run: ./gradlew --no-daemon --stacktrace assembleBetaDebug
