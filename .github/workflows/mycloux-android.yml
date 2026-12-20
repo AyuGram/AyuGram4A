@@ -39,7 +39,14 @@ jobs:
             echo "sdkmanager not found under $SDK_ROOT/cmdline-tools"
             exit 1
           fi
+          set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
+          sdk_status=$?
+          set -o pipefail
+          if [ "$sdk_status" -ne 0 ]; then
+            echo "sdkmanager license step failed: $sdk_status"
+            exit "$sdk_status"
+          fi
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
