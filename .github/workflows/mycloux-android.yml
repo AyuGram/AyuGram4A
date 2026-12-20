@@ -1,0 +1,61 @@
+name: MyClouX Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - mycloux/android-bootstrap
+      - mycloux/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Create temporary build configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > API_KEYS <<'EOF'
+          APP_ID = 6
+          APP_HASH = "eb06d4abfb49dc3eeb1aeb98ae0f581e"
+          MAPS_V2_API = ${{ secrets.MAPS_V2_API }}
+          SIGNING_KEY_PASSWORD = mycloux-ci
+          SIGNING_KEY_ALIAS = mycloux
+          SIGNING_KEY_STORE_PASSWORD = mycloux-ci
+          EOF
+          keytool -genkeypair -v \
+            -keystore TMessagesProj/config/extera.jks \
+            -storepass mycloux-ci -keypass mycloux-ci \
+            -alias mycloux -keyalg RSA -keysize 2048 -validity 2 \
+            -dname "CN=MyClouX CI,O=MyClouX,C=US"
+
+      - name: Build universal beta APK
+        run: ./gradlew --no-daemon --stacktrace assembleBetaDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyClouX-Android-debug
+          path: TMessagesProj/build/outputs/apk/beta/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
