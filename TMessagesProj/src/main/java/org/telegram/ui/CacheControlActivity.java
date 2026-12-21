@@ -1461,11 +1461,11 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
                         photoSize -= fileInfo.size;
                     } else if (fileInfo.type == TYPE_VIDEOS) {
                         videoSize -= fileInfo.size;
-                    } else if (fileInfo.size == TYPE_DOCUMENTS) {
+                    } else if (fileInfo.type == TYPE_DOCUMENTS) {
                         documentsSize -= fileInfo.size;
-                    } else if (fileInfo.size == TYPE_MUSIC) {
+                    } else if (fileInfo.type == TYPE_MUSIC) {
                         musicSize -= fileInfo.size;
-                    } else if (fileInfo.size == TYPE_VOICE) {
+                    } else if (fileInfo.type == TYPE_VOICE) {
                         audioSize -= fileInfo.size;
                     }
                 }
