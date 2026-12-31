@@ -7,6 +7,7 @@ import android.graphics.RectF;
 import android.graphics.Region;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.util.Log;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
@@ -18,15 +19,41 @@ import androidx.dynamicanimation.animation.SpringForce;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.Theme;
 
-public class OutlineTextContainerView extends FrameLayout {
+public class OutlineTextContainerView extends FrameLayout implements Theme.Colorable {
+
+    @Override
+    public void updateColors() {
+        try {
+            updateColor();
+        } catch (Exception e) {
+            org.telegram.messenger.FileLog.e(e);
+        }
+    }
+
+    @Override
+    public void addColorKeys(java.util.HashSet<Integer> colors) {
+        colors.add(Theme.key_windowBackgroundWhiteHintText);
+        colors.add(Theme.key_windowBackgroundWhiteValueText);
+        colors.add(Theme.key_text_RedBold);
+        colors.add(Theme.key_windowBackgroundWhiteInputField);
+        colors.add(Theme.key_windowBackgroundWhiteInputFieldActivated);
+    }
     private final static int PADDING_LEFT = 14, PADDING_TEXT = 4;
 
     private final static float SPRING_MULTIPLIER = 100;
     private final static SimpleFloatPropertyCompat<OutlineTextContainerView> SELECTION_PROGRESS_PROPERTY =
             new SimpleFloatPropertyCompat<OutlineTextContainerView>("selectionProgress", obj -> obj.selectionProgress, (obj, value) -> {
                 obj.selectionProgress = value;
-                if (!obj.forceUseCenter) {
-                    obj.outlinePaint.setStrokeWidth(obj.strokeWidthRegular + (obj.strokeWidthSelected - obj.strokeWidthRegular) * obj.selectionProgress);
+                if (!obj.forceUseCenter || obj.forceForceUseCenter) {
+                    obj.outlinePaint.setStrokeWidth(AndroidUtilities.lerp(obj.strokeWidthRegular, obj.strokeWidthSelected, obj.selectionProgress));
+                    obj.updateColor();
+                }
+                obj.invalidate();
+            }).setMultiplier(SPRING_MULTIPLIER);
+    private final static SimpleFloatPropertyCompat<OutlineTextContainerView> TITLE_PROGRESS_PROPERTY =
+            new SimpleFloatPropertyCompat<OutlineTextContainerView>("titleProgress", obj -> obj.titleProgress, (obj, value) -> {
+                obj.titleProgress = value;
+                if (!obj.forceUseCenter || obj.forceForceUseCenter) {
                     obj.updateColor();
                 }
                 obj.invalidate();
@@ -38,35 +65,49 @@ public class OutlineTextContainerView extends FrameLayout {
                 obj.updateColor();
             }).setMultiplier(SPRING_MULTIPLIER);
 
-    private RectF rect = new RectF();
+    private final RectF rect = new RectF();
     private String mText = "";
-    private Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
-    private SpringAnimation selectionSpring = new SpringAnimation(this, SELECTION_PROGRESS_PROPERTY);
+    private final SpringAnimation selectionSpring = new SpringAnimation(this, SELECTION_PROGRESS_PROPERTY);
     private float selectionProgress;
 
-    private SpringAnimation errorSpring = new SpringAnimation(this, ERROR_PROGRESS_PROPERTY);
+    private final SpringAnimation titleSpring = new SpringAnimation(this, TITLE_PROGRESS_PROPERTY);
+    private float titleProgress;
+
+    private final SpringAnimation errorSpring = new SpringAnimation(this, ERROR_PROGRESS_PROPERTY);
     private float errorProgress;
 
     private float strokeWidthRegular = Math.max(2, AndroidUtilities.dp(0.5f));
-    private float strokeWidthSelected = AndroidUtilities.dp(1.5f);
+    private float strokeWidthSelected = AndroidUtilities.dp(1.6667f);
 
     private EditText attachedEditText;
-    private boolean forceUseCenter;
+    private boolean forceUseCenter, forceUseCenter2, forceForceUseCenter;
     private boolean useDefaultColor;
 
+    private final Theme.ResourcesProvider resourcesProvider;
+
     public OutlineTextContainerView(Context context) {
+        this(context, null);
+    }
+
+    public OutlineTextContainerView(Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
+        this.resourcesProvider = resourcesProvider;
+
         setWillNotDraw(false);
         textPaint.setTextSize(AndroidUtilities.dp(16));
-        textPaint.setTypeface(AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_REGULAR));
         outlinePaint.setStyle(Paint.Style.STROKE);
         outlinePaint.setStrokeCap(Paint.Cap.ROUND);
         outlinePaint.setStrokeWidth(strokeWidthRegular);
         updateColor();
 
         setPadding(0, AndroidUtilities.dp(6), 0, 0);
+    }
+
+    public void setForceUseCenter2(boolean forceUseCenter2) {
+        this.forceUseCenter2 = forceUseCenter2;
     }
 
     public void setForceUseCenter(boolean forceUseCenter) {
@@ -76,6 +117,12 @@ public class OutlineTextContainerView extends FrameLayout {
 
     public void setUseDefaultColor(boolean useDefaultColor) {
         this.useDefaultColor = useDefaultColor;
+        invalidate();
+    }
+
+    public void setForceForceUseCenter(boolean forceForceUseCenter) {
+        this.forceUseCenter = forceForceUseCenter;
+        this.forceForceUseCenter = forceForceUseCenter;
         invalidate();
     }
 
@@ -99,26 +146,55 @@ public class OutlineTextContainerView extends FrameLayout {
     }
 
     public void updateColor() {
-        int textSelectionColor = ColorUtils.blendARGB(useDefaultColor ? 0xff212121 : Theme.getColor(Theme.key_windowBackgroundWhiteHintText), useDefaultColor ? 0xff19a7e8 : Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated), forceUseCenter ? 0f : selectionProgress);
-        int selectionColor = ColorUtils.blendARGB(useDefaultColor ? 0xff212121 : Theme.getColor(Theme.key_windowBackgroundWhiteInputField), useDefaultColor ? 0xff19a7e8 : Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated), forceUseCenter ? 0f : selectionProgress);
-        textPaint.setColor(ColorUtils.blendARGB(textSelectionColor, Theme.getColor(Theme.key_text_RedBold), errorProgress));
-        setColor(ColorUtils.blendARGB(selectionColor, Theme.getColor(Theme.key_text_RedBold), errorProgress));
+        int textSelectionColor = ColorUtils.blendARGB(useDefaultColor ? 0xff212121 : Theme.getColor(Theme.key_windowBackgroundWhiteHintText, resourcesProvider), useDefaultColor ? 0xff19a7e8 : Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated, resourcesProvider), forceUseCenter && !forceForceUseCenter ? 0f : titleProgress);
+        int selectionColor = ColorUtils.blendARGB(useDefaultColor ? 0xff212121 : Theme.getColor(Theme.key_windowBackgroundWhiteInputField, resourcesProvider), useDefaultColor ? 0xff19a7e8 : Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated, resourcesProvider), forceUseCenter && !forceForceUseCenter ? 0f : selectionProgress);
+        textPaint.setColor(ColorUtils.blendARGB(textSelectionColor, Theme.getColor(Theme.key_text_RedBold, resourcesProvider), errorProgress));
+        setColor(ColorUtils.blendARGB(selectionColor, Theme.getColor(Theme.key_text_RedBold, resourcesProvider), errorProgress));
     }
 
-    public void animateSelection(float newValue) {
-        animateSelection(newValue, true);
+    private void applyThemeColorsOnDraw() {
+        int textSelectionColor = ColorUtils.blendARGB(Theme.getColor(Theme.key_windowBackgroundWhiteHintText, resourcesProvider), Theme.getColor(Theme.key_windowBackgroundWhiteValueText, resourcesProvider), forceUseCenter && !forceForceUseCenter ? 0f : titleProgress);
+        textPaint.setColor(ColorUtils.blendARGB(textSelectionColor, Theme.getColor(Theme.key_text_RedBold, resourcesProvider), errorProgress));
+        int selectionColor = ColorUtils.blendARGB(Theme.getColor(Theme.key_windowBackgroundWhiteInputField, resourcesProvider), Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated, resourcesProvider), forceUseCenter && !forceForceUseCenter ? 0f : selectionProgress);
+        outlinePaint.setColor(ColorUtils.blendARGB(selectionColor, Theme.getColor(Theme.key_text_RedBold, resourcesProvider), errorProgress));
     }
 
-    public void animateSelection(float newValue, boolean animate) {
+    public void animateSelection(boolean selected) {
+        animateSelection(selected ? 1f : 0f, selected ? 1f : 0f, true);
+    }
+
+    public void animateSelection(float selected) {
+        animateSelection(selected, selected, true);
+    }
+
+    public void animateSelection(float selected, float title) {
+        animateSelection(selected, title, true);
+    }
+
+    public void animateSelection(boolean selected, boolean title) {
+        animateSelection(selected ? 1f : 0f, title ? 1f : 0f, true);
+    }
+
+    public void animateSelection(float selected, boolean animated) {
+        animateSelection(selected, selected, animated);
+    }
+
+    public void animateSelection(boolean selected, boolean title, boolean animated) {
+        animateSelection(selected ? 1f : 0f, title ? 1f : 0f, animated);
+    }
+
+    public void animateSelection(float selected, float title, boolean animate) {
         if (!animate) {
-            selectionProgress = newValue;
+            selectionProgress = selected;
+            titleProgress = title;
             if (!forceUseCenter) {
                 outlinePaint.setStrokeWidth(strokeWidthRegular + (strokeWidthSelected - strokeWidthRegular) * selectionProgress);
             }
             updateColor();
             return;
         }
-        animateSpring(selectionSpring, newValue);
+        animateSpring(selectionSpring, selected);
+        animateSpring(titleSpring, title);
     }
 
     public void animateError(float newValue) {
@@ -138,25 +214,33 @@ public class OutlineTextContainerView extends FrameLayout {
                 .start();
     }
 
+    private float leftPadding;
+    public void setLeftPadding(float padding) {
+        this.leftPadding = padding;
+        invalidate();
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        applyThemeColorsOnDraw();
 
         float textOffset = textPaint.getTextSize() / 2f - AndroidUtilities.dp(1.75f);
         float topY = getPaddingTop() + textOffset;
         float centerY = getHeight() / 2f + textPaint.getTextSize() / 2f;
-        boolean useCenter = attachedEditText != null && attachedEditText.length() == 0 && TextUtils.isEmpty(attachedEditText.getHint()) || forceUseCenter;
-        float textY = useCenter ? topY + (centerY - topY) * (1f - selectionProgress) : topY;
+        boolean useCenter = attachedEditText != null && attachedEditText.length() == 0 && TextUtils.isEmpty(attachedEditText.getHint()) || forceUseCenter || forceUseCenter2;
+        float textY = useCenter ? topY + (centerY - topY) * (1f - titleProgress) : topY;
+        float textX = useCenter ? leftPadding * (1f - titleProgress) : 0;
         float stroke = outlinePaint.getStrokeWidth();
 
-        float scaleX = useCenter ? 0.75f + 0.25f * (1f - selectionProgress) : 0.75f;
+        float scaleX = useCenter ? 0.75f + 0.25f * (1f - titleProgress) : 0.75f;
         float textWidth = textPaint.measureText(mText) * scaleX;
 
         canvas.save();
         rect.set(getPaddingLeft() + AndroidUtilities.dp(PADDING_LEFT - PADDING_TEXT), getPaddingTop(), getWidth() - AndroidUtilities.dp(PADDING_LEFT + PADDING_TEXT) - getPaddingRight(), getPaddingTop() + stroke * 2);
         canvas.clipRect(rect, Region.Op.DIFFERENCE);
         rect.set(getPaddingLeft() + stroke, getPaddingTop() + stroke, getWidth() - stroke - getPaddingRight(), getHeight() - stroke - getPaddingBottom());
-        canvas.drawRoundRect(rect, AndroidUtilities.dp(6), AndroidUtilities.dp(6), outlinePaint);
+        canvas.drawRoundRect(rect, AndroidUtilities.dp(8), AndroidUtilities.dp(8), outlinePaint);
         canvas.restore();
 
         float left = getPaddingLeft() + AndroidUtilities.dp(PADDING_LEFT - PADDING_TEXT), lineY = getPaddingTop() + stroke,
@@ -164,14 +248,14 @@ public class OutlineTextContainerView extends FrameLayout {
 
         float activeLeft = left + textWidth + AndroidUtilities.dp(PADDING_LEFT - PADDING_TEXT);
         float fromLeft = left + textWidth / 2f;
-        canvas.drawLine(fromLeft + (activeLeft - fromLeft) * (useCenter ? selectionProgress : 1f), lineY, right, lineY, outlinePaint);
+        canvas.drawLine(fromLeft + (activeLeft - fromLeft) * (useCenter ? titleProgress : 1f), lineY, right, lineY, outlinePaint);
 
         float fromRight = left + textWidth / 2f + AndroidUtilities.dp(PADDING_TEXT);
-        canvas.drawLine(left, lineY, fromRight + (left - fromRight) * (useCenter ? selectionProgress : 1f), lineY, outlinePaint);
+        canvas.drawLine(left, lineY, fromRight + (left - fromRight) * (useCenter ? titleProgress : 1f), lineY, outlinePaint);
 
         canvas.save();
         canvas.scale(scaleX, scaleX, getPaddingLeft() + AndroidUtilities.dp(PADDING_LEFT + PADDING_TEXT), textY);
-        canvas.drawText(mText, getPaddingLeft() + AndroidUtilities.dp(PADDING_LEFT), textY, textPaint);
+        canvas.drawText(mText, getPaddingLeft() + AndroidUtilities.dp(PADDING_LEFT) + textX, textY, textPaint);
         canvas.restore();
     }
 }

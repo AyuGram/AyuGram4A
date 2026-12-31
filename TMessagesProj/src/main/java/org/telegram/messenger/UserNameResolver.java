@@ -3,11 +3,9 @@ package org.telegram.messenger;
 import android.text.TextUtils;
 import android.util.LruCache;
 
-import com.google.android.exoplayer2.util.Consumer;
-
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.TLMethod;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.LaunchActivity;
@@ -25,59 +23,78 @@ public class UserNameResolver {
     }
 
     LruCache<String, CachedPeer> resolvedCache = new LruCache<>(100);
-    HashMap<String, ArrayList<Consumer<Long>>> resolvingConsumers = new HashMap<>();
+    HashMap<String, ArrayList<Utilities.Callback<Long>>> resolvingConsumers = new HashMap<>();
 
-    public void resolve(String username, Consumer<Long> resolveConsumer) {
-        CachedPeer cachedPeer = resolvedCache.get(username);
-        if (cachedPeer != null) {
-            if (System.currentTimeMillis() - cachedPeer.time < CACHE_TIME) {
-                resolveConsumer.accept(cachedPeer.peerId);
-                FileLog.d("resolve username from cache " + username + " " + cachedPeer.peerId);
-                return;
-            } else {
-                resolvedCache.remove(username);
+    public Runnable resolve(String username, Utilities.Callback<Long> resolveConsumer) {
+        return resolve(username, null, resolveConsumer);
+    }
+
+    public Runnable resolve(String username, String referrer, Utilities.Callback<Long> resolveConsumer) {
+        return resolve(username, referrer, false, resolveConsumer);
+    }
+
+    public Runnable resolve(String username, String referrer, boolean force, Utilities.Callback<Long> resolveConsumer) {
+        if (TextUtils.isEmpty(referrer) && !force) {
+            CachedPeer cachedPeer = resolvedCache.get(username);
+            if (cachedPeer != null) {
+                if (System.currentTimeMillis() - cachedPeer.time < CACHE_TIME) {
+                    resolveConsumer.run(cachedPeer.peerId);
+                    FileLog.d("resolve username from cache " + username + " " + cachedPeer.peerId);
+                    return null;
+                } else {
+                    resolvedCache.remove(username);
+                }
             }
         }
 
-        ArrayList<Consumer<Long>> consumers = resolvingConsumers.get(username);
+        ArrayList<Utilities.Callback<Long>> consumers = resolvingConsumers.get(username);
         if (consumers != null) {
             consumers.add(resolveConsumer);
-            return;
+            return null;
         }
         consumers = new ArrayList<>();
         consumers.add(resolveConsumer);
         resolvingConsumers.put(username, consumers);
 
 
-        TLObject req;
+        TLMethod<?> req;
         if (AndroidUtilities.isNumeric(username)) {
-            TLRPC.TL_contacts_resolvePhone resolvePhone = new TLRPC.TL_contacts_resolvePhone();
+            TLMethod_contacts_resolvePhone resolvePhone = new TLMethod_contacts_resolvePhone();
             resolvePhone.phone = username;
             req = resolvePhone;
         } else {
-            TLRPC.TL_contacts_resolveUsername resolveUsername = new TLRPC.TL_contacts_resolveUsername();
+            TLMethod_contacts_resolveUsername resolveUsername = new TLMethod_contacts_resolveUsername();
             resolveUsername.username = username;
+            if (!TextUtils.isEmpty(referrer)) {
+                resolveUsername.referer = referrer;
+            }
             req = resolveUsername;
         }
-        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            ArrayList<Consumer<Long>> finalConsumers = resolvingConsumers.remove(username);
+        final int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            ArrayList<Utilities.Callback<Long>> finalConsumers = resolvingConsumers.remove(username);
             if (finalConsumers == null) {
                 return;
             }
             if (error != null) {
+                if (error != null && error.text != null && "STARREF_EXPIRED".equals(error.text)) {
+                    for (int i = 0; i < finalConsumers.size(); i++) {
+                        finalConsumers.get(i).run(Long.MAX_VALUE);
+                    }
+                    return;
+                }
                 for (int i = 0; i < finalConsumers.size(); i++) {
-                    finalConsumers.get(i).accept(null);
+                    finalConsumers.get(i).run(null);
                 }
 
                 if (error != null && error.text != null && error.text.contains("FLOOD_WAIT")) {
                     BaseFragment fragment = LaunchActivity.getLastFragment();
                     if (fragment != null) {
-                        BulletinFactory.of(fragment).createErrorBulletin(LocaleController.getString("FloodWait", R.string.FloodWait)).show();
+                        BulletinFactory.of(fragment).createErrorBulletin(LocaleController.getString(R.string.FloodWait)).show();
                     }
                 }
                 return;
             }
-            TLRPC.TL_contacts_resolvedPeer res = (TLRPC.TL_contacts_resolvedPeer) response;
+            TLGen_contacts_ResolvedPeer res = (TLGen_contacts_ResolvedPeer) response;
 
             MessagesController.getInstance(currentAccount).putUsers(res.users, false);
             MessagesController.getInstance(currentAccount).putChats(res.chats, false);
@@ -86,12 +103,16 @@ public class UserNameResolver {
             long peerId = MessageObject.getPeerId(res.peer);
             resolvedCache.put(username, new CachedPeer(peerId));
             for (int i = 0; i < finalConsumers.size(); i++) {
-                finalConsumers.get(i).accept(peerId);
+                finalConsumers.get(i).run(peerId);
             }
         }, ConnectionsManager.RequestFlagFailOnServerErrors));
+        return () -> {
+            resolvingConsumers.remove(username);
+            ConnectionsManager.getInstance(currentAccount).cancelRequest(reqId, true);
+        };
     };
 
-    public void update(TLRPC.User oldUser, TLRPC.User user) {
+    public void update(TLGen_User oldUser, TLGen_User user) {
         if (oldUser == null || user == null || oldUser.username == null || TextUtils.equals(oldUser.username, user.username)) {
             return;
         }
@@ -101,7 +122,7 @@ public class UserNameResolver {
         }
     }
 
-    public void update(TLRPC.Chat oldChat, TLRPC.Chat chat) {
+    public void update(TLGen_Chat oldChat, TLGen_Chat chat) {
         if (oldChat == null || chat == null || oldChat.username == null || TextUtils.equals(oldChat.username, chat.username)) {
             return;
         }

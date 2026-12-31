@@ -8,13 +8,16 @@
 
 package org.telegram.ui;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.LocaleController.getString;
+import static org.telegram.ui.bots.AffiliateProgramFragment.percents;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -28,18 +31,19 @@ import android.view.ViewTreeObserver;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
+import androidx.annotation.Nullable;
 import androidx.collection.LongSparseArray;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.exteragram.messenger.ExteraConfig;
-
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
@@ -50,12 +54,15 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
+import org.telegram.ui.ActionBar.SimpleActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Adapters.SearchAdapterHelper;
 import org.telegram.ui.Cells.CheckBoxCell;
@@ -65,7 +72,9 @@ import org.telegram.ui.Cells.LoadingCell;
 import org.telegram.ui.Cells.ManageChatTextCell;
 import org.telegram.ui.Cells.ManageChatUserCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
+import org.telegram.ui.Cells.SlideIntChooseView;
 import org.telegram.ui.Cells.TextCell;
+import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextCheckCell2;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
@@ -74,6 +83,7 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.GigagroupConvertAlert;
 import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.ForegroundColorSpanThemable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RadialProgressView;
 import org.telegram.ui.Components.RecyclerListView;
@@ -82,7 +92,9 @@ import org.telegram.ui.Components.StickerEmptyView;
 import org.telegram.ui.Components.UndoView;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -90,6 +102,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
 
     private static final int VIEW_TYPE_INNER_CHECK = 13;
     private static final int VIEW_TYPE_EXPANDABLE_SWITCH = 14;
+    private static final int VIEW_TYPE_NOT_RESTRICT_BOOSTERS_SLIDER = 15;
+    private static final int VIEW_TYPE_CHECK = 16;
+    private static final int VIEW_TYPE_SLIDER = 17;
 
     private ListAdapter listViewAdapter;
     private StickerEmptyView emptyView;
@@ -97,12 +112,12 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     private LinearLayoutManager layoutManager;
     private SearchAdapter searchListViewAdapter;
     private ActionBarMenuItem searchItem;
-    private ActionBarMenuItem doneItem;
+    private SimpleActionBarDoneButton doneItem;
     private UndoView undoView;
 
-    private TLRPC.Chat currentChat;
-    private TLRPC.ChatFull info;
-    private boolean isChannel, isForum;
+    private TLGen_Chat currentChat;
+    private TLGen_ChatFull info;
+    private boolean isChannel, isCommunity, isForum;
 
     private String initialBannedRights;
     private TLRPC.TL_chatBannedRights defaultBannedRights = new TLRPC.TL_chatBannedRights();
@@ -116,10 +131,11 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     private LongSparseArray<TLObject> contactsMap = new LongSparseArray<>();
     private long chatId;
     private int type;
+    private boolean transfer;
     private boolean loadingUsers;
     private boolean firstLoaded;
 
-    private LongSparseArray<TLRPC.TL_groupCallParticipant> ignoredUsers;
+    private LongSparseArray<TLGen_GroupCallParticipant> ignoredUsers;
 
     private int permissionsSectionRow;
     private int sendMessagesRow;
@@ -139,7 +155,16 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     private int changeInfoRow;
     private int addUsersRow;
     private int pinMessagesRow;
+    private int editTagRow;
+    private int sendReactionsRow;
     private int manageTopicsRow;
+    private int manageLinkedPeersRow;
+
+    private int payRow;
+    private int payInfoRow;
+    private int priceHeaderRow;
+    private int priceRow;
+    private int priceInfoRow;
 
     private int gigaHeaderRow;
     private int gigaConvertRow;
@@ -161,10 +186,15 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     private boolean hideMembersToggleLoading;
     private int hideMembersRow;
     private int hideMembersInfoRow;
+    private int tagsRow;
+    private int tagsInfoRow;
 
     private int slowmodeRow;
     private int slowmodeSelectRow;
     private int slowmodeInfoRow;
+    private int dontRestrictBoostersRow;
+    private int dontRestrictBoostersInfoRow;
+    private int dontRestrictBoostersSliderRow;
 
     private int contactsHeaderRow;
     private int contactsStartRow;
@@ -182,6 +212,10 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     private int loadingUserCellRow;
     private int loadingHeaderRow;
 
+    private int signMessagesRow;
+    private int signMessagesProfilesRow;
+    private int signMessagesInfoRow;
+
     private int delayResults;
 
     private boolean sendMediaExpanded;
@@ -194,6 +228,12 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
 
     private int selectedSlowmode;
     private int initialSlowmode;
+    private boolean isEnabledNotRestrictBoosters;
+    private int notRestrictBoosters;
+
+    private boolean initialSignatures;
+    private boolean initialProfiles;
+    private boolean signatures, profiles;
 
     private final static int search_button = 0;
     private final static int done_button = 1;
@@ -202,11 +242,17 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     public final static int TYPE_ADMIN = 1;
     public final static int TYPE_USERS = 2;
     public final static int TYPE_KICKED = 3;
+    public final static int TYPE_ADMIN_AND_USERS = 4;
 
     public final static int SELECT_TYPE_MEMBERS = 0; // "Subscribers" / "Members"
     public final static int SELECT_TYPE_ADMIN = 1; // "Add Admin"
     public final static int SELECT_TYPE_BLOCK = 2; // "Remove User"
     public final static int SELECT_TYPE_EXCEPTION = 3; // "Add Exception"
+
+    private boolean initialEnablePrice;
+    private boolean enablePrice;
+    private long initialStarsPrice = 10;
+    private long starsPrice = 10;
 
     private boolean openTransitionStarted;
     private FlickerLoadingView flickerLoadingView;
@@ -217,7 +263,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
 
         }
 
-        default void didChangeOwner(TLRPC.User user) {
+        default void didChangeOwner(TLGen_User user) {
 
         }
 
@@ -234,6 +280,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         super(args);
         chatId = arguments.getLong("chat_id");
         type = arguments.getInt("type");
+        transfer = arguments.getBoolean("transfer");
         needOpenSearch = arguments.getBoolean("open_search");
         selectType = arguments.getInt("selectType");
         currentChat = getMessagesController().getChat(chatId);
@@ -247,10 +294,13 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             defaultBannedRights.send_inline = currentChat.default_banned_rights.send_inline;
             defaultBannedRights.send_gifs = currentChat.default_banned_rights.send_gifs;
             defaultBannedRights.pin_messages = currentChat.default_banned_rights.pin_messages;
+            defaultBannedRights.edit_rank = currentChat.default_banned_rights.edit_rank;
+            defaultBannedRights.send_reactions = currentChat.default_banned_rights.send_reactions;
             defaultBannedRights.send_polls = currentChat.default_banned_rights.send_polls;
             defaultBannedRights.invite_users = currentChat.default_banned_rights.invite_users;
             defaultBannedRights.manage_topics = currentChat.default_banned_rights.manage_topics;
             defaultBannedRights.change_info = currentChat.default_banned_rights.change_info;
+            defaultBannedRights.manage_linked_peers = currentChat.default_banned_rights.manage_linked_peers;
             defaultBannedRights.send_photos = currentChat.default_banned_rights.send_photos;
             defaultBannedRights.send_videos = currentChat.default_banned_rights.send_videos;
             defaultBannedRights.send_roundvideos = currentChat.default_banned_rights.send_roundvideos;
@@ -268,8 +318,14 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             }
         }
         initialBannedRights = ChatObject.getBannedRightsString(defaultBannedRights);
-        isChannel = ChatObject.isChannel(currentChat) && !currentChat.megagroup;
+        isCommunity = ChatObject.isCommunity(currentChat);
+        isChannel = ChatObject.isChannel(currentChat) && !currentChat.megagroup && !isCommunity;
         isForum = ChatObject.isForum(currentChat);
+        if (currentChat != null) {
+            initialSignatures = signatures = currentChat.signatures;
+            initialProfiles = profiles = currentChat.signature_profiles;
+        }
+
     }
 
     private void updateRows() {
@@ -284,6 +340,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         addNew2Row = -1;
         hideMembersRow = -1;
         hideMembersInfoRow = -1;
+        tagsRow = -1;
+        tagsInfoRow = -1;
         addNewSectionRow = -1;
         restricted1SectionRow = -1;
         participantsStartRow = -1;
@@ -294,6 +352,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         gigaHeaderRow = -1;
         participantsEndRow = -1;
         participantsInfoRow = -1;
+        signMessagesRow = -1;
+        signMessagesProfilesRow = -1;
+        signMessagesInfoRow = -1;
         blockedEmptyRow = -1;
         permissionsSectionRow = -1;
         sendMessagesRow = -1;
@@ -302,8 +363,11 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         sendPollsRow = -1;
         embedLinksRow = -1;
         addUsersRow = -1;
+        manageLinkedPeersRow = -1;
         manageTopicsRow = -1;
         pinMessagesRow = -1;
+        editTagRow = -1;
+        sendReactionsRow = -1;
         changeInfoRow = -1;
         removedUsersRow = -1;
         contactsHeaderRow = -1;
@@ -316,6 +380,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         slowmodeRow = -1;
         slowmodeSelectRow = -1;
         slowmodeInfoRow = -1;
+        dontRestrictBoostersRow = -1;
+        dontRestrictBoostersInfoRow = -1;
+        dontRestrictBoostersSliderRow = -1;
         loadingProgressRow = -1;
         loadingUserCellRow = -1;
         loadingHeaderRow = -1;
@@ -327,31 +394,43 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         sendMediaVoiceMessagesRow = -1;
         sendMediaVideoMessagesRow = -1;
         sendMediaEmbededLinksRow = -1;
+        payRow = -1;
+        payInfoRow = -1;
+        priceHeaderRow = -1;
+        priceRow = -1;
+        priceInfoRow = -1;
 
         rowCount = 0;
         if (type == TYPE_KICKED) {
             permissionsSectionRow = rowCount++;
-            sendMessagesRow = rowCount++;
-            sendMediaRow = rowCount++;
-            if (sendMediaExpanded) {
-                sendMediaPhotosRow = rowCount++;
-                sendMediaVideosRow = rowCount++;
-                sendMediaStickerGifsRow = rowCount++;
-                sendMediaMusicRow = rowCount++;
-                sendMediaFilesRow = rowCount++;
-                sendMediaVoiceMessagesRow = rowCount++;
-                sendMediaVideoMessagesRow = rowCount++;
-                sendMediaEmbededLinksRow = rowCount++;
-                sendPollsRow = rowCount++;
+
+            if (!isCommunity) {
+                sendMessagesRow = rowCount++;
+                sendMediaRow = rowCount++;
+                if (sendMediaExpanded) {
+                    sendMediaPhotosRow = rowCount++;
+                    sendMediaVideosRow = rowCount++;
+                    sendMediaStickerGifsRow = rowCount++;
+                    sendMediaMusicRow = rowCount++;
+                    sendMediaFilesRow = rowCount++;
+                    sendMediaVoiceMessagesRow = rowCount++;
+                    sendMediaVideoMessagesRow = rowCount++;
+                    sendMediaEmbededLinksRow = rowCount++;
+                    sendPollsRow = rowCount++;
+                    sendReactionsRow = rowCount++;
+                }
+                addUsersRow = rowCount++;
+                pinMessagesRow = rowCount++;
+                editTagRow = rowCount++;
             }
-            addUsersRow = rowCount++;
-            pinMessagesRow = rowCount++;
             changeInfoRow = rowCount++;
-            if (isForum) {
+            if (isCommunity) {
+                manageLinkedPeersRow = rowCount++;
+            } else if (isForum) {
                 manageTopicsRow = rowCount++;
             }
 
-            if (ChatObject.isChannel(currentChat) && currentChat.creator && currentChat.megagroup && !currentChat.gigagroup) {
+            if (ChatObject.isChannel(currentChat) && currentChat.creator && currentChat.megagroup && !currentChat.gigagroup && !isCommunity) {
                 int count = Math.max(currentChat.participants_count, info != null ? info.participants_count : 0);
                 if (count >= getMessagesController().maxMegagroupCount - 1000) {
                     participantsDivider2Row = rowCount++;
@@ -361,7 +440,20 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 }
             }
 
-            if (!ChatObject.isChannel(currentChat) && currentChat.creator || currentChat.megagroup && !currentChat.gigagroup && ChatObject.canBlockUsers(currentChat) || !ChatObject.hasAdminRights(currentChat)) {
+            if (info != null && info.paid_messages_available && !isCommunity && ChatObject.canUserDoAction(currentChat, ChatObject.ACTION_BLOCK_USERS) && (ChatObject.isChannel(currentChat) || currentChat != null && currentChat.creator)) {
+                if (participantsDivider2Row == -1) {
+                    participantsDivider2Row = rowCount++;
+                }
+                payRow = rowCount++;
+                payInfoRow = rowCount++;
+                if (enablePrice) {
+                    priceHeaderRow = rowCount++;
+                    priceRow = rowCount++;
+                    priceInfoRow = rowCount++;
+                }
+            }
+
+            if (!isCommunity && (!ChatObject.isChannel(currentChat) && currentChat.creator || currentChat.megagroup && !currentChat.gigagroup && ChatObject.canBlockUsers(currentChat) || !ChatObject.hasAdminRights(currentChat))) {
                 if (participantsDivider2Row == -1) {
                     participantsDivider2Row = rowCount++;
                 }
@@ -369,7 +461,19 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 slowmodeSelectRow = rowCount++;
                 slowmodeInfoRow = rowCount++;
             }
-            if (ChatObject.isChannel(currentChat) && ChatObject.hasAdminRights(currentChat)) {
+
+            if (isNotRestrictBoostersVisible() && !isCommunity) {
+                if (participantsDivider2Row == -1) {
+                    participantsDivider2Row = rowCount++;
+                }
+                dontRestrictBoostersRow = rowCount++;
+                if (isEnabledNotRestrictBoosters) {
+                    dontRestrictBoostersSliderRow = rowCount++;
+                }
+                dontRestrictBoostersInfoRow = rowCount++;
+            }
+
+            if (ChatObject.isChannel(currentChat) && ChatObject.hasAdminRights(currentChat) && !isCommunity) {
                 if (participantsDivider2Row == -1) {
                     participantsDivider2Row = rowCount++;
                 }
@@ -378,7 +482,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             if (slowmodeInfoRow == -1 && gigaHeaderRow == -1 || removedUsersRow != -1) {
                 participantsDividerRow = rowCount++;
             }
-            if (ChatObject.canBlockUsers(currentChat) && (ChatObject.isChannel(currentChat) || currentChat.creator)) {
+            if (ChatObject.canBlockUsers(currentChat) && !isCommunity && getParticipantsCount() > 1 && (ChatObject.isChannel(currentChat) || currentChat.creator)) {
                 addNewRow = rowCount++;
             }
 
@@ -425,8 +529,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 loadingUserCellRow = rowCount++;
             }
         } else if (type == TYPE_ADMIN) {
-            if (ChatObject.isChannel(currentChat) && currentChat.megagroup && !currentChat.gigagroup && (info == null || info.participants_count <= 200 || !isChannel && info.can_set_stickers)) {
-                //recentActionsRow = rowCount++;
+            if (!transfer && ChatObject.isChannel(currentChat) && currentChat.megagroup && !currentChat.gigagroup && (info == null || info.participants_count <= 200 || !isChannel && info.can_set_stickers)) {
+//                recentActionsRow = rowCount++;
                 if (ChatObject.hasAdminRights(currentChat)) {
                     antiSpamRow = rowCount++;
                     antiSpamInfoRow = rowCount++;
@@ -444,9 +548,20 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     rowCount += participants.size();
                     participantsEndRow = rowCount;
                 }
-                participantsInfoRow = rowCount++;
+                if (!isCommunity) {
+                    participantsInfoRow = rowCount++;
+                }
             } else if (!firstLoaded) {
                 loadingUserCellRow = rowCount++;
+            }
+            if (!transfer && ChatObject.isChannelAndNotMegaGroup(currentChat) && ChatObject.hasAdminRights(currentChat) && !isCommunity) {
+                signMessagesRow = rowCount++;
+                if (signatures) {
+                    signMessagesProfilesRow = rowCount++;
+                    signMessagesInfoRow = rowCount++;
+                } else {
+                    signMessagesInfoRow = rowCount++;
+                }
             }
         } else if (type == TYPE_USERS) {
             if (ChatObject.isChannel(currentChat) && ChatObject.hasAdminRights(currentChat)) {
@@ -455,6 +570,10 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     hideMembersInfoRow = rowCount++;
                 }
             }
+//            if (currentChat != null && !ChatObject.isChannelAndNotMegaGroup(currentChat) && (currentChat.creator || ChatObject.hasAdminRights(currentChat) && ChatObject.canChangeChatInfo(currentChat))) {
+//                tagsRow = rowCount++;
+//                tagsInfoRow = rowCount++;
+//            }
             if (selectType == SELECT_TYPE_MEMBERS && ChatObject.canAddUsers(currentChat)) {
                 addNewRow = rowCount++;
             }
@@ -500,7 +619,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     @Override
     public boolean onFragmentCreate() {
         super.onFragmentCreate();
-        getNotificationCenter().addObserver(this, NotificationCenter.chatInfoDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogDeleted);
         loadChatParticipants(0, 200);
         return true;
     }
@@ -509,42 +629,48 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
         getNotificationCenter().removeObserver(this, NotificationCenter.chatInfoDidLoad);
+        getNotificationCenter().removeObserver(this, NotificationCenter.dialogDeleted);
+    }
+
+    @Override
+    protected boolean useSimpleActionBar() {
+        return true;
     }
 
     @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         searching = false;
 
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         if (type == TYPE_KICKED) {
-            actionBar.setTitle(LocaleController.getString("ChannelPermissions", R.string.ChannelPermissions));
+            simpleActionBar.setTitle(getString("ChannelPermissions", R.string.ChannelPermissions));
         } else if (type == TYPE_BANNED) {
-            actionBar.setTitle(LocaleController.getString("ChannelBlacklist", R.string.ChannelBlacklist));
+            simpleActionBar.setTitle(getString("ChannelBlacklist", R.string.ChannelBlacklist));
         } else if (type == TYPE_ADMIN) {
-            actionBar.setTitle(LocaleController.getString("ChannelAdministrators", R.string.ChannelAdministrators));
+            simpleActionBar.setTitle(getString(R.string.ChannelAdministrators));
         } else if (type == TYPE_USERS) {
             if (selectType == SELECT_TYPE_MEMBERS) {
                 if (isChannel) {
-                    actionBar.setTitle(LocaleController.getString("ChannelSubscribers", R.string.ChannelSubscribers));
+                    simpleActionBar.setTitle(getString(R.string.ChannelSubscribers));
                 } else {
-                    actionBar.setTitle(LocaleController.getString("ChannelMembers", R.string.ChannelMembers));
+                    simpleActionBar.setTitle(getString("ChannelMembers", R.string.ChannelMembers));
                 }
             } else {
                 if (selectType == SELECT_TYPE_ADMIN) {
-                    actionBar.setTitle(LocaleController.getString("ChannelAddAdmin", R.string.ChannelAddAdmin));
+                    simpleActionBar.setTitle(getString("ChannelAddAdmin", R.string.ChannelAddAdmin));
                 } else if (selectType == SELECT_TYPE_BLOCK) {
-                    actionBar.setTitle(LocaleController.getString("ChannelBlockUser", R.string.ChannelBlockUser));
+                    simpleActionBar.setTitle(getString("ChannelBlockUser", R.string.ChannelBlockUser));
                 } else if (selectType == SELECT_TYPE_EXCEPTION) {
-                    actionBar.setTitle(LocaleController.getString("ChannelAddException", R.string.ChannelAddException));
+                    simpleActionBar.setTitle(getString("ChannelAddException", R.string.ChannelAddException));
                 }
             }
         }
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
-                    if (checkDiscard()) {
+                    if (checkDiscard(true)) {
                         finishFragment();
                     }
                 } else if (id == done_button) {
@@ -554,14 +680,11 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         });
         if (selectType != SELECT_TYPE_MEMBERS || type == TYPE_USERS || ChatObject.hasAdminRights(currentChat) && (type == TYPE_BANNED || type == TYPE_KICKED)) {
             searchListViewAdapter = new SearchAdapter(context);
-            ActionBarMenu menu = actionBar.createMenu();
-            searchItem = menu.addItem(search_button, R.drawable.ic_ab_search).setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+            SimpleActionBarMenu menu = simpleActionBar.createMenu();
+            searchItem = menu.addItem(search_button, R.drawable.outline_header_search).setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
                 @Override
                 public void onSearchExpand() {
                     searching = true;
-                    if (doneItem != null) {
-                        doneItem.setVisibility(View.GONE);
-                    }
                 }
 
                 @Override
@@ -573,9 +696,6 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     listViewAdapter.notifyDataSetChanged();
                     listView.setFastScrollVisible(true);
                     listView.setVerticalScrollBarEnabled(false);
-                    if (doneItem != null) {
-                        doneItem.setVisibility(View.VISIBLE);
-                    }
                 }
 
                 @Override
@@ -601,34 +721,31 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 searchItem.setVisibility(View.GONE);
             }
             if (type == TYPE_KICKED) {
-                searchItem.setSearchFieldHint(LocaleController.getString("ChannelSearchException", R.string.ChannelSearchException));
+                searchItem.setSearchFieldHint(getString("ChannelSearchException", R.string.ChannelSearchException));
             } else {
-                searchItem.setSearchFieldHint(LocaleController.getString("Search", R.string.Search));
+                searchItem.setSearchFieldHint(getString("Search", R.string.Search));
             }
             if (!(ChatObject.isChannel(currentChat) || currentChat.creator)) {
                 searchItem.setVisibility(View.GONE);
             }
 
             if (type == TYPE_KICKED) {
-                doneItem = menu.addItemWithWidth(done_button, R.drawable.ic_ab_done, AndroidUtilities.dp(56), LocaleController.getString("Done", R.string.Done));
+                doneItem = simpleActionBar.createDoneButton(done_button, getString(R.string.Save));
             }
+        } else if (type == TYPE_ADMIN && ChatObject.isChannelAndNotMegaGroup(currentChat) && ChatObject.hasAdminRights(currentChat)) {
+            doneItem = simpleActionBar.createDoneButton(done_button, getString(R.string.Save));
         }
 
-        fragmentView = new FrameLayout(context) {
-            @Override
-            protected void dispatchDraw(Canvas canvas) {
-                canvas.drawColor(Theme.getColor(listView.getAdapter() == searchListViewAdapter ? Theme.key_windowBackgroundWhite : Theme.key_windowBackgroundGray));
-                super.dispatchDraw(canvas);
-            }
-        };
+        fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
 
         FrameLayout progressLayout = new FrameLayout(context);
         flickerLoadingView = new FlickerLoadingView(context);
         flickerLoadingView.setViewType(FlickerLoadingView.USERS_TYPE);
         flickerLoadingView.showDate(false);
-        flickerLoadingView.setUseHeaderOffset(true);
-        progressLayout.addView(flickerLoadingView);
+        flickerLoadingView.setUseHeaderOffset(false);
+        flickerLoadingView.setColors(Theme.key_actionBarDefaultSubmenuBackground, Theme.key_listSelector, Theme.key_listSelector);
+        progressLayout.addView(flickerLoadingView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.NO_GRAVITY, 12, 30, 12, 0));
 
         progressBar = new RadialProgressView(context);
         progressLayout.addView(progressBar, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
@@ -637,13 +754,12 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         progressBar.setVisibility(View.GONE);
 
         emptyView = new StickerEmptyView(context, progressLayout, StickerEmptyView.STICKER_TYPE_SEARCH);
-        emptyView.title.setText(LocaleController.getString("NoResult", R.string.NoResult));
-        emptyView.subtitle.setText(LocaleController.getString("SearchEmptyViewFilteredSubtitle2", R.string.SearchEmptyViewFilteredSubtitle2));
+        emptyView.title.setText(getString(R.string.NoResult));
+        emptyView.subtitle.setText(getString(R.string.SearchEmptyViewFilteredSubtitle2));
         emptyView.setVisibility(View.GONE);
         emptyView.setAnimateLayoutChange(true);
         emptyView.showProgress(true, false);
 
-        frameLayout.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         emptyView.addView(progressLayout, 0);
 
         listView = new RecyclerListView(context) {
@@ -654,15 +770,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     fragmentView.invalidate();
                 }
             }
-
-            @Override
-            protected void dispatchDraw(Canvas canvas) {
-                if (permissionsSectionRow >= 0 && participantsDivider2Row >= 0) {
-                    drawSectionBackground(canvas, permissionsSectionRow, Math.max(0, participantsDivider2Row - 1), getThemedColor(Theme.key_windowBackgroundWhite));
-                }
-                super.dispatchDraw(canvas);
-            }
         };
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false) {
             @Override
             public int scrollVerticallyBy(int dy, RecyclerView.Recycler recycler, RecyclerView.State state) {
@@ -706,21 +816,55 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 listView.invalidate();
             }
         };
-        itemAnimator.setDurations(320);
-        itemAnimator.setMoveDelay(0);
-        itemAnimator.setAddDelay(0);
+        itemAnimator.setDurations(420);
+//        itemAnimator.setMoveDelay(0);
+//        itemAnimator.setAddDelay(0);
         itemAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
         itemAnimator.setDelayAnimations(false);
-        listView.setItemAnimator(itemAnimator);
         itemAnimator.setSupportsChangeAnimations(false);
+        listView.setItemAnimator(itemAnimator);
         listView.setAnimateEmptyView(true, RecyclerListView.EMPTY_VIEW_ANIMATION_TYPE_ALPHA);
         listView.setAdapter(listViewAdapter = new ListAdapter(context));
         listView.setVerticalScrollbarPosition(LocaleController.isRTL ? RecyclerListView.SCROLLBAR_POSITION_LEFT : RecyclerListView.SCROLLBAR_POSITION_RIGHT);
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        frameLayout.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         listView.setOnItemClickListener((view, position, x, y) -> {
             boolean listAdapter = listView.getAdapter() == listViewAdapter;
-            if (listAdapter) {
+            if (view instanceof ManageChatUserCell && position != listView.getChildAdapterPosition(view)) {
+                return;
+            }
+            if (position == signMessagesRow) {
+                signatures = !signatures;
+                ((TextCheckCell) view).setChecked(signatures);
+
+                AndroidUtilities.updateVisibleRows(listView);
+                DiffCallback diffCallback = saveState();
+                updateRows();
+                updateListAnimated(diffCallback);
+
+                listViewAdapter.notifyItemChanged(signMessagesInfoRow);
+            } else if (position == signMessagesProfilesRow) {
+                profiles = !profiles;
+                ((TextCheckCell) view).setChecked(profiles);
+
+                AndroidUtilities.updateVisibleRows(listView);
+                DiffCallback diffCallback = saveState();
+                updateRows();
+                updateListAnimated(diffCallback);
+
+                listViewAdapter.notifyItemChanged(signMessagesInfoRow);
+            } else if (position == payRow) {
+                enablePrice = !enablePrice;
+                ((TextCheckCell) view).setChecked(enablePrice);
+
+                AndroidUtilities.updateVisibleRows(listView);
+                DiffCallback diffCallback = saveState();
+                updateRows();
+                updateListAnimated(diffCallback);
+
+                listViewAdapter.notifyItemChanged(payRow);
+            } else if (listAdapter) {
                 if (isExpandableSendMediaRow(position)) {
                     if (!ChatObject.canBlockUsers(currentChat)) {
                         return;
@@ -731,7 +875,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     } else if (position == sendMediaVideosRow) {
                         defaultBannedRights.send_videos = !defaultBannedRights.send_videos;
                     } else if (position == sendMediaStickerGifsRow) {
-                        defaultBannedRights.send_stickers = !defaultBannedRights.send_stickers;
+                        defaultBannedRights.send_stickers = defaultBannedRights.send_games = defaultBannedRights.send_gifs = defaultBannedRights.send_inline = !defaultBannedRights.send_stickers;
                     } else if (position == sendMediaMusicRow) {
                         defaultBannedRights.send_audios = !defaultBannedRights.send_audios;
                     } else if (position == sendMediaFilesRow) {
@@ -752,10 +896,23 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                         defaultBannedRights.embed_links = !defaultBannedRights.embed_links;
                     } else if (position == sendPollsRow) {
                         defaultBannedRights.send_polls = !defaultBannedRights.send_polls;
+                    } else if (position == sendReactionsRow) {
+                        defaultBannedRights.send_reactions = !defaultBannedRights.send_reactions;
                     }
 
                     checkBoxCell.setChecked(!checkBoxCell.isChecked(), true);
                     AndroidUtilities.updateVisibleRows(listView);
+                    DiffCallback diffCallback = saveState();
+                    updateRows();
+                    updateListAnimated(diffCallback);
+                } else if (position == dontRestrictBoostersRow) {
+                    TextCheckCell2 checkBoxCell = (TextCheckCell2) view;
+                    isEnabledNotRestrictBoosters = !checkBoxCell.isChecked();
+                    checkBoxCell.setChecked(isEnabledNotRestrictBoosters);
+                    AndroidUtilities.updateVisibleRows(listView);
+                    DiffCallback diffCallback = saveState();
+                    updateRows();
+                    updateListAnimated(diffCallback);
                 } else if (position == addNewRow) {
                     if (type == TYPE_BANNED || type == TYPE_KICKED) {
                         Bundle bundle = new Bundle();
@@ -784,10 +941,10 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                     DiffCallback diffCallback = saveState();
                                     TLRPC.TL_channelParticipantBanned chatParticipant = new TLRPC.TL_channelParticipantBanned();
                                     if (uid > 0) {
-                                        chatParticipant.peer = new TLRPC.TL_peerUser();
+                                        chatParticipant.peer = new TLGen_Peer_peerUser();
                                         chatParticipant.peer.user_id = uid;
                                     } else {
-                                        chatParticipant.peer = new TLRPC.TL_peerChannel();
+                                        chatParticipant.peer = new TLGen_Peer_peerChannel();
                                         chatParticipant.peer.channel_id = -uid;
                                     }
                                     chatParticipant.date = getConnectionsManager().getCurrentTime();
@@ -820,13 +977,13 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                             }
 
                             @Override
-                            public void didChangeOwner(TLRPC.User user) {
+                            public void didChangeOwner(TLGen_User user) {
                                 onOwnerChaged(user);
                             }
 
                             @Override
                             public void didSelectUser(long uid) {
-                                final TLRPC.User user = getMessagesController().getUser(uid);
+                                final TLGen_User user = getMessagesController().getUser(uid);
                                 if (user != null) {
                                     AndroidUtilities.runOnUIThread(() -> {
                                         if (BulletinFactory.canShowBulletin(ChatUsersActivity.this)) {
@@ -839,7 +996,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                 if (participantsMap.get(uid) == null) {
                                     DiffCallback diffCallback = saveState();
                                     TLRPC.TL_channelParticipantAdmin chatParticipant = new TLRPC.TL_channelParticipantAdmin();
-                                    chatParticipant.peer = new TLRPC.TL_peerUser();
+                                    chatParticipant.peer = new TLGen_Peer_peerUser();
                                     chatParticipant.peer.user_id = user.id;
                                     chatParticipant.date = getConnectionsManager().getCurrentTime();
                                     chatParticipant.promoted_by = getAccountInstance().getUserConfig().clientUserId;
@@ -860,9 +1017,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                         GroupCreateActivity fragment = new GroupCreateActivity(args);
                         fragment.setInfo(info);
                         fragment.setIgnoreUsers(contactsMap != null && contactsMap.size() != 0 ? contactsMap : participantsMap);
-                        fragment.setDelegate(new GroupCreateActivity.ContactsAddActivityDelegate() {
+                        fragment.setDelegate2(new GroupCreateActivity.ContactsAddActivityDelegate() {
                             @Override
-                            public void didSelectUsers(ArrayList<TLRPC.User> users, int fwdCount) {
+                            public void didSelectUsers(ArrayList<TLGen_User> users, int fwdCount) {
                                 if (fragment.getParentActivity() == null) {
                                     return;
                                 }
@@ -874,7 +1031,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                         if (ChatObject.isChannel(currentChat)) {
                                             TLRPC.TL_channelParticipant channelParticipant1 = new TLRPC.TL_channelParticipant();
                                             channelParticipant1.inviter_id = getUserConfig().getClientUserId();
-                                            channelParticipant1.peer = new TLRPC.TL_peerUser();
+                                            channelParticipant1.peer = new TLGen_Peer_peerUser();
                                             channelParticipant1.peer.user_id = user.id;
                                             channelParticipant1.date = getConnectionsManager().getCurrentTime();
                                             array.add(0, channelParticipant1);
@@ -897,7 +1054,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                             }
 
                             @Override
-                            public void needAddBot(TLRPC.User user) {
+                            public void needAddBot(TLGen_User user) {
                                 openRightsEdit(user.id, null, null, null, "", true, ChatRightsEditActivity.TYPE_ADMIN, false);
                             }
                         });
@@ -909,18 +1066,18 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     return;
                 } else if (position == antiSpamRow) {
                     final TextCell textCell = (TextCell) view;
-                    if (info != null && !info.antispam && getParticipantsCount() < getMessagesController().telegramAntispamGroupSizeMin) {
-                        BulletinFactory.of(this).createSimpleBulletin(R.raw.msg_antispam, AndroidUtilities.replaceTags(LocaleController.formatPluralString("ChannelAntiSpamForbidden", getMessagesController().telegramAntispamGroupSizeMin))).show();
+                    if (info != null && !info.antispam && getParticipantsCount() < getMessagesController().config.telegramAntispamGroupSizeMin.get()) {
+                        BulletinFactory.of(this).createSimpleBulletin(R.raw.msg_antispam, AndroidUtilities.replaceTags(LocaleController.formatPluralString("ChannelAntiSpamForbidden", getMessagesController().config.telegramAntispamGroupSizeMin.get()))).show();
                     } else if (info != null && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES) && !antiSpamToggleLoading) {
                         antiSpamToggleLoading = true;
                         boolean wasAntispam = info.antispam;
-                        TLRPC.TL_channels_toggleAntiSpam req = new TLRPC.TL_channels_toggleAntiSpam();
+                        TLMethod_channels_toggleAntiSpam req = new TLMethod_channels_toggleAntiSpam();
                         req.channel = getMessagesController().getInputChannel(chatId);
                         textCell.setChecked(req.enabled = (info.antispam = !info.antispam));
-                        textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES) && (info == null || info.antispam || getParticipantsCount() >= getMessagesController().telegramAntispamGroupSizeMin) ? 0 : R.drawable.permission_locked);
+                        textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES) && (info == null || info.antispam || getParticipantsCount() >= getMessagesController().config.telegramAntispamGroupSizeMin.get()) ? 0 : R.drawable.permission_locked);
                         getConnectionsManager().sendRequest(req, (res, err) -> {
                             if (res != null) {
-                                getMessagesController().processUpdates((TLRPC.Updates) res, false);
+                                getMessagesController().processUpdates((TLGen_Updates) res, false);
                                 getMessagesController().putChatFull(info);
                             }
                             if (err != null && !"CHAT_NOT_MODIFIED".equals(err.text)) {
@@ -929,8 +1086,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                         return;
                                     }
                                     textCell.setChecked(info.antispam = wasAntispam);
-                                    textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES) && (info == null || !info.antispam || getParticipantsCount() >= getMessagesController().telegramAntispamGroupSizeMin) ? 0 : R.drawable.permission_locked);
-                                    BulletinFactory.of(ChatUsersActivity.this).createSimpleBulletin(R.raw.error, LocaleController.getString("UnknownError", R.string.UnknownError)).show();
+                                    textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES) && (info == null || !info.antispam || getParticipantsCount() >= getMessagesController().config.telegramAntispamGroupSizeMin.get()) ? 0 : R.drawable.permission_locked);
+                                    BulletinFactory.of(ChatUsersActivity.this).createSimpleBulletin(R.raw.error, getString("UnknownError", R.string.UnknownError)).show();
                                 });
                             }
                             antiSpamToggleLoading = false;
@@ -939,18 +1096,18 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     return;
                 } else if (position == hideMembersRow) {
                     final TextCell textCell = (TextCell) view;
-                    if (getParticipantsCount() < getMessagesController().hiddenMembersGroupSizeMin) {
-                        BulletinFactory.of(this).createSimpleBulletin(R.raw.contacts_sync_off, AndroidUtilities.replaceTags(LocaleController.formatPluralString("ChannelHiddenMembersForbidden", getMessagesController().hiddenMembersGroupSizeMin))).show();
+                    if (getParticipantsCount() < getMessagesController().config.hiddenMembersGroupSizeMin.get()) {
+                        BulletinFactory.of(this).createSimpleBulletin(R.raw.contacts_sync_off, AndroidUtilities.replaceTags(LocaleController.formatPluralString("ChannelHiddenMembersForbidden", getMessagesController().config.hiddenMembersGroupSizeMin.get()))).show();
                     } else if (info != null && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_BLOCK_USERS) && !hideMembersToggleLoading) {
                         hideMembersToggleLoading = true;
-                        boolean wasParticipantsHidden = info.participants_hidden;
-                        TLRPC.TL_channels_toggleParticipantsHidden req = new TLRPC.TL_channels_toggleParticipantsHidden();
+                        final boolean wasParticipantsHidden = info.participants_hidden;
+                        final TLMethod_channels_toggleParticipantsHidden req = new TLMethod_channels_toggleParticipantsHidden();
                         req.channel = getMessagesController().getInputChannel(chatId);
                         textCell.setChecked(req.enabled = (info.participants_hidden = !info.participants_hidden));
-                        textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_BLOCK_USERS) && (info == null || info.participants_hidden || getParticipantsCount() >= getMessagesController().hiddenMembersGroupSizeMin) ? 0 : R.drawable.permission_locked);
+                        textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_BLOCK_USERS) && (info == null || info.participants_hidden || getParticipantsCount() >= getMessagesController().config.hiddenMembersGroupSizeMin.get()) ? 0 : R.drawable.permission_locked);
                         getConnectionsManager().sendRequest(req, (res, err) -> {
                             if (res != null) {
-                                getMessagesController().processUpdates((TLRPC.Updates) res, false);
+                                getMessagesController().processUpdates((TLGen_Updates) res, false);
                                 getMessagesController().putChatFull(info);
                             }
                             if (err != null && !"CHAT_NOT_MODIFIED".equals(err.text)) {
@@ -959,14 +1116,36 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                         return;
                                     }
                                     textCell.setChecked(info.participants_hidden = wasParticipantsHidden);
-                                    textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_BLOCK_USERS) && (info == null || !info.participants_hidden || getParticipantsCount() >= getMessagesController().hiddenMembersGroupSizeMin) ? 0 : R.drawable.permission_locked);
-                                    BulletinFactory.of(ChatUsersActivity.this).createSimpleBulletin(R.raw.error, LocaleController.getString("UnknownError", R.string.UnknownError)).show();
+                                    textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_BLOCK_USERS) && (info == null || !info.participants_hidden || getParticipantsCount() >= getMessagesController().config.hiddenMembersGroupSizeMin.get()) ? 0 : R.drawable.permission_locked);
+                                    BulletinFactory.of(ChatUsersActivity.this).createSimpleBulletin(R.raw.error, getString("UnknownError", R.string.UnknownError)).show();
                                 });
                             }
                             hideMembersToggleLoading = false;
                         });
                     }
                     return;
+                } else if (position == tagsRow) {
+                    if (currentChat == null) return;
+
+                    final TextCell textCell = (TextCell) view;
+                    final boolean wasChecked = textCell.isChecked();
+                    textCell.setChecked(!textCell.isChecked());
+
+                    final TLMethod_messages_editChatDefaultBannedRights req = new TLMethod_messages_editChatDefaultBannedRights();
+                    req.peer = MessagesController.getInputPeer(currentChat);
+                    if (currentChat.default_banned_rights == null) {
+                        currentChat.default_banned_rights = new TLRPC.TL_chatBannedRights();
+                    }
+                    req.banned_rights = currentChat.default_banned_rights;
+                    req.banned_rights.edit_rank = !textCell.isChecked();
+                    getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+                        if (res != null) {
+                            getMessagesController().processUpdates(res, false);
+                        } else if (err != null) {
+                            textCell.setChecked(wasChecked);
+                            BulletinFactory.of(ChatUsersActivity.this).showForError(err);
+                        }
+                    });
                 } else if (position == removedUsersRow) {
                     Bundle args = new Bundle();
                     args.putLong("chat_id", chatId);
@@ -1011,16 +1190,18 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                         presentFragment(fragment);
                     }
                     return;
-                } else if (position > permissionsSectionRow && position <= Math.max(manageTopicsRow, changeInfoRow)) {
+                } else if (position > permissionsSectionRow && position <= Math.max(manageTopicsRow, changeInfoRow) || position == manageLinkedPeersRow) {
                     TextCheckCell2 checkCell = (TextCheckCell2) view;
                     if (!checkCell.isEnabled() && position != sendMediaRow) {
                         return;
                     }
                     if (checkCell.hasIcon()) {
                         if (ChatObject.isPublic(currentChat) && (position == pinMessagesRow || position == changeInfoRow)) {
-                            BulletinFactory.of(this).createErrorBulletin(LocaleController.getString("EditCantEditPermissionsPublic", R.string.EditCantEditPermissionsPublic)).show();
+                            BulletinFactory.of(this).createErrorBulletin(getString(R.string.EditCantEditPermissionsPublic)).show();
+                        } else if (ChatObject.isDiscussionGroup(currentAccount, chatId) && (position == pinMessagesRow || position == changeInfoRow)) {
+                            BulletinFactory.of(this).createErrorBulletin(getString(R.string.EditCantEditPermissionsDiscussion)).show();
                         } else {
-                            BulletinFactory.of(this).createErrorBulletin(LocaleController.getString("EditCantEditPermissions", R.string.EditCantEditPermissions)).show();
+                            BulletinFactory.of(this).createErrorBulletin(getString("EditCantEditPermissions", R.string.EditCantEditPermissions)).show();
                         }
                         return;
                     }
@@ -1035,12 +1216,16 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     checkCell.setChecked(!checkCell.isChecked());
                     if (position == changeInfoRow) {
                         defaultBannedRights.change_info = !defaultBannedRights.change_info;
+                    } else if (position == manageLinkedPeersRow) {
+                        defaultBannedRights.manage_linked_peers = !defaultBannedRights.manage_linked_peers;
                     } else if (position == addUsersRow) {
                         defaultBannedRights.invite_users = !defaultBannedRights.invite_users;
                     } else if (position == manageTopicsRow) {
                         defaultBannedRights.manage_topics = !defaultBannedRights.manage_topics;
                     } else if (position == pinMessagesRow) {
                         defaultBannedRights.pin_messages = !defaultBannedRights.pin_messages;
+                    } else if (position == editTagRow) {
+                        defaultBannedRights.edit_rank = !defaultBannedRights.edit_rank;
                     } else {
                         if (position == sendMessagesRow) {
                             defaultBannedRights.send_plain = !defaultBannedRights.send_plain;
@@ -1050,6 +1235,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                             if (sendMediaRow >= 0) {
                                 listViewAdapter.notifyItemChanged(sendMediaRow);
                             }
+                            DiffCallback diffCallback = saveState();
+                            updateRows();
+                            updateListAnimated(diffCallback);
                         } else if (position == sendMediaRow) {
                             DiffCallback diffCallback = saveState();
                             sendMediaExpanded = !sendMediaExpanded;
@@ -1067,6 +1255,13 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 }
             }
 
+            if (!(view instanceof ManageChatUserCell)) {
+                return;
+            }
+            TLObject boundParticipant = getBoundParticipant((ManageChatUserCell) view);
+            if (boundParticipant == null) {
+                return;
+            }
             TLRPC.TL_chatBannedRights bannedRights = null;
             TLRPC.TL_chatAdminRights adminRights = null;
             String rank = "";
@@ -1075,8 +1270,11 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             long promoted_by = 0;
             boolean canEditAdmin = false;
             if (listAdapter) {
-                participant = listViewAdapter.getItem(position);
-                if (participant instanceof TLRPC.ChannelParticipant) {
+                participant = boundParticipant;
+                if (participant instanceof TLGen_User) {
+                    peerId = ((TLGen_User) participant).id;
+                    canEditAdmin = true;
+                } else if (participant instanceof TLRPC.ChannelParticipant) {
                     TLRPC.ChannelParticipant channelParticipant = (TLRPC.ChannelParticipant) participant;
                     peerId = MessageObject.getPeerId(channelParticipant.peer);
                     bannedRights = channelParticipant.banned_rights;
@@ -1089,7 +1287,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                             adminRights = new TLRPC.TL_chatAdminRights();
                             adminRights.change_info = adminRights.post_messages = adminRights.edit_messages =
                                     adminRights.delete_messages = adminRights.ban_users = adminRights.invite_users =
-                                            adminRights.manage_topics = adminRights.pin_messages = adminRights.add_admins = true;
+                                            adminRights.manage_topics = adminRights.pin_messages = adminRights.add_admins = adminRights.manage_ranks = true;
                             if (!isChannel) {
                                 adminRights.manage_call = true;
                             }
@@ -1103,16 +1301,16 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                         adminRights = new TLRPC.TL_chatAdminRights();
                         adminRights.change_info = adminRights.post_messages = adminRights.edit_messages =
                                 adminRights.delete_messages = adminRights.ban_users = adminRights.invite_users =
-                                        adminRights.manage_topics = adminRights.pin_messages = adminRights.add_admins = true;
+                                        adminRights.manage_topics = adminRights.pin_messages = adminRights.add_admins = adminRights.manage_ranks = true;
                         if (!isChannel) {
                             adminRights.manage_call = true;
                         }
                     }
                 }
             } else {
-                TLObject object = searchListViewAdapter.getItem(position);
-                if (object instanceof TLRPC.User) {
-                    TLRPC.User user = (TLRPC.User) object;
+                TLObject object = boundParticipant;
+                if (object instanceof TLGen_User) {
+                    TLGen_User user = (TLGen_User) object;
                     getMessagesController().putUser(user, false);
                     participant = getAnyParticipant(peerId = user.id);
                 } else if (object instanceof TLRPC.ChannelParticipant || object instanceof TLRPC.ChatParticipant) {
@@ -1141,16 +1339,16 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 if (selectType != SELECT_TYPE_MEMBERS) {
                     if (selectType == SELECT_TYPE_EXCEPTION || selectType == SELECT_TYPE_ADMIN) {
                         if (selectType != SELECT_TYPE_ADMIN && canEditAdmin && (participant instanceof TLRPC.TL_channelParticipantAdmin || participant instanceof TLRPC.TL_chatParticipantAdmin)) {
-                            final TLRPC.User user = getMessagesController().getUser(peerId);
+                            final TLGen_User user = getMessagesController().getUser(peerId);
                             final TLRPC.TL_chatBannedRights br = bannedRights;
                             final TLRPC.TL_chatAdminRights ar = adminRights;
                             final boolean canEdit = canEditAdmin;
                             final String rankFinal = rank;
                             AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                            builder.setTitle(LocaleController.getString("AppName", R.string.AppName));
+                            builder.setTitle(getString("AppName", R.string.AppName));
                             builder.setMessage(LocaleController.formatString("AdminWillBeRemoved", R.string.AdminWillBeRemoved, UserObject.getUserName(user)));
-                            builder.setPositiveButton(LocaleController.getString("OK", R.string.OK), (dialog, which) -> openRightsEdit(user.id, participant, ar, br, rankFinal, canEdit, selectType == SELECT_TYPE_ADMIN ? 0 : 1, false));
-                            builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+                            builder.setPositiveButton(getString("OK", R.string.OK), (dialog, which) -> openRightsEdit(user.id, participant, ar, br, rankFinal, canEdit, selectType == SELECT_TYPE_ADMIN ? 0 : 1, false));
+                            builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);
                             showDialog(builder.create());
                         } else {
                             openRightsEdit(peerId, participant, adminRights, bannedRights, rank, canEditAdmin, selectType == SELECT_TYPE_ADMIN ? 0 : 1, selectType == SELECT_TYPE_ADMIN || selectType == SELECT_TYPE_EXCEPTION);
@@ -1195,6 +1393,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                             bannedRights.send_inline = true;
                             bannedRights.send_gifs = true;
                             bannedRights.pin_messages = true;
+                            bannedRights.edit_rank = true;
+                            bannedRights.send_reactions = true;
                             bannedRights.send_polls = true;
                             bannedRights.invite_users = true;
                             bannedRights.manage_topics = true;
@@ -1214,7 +1414,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                             }
 
                             @Override
-                            public void didChangeOwner(TLRPC.User user) {
+                            public void didChangeOwner(TLGen_User user) {
                                 onOwnerChaged(user);
                             }
                         });
@@ -1225,8 +1425,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         });
 
         listView.setOnItemLongClickListener((view, position) -> {
-            if (getParentActivity() != null && listView.getAdapter() == listViewAdapter) {
-                return createMenuForParticipant(listViewAdapter.getItem(position), false, view);
+            if (getParentActivity() != null && listView.getAdapter() == listViewAdapter && view instanceof ManageChatUserCell) {
+                return createMenuForParticipant(getBoundParticipant((ManageChatUserCell) view), false, view);
             }
             return false;
         });
@@ -1278,7 +1478,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         }
     }
 
-    private void sortAdmins(ArrayList<TLObject> participants) {
+    public static void sortAdmins(ArrayList<TLObject> participants) {
         Collections.sort(participants, (lhs, rhs) -> {
             int type1 = getChannelAdminParticipantType(lhs);
             int type2 = getChannelAdminParticipantType(rhs);
@@ -1356,11 +1556,11 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         });
     }
 
-    public void setIgnoresUsers(LongSparseArray<TLRPC.TL_groupCallParticipant> participants) {
+    public void setIgnoresUsers(LongSparseArray<TLGen_GroupCallParticipant> participants) {
         ignoredUsers = participants;
     }
 
-    private void onOwnerChaged(TLRPC.User user) {
+    private void onOwnerChaged(TLGen_User user) {
         undoView.showWithAction(-chatId, isChannel ? UndoView.ACTION_OWNER_TRANSFERED_CHANNEL : UndoView.ACTION_OWNER_TRANSFERED_GROUP, user);
         boolean foundAny = false;
         currentChat.creator = false;
@@ -1381,7 +1581,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             TLObject object = map.get(user.id);
             if (object instanceof TLRPC.ChannelParticipant) {
                 TLRPC.TL_channelParticipantCreator creator = new TLRPC.TL_channelParticipantCreator();
-                creator.peer = new TLRPC.TL_peerUser();
+                creator.peer = new TLGen_Peer_peerUser();
                 creator.peer.user_id = user.id;
                 map.put(user.id, creator);
                 int index = arrayList.indexOf(object);
@@ -1395,7 +1595,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             object = map.get(selfUserId);
             if (object instanceof TLRPC.ChannelParticipant) {
                 TLRPC.TL_channelParticipantAdmin admin = new TLRPC.TL_channelParticipantAdmin();
-                admin.peer = new TLRPC.TL_peerUser();
+                admin.peer = new TLGen_Peer_peerUser();
                 admin.peer.user_id = selfUserId;
                 admin.self = true;
                 admin.inviter_id = selfUserId;
@@ -1404,7 +1604,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 admin.admin_rights = new TLRPC.TL_chatAdminRights();
                 admin.admin_rights.change_info = admin.admin_rights.post_messages = admin.admin_rights.edit_messages =
                         admin.admin_rights.delete_messages = admin.admin_rights.ban_users = admin.admin_rights.invite_users =
-                                admin.admin_rights.manage_topics = admin.admin_rights.pin_messages = admin.admin_rights.add_admins = true;
+                                admin.admin_rights.manage_topics = admin.admin_rights.pin_messages = admin.admin_rights.manage_ranks = admin.admin_rights.add_admins = true;
                 if (!isChannel) {
                     admin.admin_rights.manage_call = true;
                 }
@@ -1431,7 +1631,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         }
         if (!foundAny) {
             TLRPC.TL_channelParticipantCreator creator = new TLRPC.TL_channelParticipantCreator();
-            creator.peer = new TLRPC.TL_peerUser();
+            creator.peer = new TLGen_Peer_peerUser();
             creator.peer.user_id = user.id;
             participantsMap.put(user.id, creator);
             participants.add(creator);
@@ -1452,12 +1652,12 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
                 if (!isOpen && backward && needShowBulletin[0] && BulletinFactory.canShowBulletin(ChatUsersActivity.this)) {
                     if (peerId > 0) {
-                        TLRPC.User user = getMessagesController().getUser(peerId);
+                        TLGen_User user = getMessagesController().getUser(peerId);
                         if (user != null) {
                             BulletinFactory.createPromoteToAdminBulletin(ChatUsersActivity.this, user.first_name).show();
                         }
                     } else {
-                        TLRPC.Chat chat = getMessagesController().getChat(-peerId);
+                        TLGen_Chat chat = getMessagesController().getChat(-peerId);
                         if (chat != null) {
                             BulletinFactory.createPromoteToAdminBulletin(ChatUsersActivity.this, chat.title).show();
                         }
@@ -1484,10 +1684,10 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                 newPart.banned_rights = rightsBanned;
                                 newPart.inviter_id = getUserConfig().getClientUserId();
                                 if (peerId > 0) {
-                                    newPart.peer = new TLRPC.TL_peerUser();
+                                    newPart.peer = new TLGen_Peer_peerUser();
                                     newPart.peer.user_id = peerId;
                                 } else {
-                                    newPart.peer = new TLRPC.TL_peerChannel();
+                                    newPart.peer = new TLGen_Peer_peerChannel();
                                     newPart.peer.channel_id = -peerId;
                                 }
                                 newPart.date = date;
@@ -1525,7 +1725,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             }
 
             @Override
-            public void didChangeOwner(TLRPC.User user) {
+            public void didChangeOwner(TLGen_User user) {
                 onOwnerChaged(user);
             }
         });
@@ -1534,7 +1734,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
 
     @Override
     public boolean canBeginSlide() {
-        return checkDiscard();
+        return checkDiscard(true);
     }
 
     private void openRightsEdit(long user_id, TLObject participant, TLRPC.TL_chatAdminRights adminRights, TLRPC.TL_chatBannedRights bannedRights, String rank, boolean canEditAdmin, int type, boolean removeFragment) {
@@ -1559,7 +1759,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             }
 
             @Override
-            public void didChangeOwner(TLRPC.User user) {
+            public void didChangeOwner(TLGen_User user) {
                 onOwnerChaged(user);
             }
         });
@@ -1570,7 +1770,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         if (!ChatObject.isChannel(currentChat)) {
             return;
         }
-        TLRPC.User user = getMessagesController().getUser(userId);
+        TLGen_User user = getMessagesController().getUser(userId);
         getMessagesController().deleteParticipantFromChat(chatId, user);
         if (delegate != null) {
             delegate.didKickParticipant(userId);
@@ -1667,6 +1867,18 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         }
     }
 
+    private TLObject getBoundParticipant(ManageChatUserCell cell) {
+        if (cell.getParent() != listView || cell.getCurrentObject() == null) {
+            return null;
+        }
+        int position = listView.getChildAdapterPosition(cell);
+        if (position == RecyclerView.NO_POSITION) {
+            return null;
+        }
+        TLObject item = listView.getAdapter() == listViewAdapter ? listViewAdapter.getItem(position) : searchListViewAdapter.getItem(position);
+        return item == cell.getTag() ? item : null;
+    }
+
     private boolean createMenuForParticipant(final TLObject participant, boolean resultOnly, View view) {
         if (participant == null || selectType != SELECT_TYPE_MEMBERS) {
             return false;
@@ -1677,6 +1889,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         TLRPC.TL_chatBannedRights bannedRights;
         TLRPC.TL_chatAdminRights adminRights;
         String rank;
+        int joined;
         if (participant instanceof TLRPC.ChannelParticipant) {
             TLRPC.ChannelParticipant channelParticipant = (TLRPC.ChannelParticipant) participant;
             peerId = MessageObject.getPeerId(channelParticipant.peer);
@@ -1685,6 +1898,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             adminRights = channelParticipant.admin_rights;
             date = channelParticipant.date;
             rank = channelParticipant.rank;
+            joined = channelParticipant.date;
         } else if (participant instanceof TLRPC.ChatParticipant) {
             TLRPC.ChatParticipant chatParticipant = (TLRPC.ChatParticipant) participant;
             peerId = chatParticipant.user_id;
@@ -1693,6 +1907,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             bannedRights = null;
             adminRights = null;
             rank = "";
+            joined = chatParticipant.date;
         } else {
             peerId = 0;
             canEdit = false;
@@ -1700,12 +1915,13 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             adminRights = null;
             date = 0;
             rank = null;
+            joined = 0;
         }
         if (peerId == 0 || peerId == getUserConfig().getClientUserId()) {
             return false;
         }
         if (type == TYPE_USERS) {
-            final TLRPC.User user = getMessagesController().getUser(peerId);
+            final TLGen_User user = getMessagesController().getUser(peerId);
             boolean allowSetAdmin = ChatObject.canAddAdmins(currentChat) && (participant instanceof TLRPC.TL_channelParticipant || participant instanceof TLRPC.TL_channelParticipantBanned || participant instanceof TLRPC.TL_chatParticipant || canEdit);
             boolean canEditAdmin = !(participant instanceof TLRPC.TL_channelParticipantAdmin || participant instanceof TLRPC.TL_channelParticipantCreator || participant instanceof TLRPC.TL_chatParticipantCreator || participant instanceof TLRPC.TL_chatParticipantAdmin) || canEdit;
             boolean editingAdmin = participant instanceof TLRPC.TL_channelParticipantAdmin || participant instanceof TLRPC.TL_chatParticipantAdmin;
@@ -1715,46 +1931,53 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 allowSetAdmin &= !UserObject.isDeleted(user);
             }
 
+            boolean showJoinedInMenu = joined != 0 && !ChatObject.isChannelAndNotMegaGroup(currentChat);
             boolean result = allowSetAdmin || (ChatObject.canBlockUsers(currentChat) && canEditAdmin);
-            if (resultOnly || !result) {
+            if (resultOnly || !result && !showJoinedInMenu) {
                 return result;
             }
 
             Utilities.Callback<Integer> openRightsFor = action ->
                 openRightsEdit2(peerId, date, participant, adminRights, bannedRights, rank, canEditAdmin, action, false);
 
-            ItemOptions.makeOptions(this, view)
-                .setScrimViewBackground(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundWhite)))
-                .addIf(allowSetAdmin, R.drawable.msg_admins, editingAdmin ? LocaleController.getString("EditAdminRights", R.string.EditAdminRights) : LocaleController.getString("SetAsAdmin", R.string.SetAsAdmin), () -> openRightsFor.run(0))
-                .addIf(canChangePermission, R.drawable.msg_permissions, LocaleController.getString("ChangePermissions", R.string.ChangePermissions), () -> {
+            ItemOptions options = ItemOptions.makeOptions(this, view)
+                .setScrimViewBackground(listView.getClipBackground(view))
+                .addIf(allowSetAdmin, R.drawable.msg_admins, editingAdmin ? getString(R.string.EditAdminRights) : getString(R.string.SetAsAdmin), () -> openRightsFor.run(0))
+                .addIf(canChangePermission, R.drawable.msg_permissions, getString("ChangePermissions", R.string.ChangePermissions), () -> {
                     if (participant instanceof TLRPC.TL_channelParticipantAdmin || participant instanceof TLRPC.TL_chatParticipantAdmin) {
                         showDialog(
                             new AlertDialog.Builder(getParentActivity())
-                                .setTitle(LocaleController.getString("AppName", R.string.AppName))
-                                .setMessage(LocaleController.formatString("AdminWillBeRemoved", R.string.AdminWillBeRemoved, UserObject.getUserName(user)))
-                                .setPositiveButton(LocaleController.getString("OK", R.string.OK), (dialog, which) -> openRightsFor.run(1))
-                                .setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null)
+                                .setTitle(getString("AppName", R.string.AppName))
+                                .setMessage(LocaleController.formatString(R.string.AdminWillBeRemoved, UserObject.getUserName(user)))
+                                .setPositiveButton(getString("OK", R.string.OK), (dialog, which) -> openRightsFor.run(1))
+                                .setNegativeButton(getString("Cancel", R.string.Cancel), null)
                                 .create()
                         );
                     } else {
                         openRightsFor.run(1);
                     }
                 })
-                .addIf(ChatObject.canBlockUsers(currentChat) && canEditAdmin, R.drawable.msg_remove, isChannel ? LocaleController.getString("ChannelRemoveUser", R.string.ChannelRemoveUser) : LocaleController.getString("KickFromGroup", R.string.KickFromGroup), true, () -> {
+                .addIf(ChatObject.canBlockUsers(currentChat) && canEditAdmin, R.drawable.msg_remove, isChannel ? getString("ChannelRemoveUser", R.string.ChannelRemoveUser) : getString("KickFromGroup", R.string.KickFromGroup), true, () -> {
                     getMessagesController().deleteParticipantFromChat(chatId, user);
                     removeParticipants(peerId);
                     if (currentChat != null && user != null && BulletinFactory.canShowBulletin(this)) {
                         BulletinFactory.createRemoveFromChatBulletin(this, user, currentChat.title).show();
                     }
                 })
-                .setMinWidth(190)
-                .show();
+                .setMinWidth(190);
+            if (showJoinedInMenu) {
+                if (result) {
+                    options.addGap();
+                }
+                options.addText(LocaleController.formatGroupMemberJoined(joined), 13);
+            }
+            options.show();
         } else {
 
             ItemOptions options = ItemOptions.makeOptions(this, view);
 
             if (type == TYPE_KICKED && ChatObject.canBlockUsers(currentChat)) {
-                options.add(R.drawable.msg_permissions, LocaleController.getString("ChannelEditPermissions", R.string.ChannelEditPermissions), () -> {
+                options.add(R.drawable.msg_permissions, getString(R.string.ChannelEditPermissions), () -> {
                     ChatRightsEditActivity fragment = new ChatRightsEditActivity(peerId, chatId, null, defaultBannedRights, bannedRights, rank, ChatRightsEditActivity.TYPE_BANNED, true, false, null);
                     fragment.setDelegate(new ChatRightsEditActivity.ChatRightsEditActivityDelegate() {
                         @Override
@@ -1769,24 +1992,25 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                         }
 
                         @Override
-                        public void didChangeOwner(TLRPC.User user) {
+                        public void didChangeOwner(TLGen_User user) {
                             onOwnerChaged(user);
                         }
                     });
                     presentFragment(fragment);
                 });
-                options.add(R.drawable.msg_delete, LocaleController.getString("ChannelDeleteFromList", R.string.ChannelDeleteFromList), true, () -> deletePeer(peerId));
+                options.add(R.drawable.msg_delete, getString("ChannelDeleteFromList", R.string.ChannelDeleteFromList), true, () -> deletePeer(peerId));
             } else if (type == TYPE_BANNED && ChatObject.canBlockUsers(currentChat)) {
-                if (ChatObject.canAddUsers(currentChat) && peerId > 0) {
-                    options.add(R.drawable.msg_contact_add, isChannel ? LocaleController.getString("ChannelAddToChannel", R.string.ChannelAddToChannel) : LocaleController.getString("ChannelAddToGroup", R.string.ChannelAddToGroup), () -> {
-                        TLRPC.User user = getMessagesController().getUser(peerId);
+                if (ChatObject.canAddUsers(currentChat) && peerId > 0 && !ChatObject.isCommunity(currentChat)) {
+                    options.add(R.drawable.msg_contact_add, isChannel ? getString(R.string.ChannelAddToChannel) : getString(R.string.ChannelAddToGroup), () -> {
+                        deletePeer(peerId);
+                        TLGen_User user = getMessagesController().getUser(peerId);
                         getMessagesController().addUserToChat(chatId, user, 0, null, ChatUsersActivity.this, null);
                     });
                 }
-                options.add(R.drawable.msg_delete, LocaleController.getString("ChannelDeleteFromList", R.string.ChannelDeleteFromList), true, () -> deletePeer(peerId));
+                options.add(R.drawable.msg_delete, getString("ChannelDeleteFromList", R.string.ChannelDeleteFromList), true, () -> deletePeer(peerId));
             } else if (type == TYPE_ADMIN && ChatObject.canAddAdmins(currentChat) && canEdit) {
                 if (currentChat.creator || !(participant instanceof TLRPC.TL_channelParticipantCreator)) {
-                    options.add(R.drawable.msg_admins, LocaleController.getString("EditAdminRights", R.string.EditAdminRights), () -> {
+                    options.add(R.drawable.msg_admins, getString("EditAdminRights", R.string.EditAdminRights), () -> {
                         ChatRightsEditActivity fragment = new ChatRightsEditActivity(peerId, chatId, adminRights, null, null, rank, ChatRightsEditActivity.TYPE_ADMIN, true, false, null);
                         fragment.setDelegate(new ChatRightsEditActivity.ChatRightsEditActivityDelegate() {
                             @Override
@@ -1801,20 +2025,20 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                             }
 
                             @Override
-                            public void didChangeOwner(TLRPC.User user) {
+                            public void didChangeOwner(TLGen_User user) {
                                 onOwnerChaged(user);
                             }
                         });
                         presentFragment(fragment);
                     });
                 }
-                options.add(R.drawable.msg_remove, LocaleController.getString("ChannelRemoveUserAdmin", R.string.ChannelRemoveUserAdmin), true, () -> {
+                options.add(R.drawable.msg_remove, getString("ChannelRemoveUserAdmin", R.string.ChannelRemoveUserAdmin), true, () -> {
                     getMessagesController().setUserAdminRole(chatId, getMessagesController().getUser(peerId), new TLRPC.TL_chatAdminRights(), "", !isChannel, ChatUsersActivity.this, false, false, null, null);
                     removeParticipants(peerId);
                 });
             }
 
-            options.setScrimViewBackground(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundWhite)));
+            options.setScrimViewBackground(listView.getClipBackground(view));
             options.setMinWidth(190);
 
             boolean result = options.getItemsCount() > 0;
@@ -1828,43 +2052,72 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     }
 
     private void deletePeer(long peerId) {
-        TLRPC.TL_channels_editBanned req = new TLRPC.TL_channels_editBanned();
-        req.participant = getMessagesController().getInputPeer(peerId);
-        req.channel = getMessagesController().getInputChannel(chatId);
-        req.banned_rights = new TLRPC.TL_chatBannedRights();
-        getConnectionsManager().sendRequest(req, (response, error) -> {
-            if (response != null) {
-                final TLRPC.Updates updates = (TLRPC.Updates) response;
-                getMessagesController().processUpdates(updates, false);
-                if (!updates.chats.isEmpty()) {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        TLRPC.Chat chat = updates.chats.get(0);
-                        getMessagesController().loadFullChat(chat.id, 0, true);
-                    }, 1000);
+        if (isCommunity) {
+            TLMethod_communities_toggleParticipantBanned req =
+                new TLMethod_communities_toggleParticipantBanned();
+            req.participant = getMessagesController().getInputPeer(peerId);
+            req.community = getMessagesController().getInputChannel(chatId);
+            req.unban = true;
+            getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (response, error) -> {
+                AndroidUtilities.runOnUIThread(() -> {
+                    getMessagesController().loadFullChat(chatId, 0, true);
+                }, 1000);
+            });
+        } else {
+            TLMethod_channels_editBanned req = new TLMethod_channels_editBanned();
+            req.participant = getMessagesController().getInputPeer(peerId);
+            req.channel = getMessagesController().getInputChannel(chatId);
+            req.banned_rights = new TLRPC.TL_chatBannedRights();
+            getConnectionsManager().sendRequest(req, (response, error) -> {
+                if (response != null) {
+                    final TLGen_Updates updates = (TLGen_Updates) response;
+                    getMessagesController().processUpdates(updates, false);
+                    if (!updates.chats.isEmpty()) {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            TLGen_Chat chat = updates.chats.get(0);
+                            getMessagesController().loadFullChat(chat.id, 0, true);
+                        }, 1000);
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.chatInfoDidLoad) {
-            TLRPC.ChatFull chatFull = (TLRPC.ChatFull) args[0];
+            TLGen_ChatFull chatFull = (TLGen_ChatFull) args[0];
             boolean byChannelUsers = (Boolean) args[2];
             if (chatFull.id == chatId && (!byChannelUsers || !ChatObject.isChannel(currentChat))) {
                 boolean hadInfo = info != null;
                 info = chatFull;
                 if (!hadInfo) {
                     selectedSlowmode = initialSlowmode = getCurrentSlowmode();
+                    isEnabledNotRestrictBoosters = info.boosts_unrestrict > 0;
+                    notRestrictBoosters = info.boosts_unrestrict;
+
+                    final TLGen_Chat chat = getMessagesController().getChat(chatId);
+                    final long stars = chat == null ? 0 : chat.send_paid_messages_stars;
+                    initialEnablePrice = enablePrice = stars > 0;
+                    initialStarsPrice = starsPrice = Utilities.clamp(stars > 0 ? stars : 10, getMessagesController().config.starsPaidMessageAmountMax.get(), 1);
                 }
                 AndroidUtilities.runOnUIThread(() -> loadChatParticipants(0, 200));
+            }
+        } else if (id == NotificationCenter.dialogDeleted) {
+            long dialogId = (long) args[0];
+            if (dialogId == -chatId) {
+                if (parentLayout != null && parentLayout.getLastFragment() == this) {
+                    finishFragment();
+                } else {
+                    removeSelfFromStack();
+                }
             }
         }
     }
 
     @Override
-    public boolean onBackPressed() {
-        return checkDiscard();
+    public boolean onBackPressed(boolean invoked) {
+        return checkDiscard(invoked);
     }
 
     public void setDelegate(ChatUsersActivityDelegate chatUsersActivityDelegate) {
@@ -1873,18 +2126,20 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
 
     private int getCurrentSlowmode() {
         if (info != null) {
-            if (info.slowmode_seconds == 10) {
+            if (info.slowmode_seconds == 5) {
                 return 1;
-            } else if (info.slowmode_seconds == 30) {
+            } else if (info.slowmode_seconds == 10) {
                 return 2;
-            } else if (info.slowmode_seconds == 60) {
+            } else if (info.slowmode_seconds == 30) {
                 return 3;
-            } else if (info.slowmode_seconds == 5 * 60) {
+            } else if (info.slowmode_seconds == 60) {
                 return 4;
-            } else if (info.slowmode_seconds == 15 * 60) {
+            } else if (info.slowmode_seconds == 5 * 60) {
                 return 5;
-            } else if (info.slowmode_seconds == 60 * 60) {
+            } else if (info.slowmode_seconds == 15 * 60) {
                 return 6;
+            } else if (info.slowmode_seconds == 60 * 60) {
+                return 7;
             }
         }
         return 0;
@@ -1892,16 +2147,18 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
 
     private int getSecondsForIndex(int index) {
         if (index == 1) {
-            return 10;
+            return 5;
         } else if (index == 2) {
-            return 30;
+            return 10;
         } else if (index == 3) {
-            return 60;
+            return 30;
         } else if (index == 4) {
-            return 5 * 60;
+            return 60;
         } else if (index == 5) {
-            return 15 * 60;
+            return 5 * 60;
         } else if (index == 6) {
+            return 15 * 60;
+        } else if (index == 7) {
             return 60 * 60;
         }
         return 0;
@@ -1917,19 +2174,22 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         }
     }
 
-    private boolean checkDiscard() {
+    private boolean checkDiscard(boolean invoked) {
+        if (transfer) return true;
         String newBannedRights = ChatObject.getBannedRightsString(defaultBannedRights);
-        if (!newBannedRights.equals(initialBannedRights) || initialSlowmode != selectedSlowmode) {
-            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-            builder.setTitle(LocaleController.getString("UserRestrictionsApplyChanges", R.string.UserRestrictionsApplyChanges));
-            if (isChannel) {
-                builder.setMessage(LocaleController.getString("ChannelSettingsChangedAlert", R.string.ChannelSettingsChangedAlert));
-            } else {
-                builder.setMessage(LocaleController.getString("GroupSettingsChangedAlert", R.string.GroupSettingsChangedAlert));
+        if (!newBannedRights.equals(initialBannedRights) || initialSlowmode != selectedSlowmode || hasNotRestrictBoostersChanges() || signatures != initialSignatures || (signatures && profiles) != initialProfiles) {
+            if (invoked) {
+                final AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                builder.setTitle(getString("UserRestrictionsApplyChanges", R.string.UserRestrictionsApplyChanges));
+                if (isChannel) {
+                    builder.setMessage(getString("ChannelSettingsChangedAlert", R.string.ChannelSettingsChangedAlert));
+                } else {
+                    builder.setMessage(getString("GroupSettingsChangedAlert", R.string.GroupSettingsChangedAlert));
+                }
+                builder.setPositiveButton(getString("ApplyTheme", R.string.ApplyTheme), (dialogInterface, i) -> processDone());
+                builder.setNegativeButton(getString("PassportDiscard", R.string.PassportDiscard), (dialog, which) -> finishFragment());
+                showDialog(builder.create());
             }
-            builder.setPositiveButton(LocaleController.getString("ApplyTheme", R.string.ApplyTheme), (dialogInterface, i) -> processDone());
-            builder.setNegativeButton(LocaleController.getString("PassportDiscard", R.string.PassportDiscard), (dialog, which) -> finishFragment());
-            showDialog(builder.create());
             return false;
         }
         return true;
@@ -1945,92 +2205,104 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         }
         StringBuilder builder = new StringBuilder();
         if (rights.view_messages && defaultBannedRights.view_messages != rights.view_messages) {
-            builder.append(LocaleController.getString("UserRestrictionsNoRead", R.string.UserRestrictionsNoRead));
+            builder.append(getString("UserRestrictionsNoRead", R.string.UserRestrictionsNoRead));
         }
         if (rights.send_messages && defaultBannedRights.send_plain != rights.send_plain) {
             if (builder.length() != 0) {
                 builder.append(", ");
             }
-            builder.append(LocaleController.getString("UserRestrictionsNoSendText", R.string.UserRestrictionsNoSendText));
+            builder.append(getString("UserRestrictionsNoSendText", R.string.UserRestrictionsNoSendText));
         }
         if (rights.send_media && defaultBannedRights.send_media != rights.send_media) {
             if (builder.length() != 0) {
                 builder.append(", ");
             }
-            builder.append(LocaleController.getString("UserRestrictionsNoSendMedia", R.string.UserRestrictionsNoSendMedia));
+            builder.append(getString("UserRestrictionsNoSendMedia", R.string.UserRestrictionsNoSendMedia));
         } else {
             if (rights.send_photos && defaultBannedRights.send_photos != rights.send_photos) {
                 if (builder.length() != 0) {
                     builder.append(", ");
                 }
-                builder.append(LocaleController.getString("UserRestrictionsNoSendPhotos", R.string.UserRestrictionsNoSendPhotos));
+                builder.append(getString("UserRestrictionsNoSendPhotos", R.string.UserRestrictionsNoSendPhotos));
             }
             if (rights.send_videos && defaultBannedRights.send_videos != rights.send_videos) {
                 if (builder.length() != 0) {
                     builder.append(", ");
                 }
-                builder.append(LocaleController.getString("UserRestrictionsNoSendVideos", R.string.UserRestrictionsNoSendVideos));
+                builder.append(getString("UserRestrictionsNoSendVideos", R.string.UserRestrictionsNoSendVideos));
             }
             if (rights.send_audios && defaultBannedRights.send_audios != rights.send_audios) {
                 if (builder.length() != 0) {
                     builder.append(", ");
                 }
-                builder.append(LocaleController.getString("UserRestrictionsNoSendMusic", R.string.UserRestrictionsNoSendMusic));
+                builder.append(getString("UserRestrictionsNoSendMusic", R.string.UserRestrictionsNoSendMusic));
             }
             if (rights.send_docs && defaultBannedRights.send_docs != rights.send_docs) {
                 if (builder.length() != 0) {
                     builder.append(", ");
                 }
-                builder.append(LocaleController.getString("UserRestrictionsNoSendDocs", R.string.UserRestrictionsNoSendDocs));
+                builder.append(getString("UserRestrictionsNoSendDocs", R.string.UserRestrictionsNoSendDocs));
             }
             if (rights.send_voices && defaultBannedRights.send_voices != rights.send_voices) {
                 if (builder.length() != 0) {
                     builder.append(", ");
                 }
-                builder.append(LocaleController.getString("UserRestrictionsNoSendVoice", R.string.UserRestrictionsNoSendVoice));
+                builder.append(getString("UserRestrictionsNoSendVoice", R.string.UserRestrictionsNoSendVoice));
             }
             if (rights.send_roundvideos && defaultBannedRights.send_roundvideos != rights.send_roundvideos) {
                 if (builder.length() != 0) {
                     builder.append(", ");
                 }
-                builder.append(LocaleController.getString("UserRestrictionsNoSendRound", R.string.UserRestrictionsNoSendRound));
+                builder.append(getString("UserRestrictionsNoSendRound", R.string.UserRestrictionsNoSendRound));
             }
         }
         if (rights.send_stickers && defaultBannedRights.send_stickers != rights.send_stickers) {
             if (builder.length() != 0) {
                 builder.append(", ");
             }
-            builder.append(LocaleController.getString("UserRestrictionsNoSendStickers", R.string.UserRestrictionsNoSendStickers));
+            builder.append(getString("UserRestrictionsNoSendStickers", R.string.UserRestrictionsNoSendStickers));
         }
         if (rights.send_polls && defaultBannedRights.send_polls != rights.send_polls) {
             if (builder.length() != 0) {
                 builder.append(", ");
             }
-            builder.append(LocaleController.getString("UserRestrictionsNoSendPolls", R.string.UserRestrictionsNoSendPolls));
+            builder.append(getString("UserRestrictionsNoSendPolls", R.string.UserRestrictionsNoSendPolls));
         }
         if (rights.embed_links && !rights.send_plain && defaultBannedRights.embed_links != rights.embed_links) {
             if (builder.length() != 0) {
                 builder.append(", ");
             }
-            builder.append(LocaleController.getString("UserRestrictionsNoEmbedLinks", R.string.UserRestrictionsNoEmbedLinks));
+            builder.append(getString("UserRestrictionsNoEmbedLinks", R.string.UserRestrictionsNoEmbedLinks));
         }
         if (rights.invite_users && defaultBannedRights.invite_users != rights.invite_users) {
             if (builder.length() != 0) {
                 builder.append(", ");
             }
-            builder.append(LocaleController.getString("UserRestrictionsNoInviteUsers", R.string.UserRestrictionsNoInviteUsers));
+            builder.append(getString("UserRestrictionsNoInviteUsers", R.string.UserRestrictionsNoInviteUsers));
         }
         if (rights.pin_messages && defaultBannedRights.pin_messages != rights.pin_messages) {
             if (builder.length() != 0) {
                 builder.append(", ");
             }
-            builder.append(LocaleController.getString("UserRestrictionsNoPinMessages", R.string.UserRestrictionsNoPinMessages));
+            builder.append(getString(R.string.UserRestrictionsNoPinMessages));
+        }
+        if (rights.edit_rank && defaultBannedRights.edit_rank != rights.edit_rank) {
+            if (builder.length() != 0) {
+                builder.append(", ");
+            }
+            builder.append(getString(R.string.UserRestrictionsNoEditTags));
+        }
+        if (rights.send_reactions && defaultBannedRights.send_reactions != rights.send_reactions) {
+            if (builder.length() != 0) {
+                builder.append(", ");
+            }
+            builder.append(getString(R.string.UserRestrictionsNoSendReactions));
         }
         if (rights.change_info && defaultBannedRights.change_info != rights.change_info) {
             if (builder.length() != 0) {
                 builder.append(", ");
             }
-            builder.append(LocaleController.getString("UserRestrictionsNoChangeInfo", R.string.UserRestrictionsNoChangeInfo));
+            builder.append(getString(R.string.UserRestrictionsNoChangeInfo));
         }
         if (builder.length() != 0) {
             builder.replace(0, 1, builder.substring(0, 1).toUpperCase());
@@ -2040,39 +2312,96 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     }
 
     private void processDone() {
-        if (type != TYPE_KICKED) {
-            return;
-        }
-        if (currentChat.creator && !ChatObject.isChannel(currentChat) && selectedSlowmode != initialSlowmode && info != null) {
-            MessagesController.getInstance(currentAccount).convertToMegaGroup(getParentActivity(), chatId, this, param -> {
-                if (param != 0) {
-                    chatId = param;
-                    currentChat = MessagesController.getInstance(currentAccount).getChat(param);
-                    processDone();
+        if (type == TYPE_KICKED) {
+            if (currentChat.creator && !ChatObject.isChannel(currentChat) && (selectedSlowmode != initialSlowmode || enablePrice) && info != null) {
+                MessagesController.getInstance(currentAccount).convertToMegaGroup(getParentActivity(), chatId, this, param -> {
+                    if (param != 0) {
+                        chatId = param;
+                        currentChat = MessagesController.getInstance(currentAccount).getChat(param);
+                        processDone();
+                    }
+                });
+                return;
+            }
+            String newBannedRights = ChatObject.getBannedRightsString(defaultBannedRights);
+            if (!newBannedRights.equals(initialBannedRights)) {
+                getMessagesController().setDefaultBannedRole(chatId, defaultBannedRights, ChatObject.isChannel(currentChat), this);
+                TLGen_Chat chat = getMessagesController().getChat(chatId);
+                if (chat != null) {
+                    chat.default_banned_rights = defaultBannedRights;
                 }
-            });
-            return;
-        }
-        String newBannedRights = ChatObject.getBannedRightsString(defaultBannedRights);
-        if (!newBannedRights.equals(initialBannedRights)) {
-            getMessagesController().setDefaultBannedRole(chatId, defaultBannedRights, ChatObject.isChannel(currentChat), this);
-            TLRPC.Chat chat = getMessagesController().getChat(chatId);
-            if (chat != null) {
-                chat.default_banned_rights = defaultBannedRights;
+            }
+            if (selectedSlowmode != initialSlowmode && info != null) {
+                info.slowmode_seconds = getSecondsForIndex(selectedSlowmode);
+                info.flags |= 131072;
+                getMessagesController().setChannelSlowMode(chatId, info.slowmode_seconds);
+            }
+
+            if (enablePrice != initialEnablePrice || enablePrice && initialStarsPrice != starsPrice) {
+                final TLMethod_channels_updatePaidMessagesPrice req = new TLMethod_channels_updatePaidMessagesPrice();
+                req.channel = getMessagesController().getInputChannel(chatId);
+                req.send_paid_messages_stars = enablePrice ? starsPrice : 0;
+                getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+
+                }));
+
+                final TLGen_Chat chat = getMessagesController().getChat(chatId);
+                if (chat != null) {
+                    if (enablePrice) {
+                        chat.flags2 |= 16384;
+                        chat.send_paid_messages_stars = starsPrice;
+                    } else {
+                        chat.flags2 &=~ 16384;
+                        chat.send_paid_messages_stars = 0;
+                    }
+                    getMessagesController().putChat(chat, true);
+                }
+            }
+
+            if (hasNotRestrictBoostersChanges()) {
+                boolean isEnabledNotRestrictBoosters = this.isEnabledNotRestrictBoosters && isNotRestrictBoostersVisible();
+                if (isEnabledNotRestrictBoosters && notRestrictBoosters == 0) {
+                    getMessagesController().setBoostsToUnblockRestrictions(chatId, 1);
+                } else if (!isEnabledNotRestrictBoosters && notRestrictBoosters != 0) {
+                    getMessagesController().setBoostsToUnblockRestrictions(chatId, 0);
+                } else {
+                    getMessagesController().setBoostsToUnblockRestrictions(chatId, notRestrictBoosters);
+                }
+            }
+        } else if (type == TYPE_ADMIN) {
+            if (signatures != initialSignatures || (signatures && profiles) != initialProfiles) {
+                getMessagesController().toggleChannelSignatures(chatId, signatures, signatures && profiles);
             }
         }
-        if (selectedSlowmode != initialSlowmode && info != null) {
-            info.slowmode_seconds = getSecondsForIndex(selectedSlowmode);
-            info.flags |= 131072;
-            getMessagesController().setChannelSlowMode(chatId, info.slowmode_seconds);
-        }
+
         finishFragment();
     }
 
-    public void setInfo(TLRPC.ChatFull chatFull) {
+    private boolean hasNotRestrictBoostersChanges() {
+        boolean isEnabledNotRestrictBoosters = this.isEnabledNotRestrictBoosters && isNotRestrictBoostersVisible();
+        return info != null && (info.boosts_unrestrict != notRestrictBoosters
+                || (isEnabledNotRestrictBoosters && notRestrictBoosters == 0)
+                || (!isEnabledNotRestrictBoosters && notRestrictBoosters != 0));
+    }
+
+    private boolean isNotRestrictBoostersVisible() {
+        return currentChat.megagroup && !currentChat.gigagroup && ChatObject.canUserDoAdminAction(currentChat,ChatObject.ACTION_DELETE_MESSAGES) &&
+                (selectedSlowmode > 0 || defaultBannedRights.send_plain || defaultBannedRights.send_media || defaultBannedRights.send_photos || defaultBannedRights.send_videos
+                        || defaultBannedRights.send_stickers || defaultBannedRights.send_audios || defaultBannedRights.send_docs
+                        || defaultBannedRights.send_voices || defaultBannedRights.send_roundvideos || defaultBannedRights.embed_links || defaultBannedRights.send_polls || defaultBannedRights.send_reactions);
+    }
+
+    public void setInfo(TLGen_ChatFull chatFull) {
         info = chatFull;
         if (info != null) {
             selectedSlowmode = initialSlowmode = getCurrentSlowmode();
+            isEnabledNotRestrictBoosters = info.boosts_unrestrict > 0;
+            notRestrictBoosters = info.boosts_unrestrict;
+
+            final TLGen_Chat chat = getMessagesController().getChat(chatId);
+            final long stars = chat == null ? 0 : chat.send_paid_messages_stars;
+            initialEnablePrice = enablePrice = stars > 0;
+            initialStarsPrice = starsPrice = Utilities.clamp(stars > 0 ? stars : 10, getMessagesController().config.starsPaidMessageAmountMax.get(), 1);
         }
     }
 
@@ -2081,7 +2410,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         return true;
     }
 
-    private int getChannelAdminParticipantType(TLObject participant) {
+    public static int getChannelAdminParticipantType(TLObject participant) {
         if (participant instanceof TLRPC.TL_channelParticipantCreator || participant instanceof TLRPC.TL_channelParticipantSelf) {
             return 0;
         } else if (participant instanceof TLRPC.TL_channelParticipantAdmin || participant instanceof TLRPC.TL_channelParticipant) {
@@ -2100,45 +2429,45 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         loadChatParticipants(offset, count, true);
     }
 
-    private ArrayList<TLRPC.TL_channels_getParticipants> loadChatParticipantsRequests(int offset, int count, boolean reset) {
-        TLRPC.TL_channels_getParticipants req = new TLRPC.TL_channels_getParticipants();
-        ArrayList<TLRPC.TL_channels_getParticipants> requests = new ArrayList<>();
+    private ArrayList<TLMethod_channels_getParticipants> loadChatParticipantsRequests(int offset, int count, boolean reset) {
+        TLMethod_channels_getParticipants req = new TLMethod_channels_getParticipants();
+        ArrayList<TLMethod_channels_getParticipants> requests = new ArrayList<>();
         requests.add(req);
         req.channel = getMessagesController().getInputChannel(chatId);
         if (type == TYPE_BANNED) {
-            req.filter = new TLRPC.TL_channelParticipantsKicked();
+            req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsKicked();
         } else if (type == TYPE_ADMIN) {
-            req.filter = new TLRPC.TL_channelParticipantsAdmins();
+            req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsAdmins();
         } else if (type == TYPE_USERS) {
             if (info != null && info.participants_count <= 200 && currentChat != null && currentChat.megagroup) {
-                req.filter = new TLRPC.TL_channelParticipantsRecent();
+                req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsRecent();
             } else {
                 if (selectType == SELECT_TYPE_ADMIN) {
                     if (!contactsEndReached) {
                         delayResults = 2;
-                        req.filter = new TLRPC.TL_channelParticipantsContacts();
+                        req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsContacts();
                         contactsEndReached = true;
                         requests.addAll(loadChatParticipantsRequests(0, 200, false));
                     } else {
-                        req.filter = new TLRPC.TL_channelParticipantsRecent();
+                        req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsRecent();
                     }
                 } else {
                     if (!contactsEndReached) {
                         delayResults = 3;
-                        req.filter = new TLRPC.TL_channelParticipantsContacts();
+                        req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsContacts();
                         contactsEndReached = true;
                         requests.addAll(loadChatParticipantsRequests(0, 200, false));
                     } else if (!botsEndReached) {
-                        req.filter = new TLRPC.TL_channelParticipantsBots();
+                        req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsBots();
                         botsEndReached = true;
                         requests.addAll(loadChatParticipantsRequests(0, 200, false));
                     } else {
-                        req.filter = new TLRPC.TL_channelParticipantsRecent();
+                        req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsRecent();
                     }
                 }
             }
         } else if (type == TYPE_KICKED) {
-            req.filter = new TLRPC.TL_channelParticipantsBanned();
+            req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsBanned();
         }
         req.filter.q = "";
         req.offset = offset;
@@ -2147,7 +2476,31 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     }
 
     private void loadChatParticipants(int offset, int count, boolean reset) {
-        if (!ChatObject.isChannel(currentChat)) {
+        if (isCommunity && type == TYPE_USERS) {
+            loadingUsers = false;
+            participants.clear();
+            bots.clear();
+            contacts.clear();
+            participantsMap.clear();
+            contactsMap.clear();
+            botsMap.clear();
+
+            final HashMap<String, ArrayList<TLGen_Contact>> usersSectionsDict = ContactsController.getInstance(currentAccount).usersSectionsDict;
+            final ArrayList<String> sortedUsersSectionsArray = ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
+
+            for (String section : sortedUsersSectionsArray) {
+                final ArrayList<TLGen_Contact> contactsArr = usersSectionsDict.get(section);
+                for (TLGen_Contact contact : contactsArr) {
+                    TLGen_User user = getMessagesController().getUser(contact.user_id);
+                    participants.add(user);
+                }
+            }
+
+            updateRows();
+            if (listViewAdapter != null) {
+                listViewAdapter.notifyDataSetChanged();
+            }
+        } else if (!ChatObject.isChannel(currentChat)) {
             loadingUsers = false;
             participants.clear();
             bots.clear();
@@ -2156,7 +2509,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             contactsMap.clear();
             botsMap.clear();
             if (type == TYPE_ADMIN) {
-                if (info != null) {
+                if (info != null && info.participants != null) {
                     for (int a = 0, size = info.participants.participants.size(); a < size; a++) {
                         TLRPC.ChatParticipant participant = info.participants.participants.get(a);
                         if (participant instanceof TLRPC.TL_chatParticipantCreator || participant instanceof TLRPC.TL_chatParticipantAdmin) {
@@ -2166,7 +2519,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     }
                 }
             } else if (type == TYPE_USERS) {
-                if (info != null) {
+                if (info != null && info.participants != null) {
                     long selfUserId = getUserConfig().clientUserId;
                     for (int a = 0, size = info.participants.participants.size(); a < size; a++) {
                         TLRPC.ChatParticipant participant = info.participants.participants.get(a);
@@ -2189,7 +2542,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                 contacts.add(participant);
                                 contactsMap.put(participant.user_id, participant);
                             } else {
-                                TLRPC.User user = getMessagesController().getUser(participant.user_id);
+                                TLGen_User user = getMessagesController().getUser(participant.user_id);
                                 if (user != null && user.bot) {
                                     bots.add(participant);
                                     botsMap.put(participant.user_id, participant);
@@ -2217,13 +2570,13 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             if (listViewAdapter != null) {
                 listViewAdapter.notifyDataSetChanged();
             }
-            final ArrayList<TLRPC.TL_channels_getParticipants> requests = loadChatParticipantsRequests(offset, count, reset);
-            final ArrayList<TLRPC.TL_channels_channelParticipants> responses = new ArrayList<>();
+            final ArrayList<TLMethod_channels_getParticipants> requests = loadChatParticipantsRequests(offset, count, reset);
+            final ArrayList<TLGen_channels_ChannelParticipants_channelParticipants> responses = new ArrayList<>();
             final Runnable onRequestsEnd = () -> {
                 int objectsCount = 0;
                 for (int i = 0; i < requests.size(); ++i) {
-                    TLRPC.TL_channels_getParticipants req = requests.get(i);
-                    TLRPC.TL_channels_channelParticipants res = responses.get(i);
+                    TLMethod_channels_getParticipants req = requests.get(i);
+                    TLGen_channels_ChannelParticipants_channelParticipants res = responses.get(i);
                     if (req == null || res == null)
                         continue;
                     if (type == TYPE_ADMIN) {
@@ -2244,10 +2597,10 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     LongSparseArray<TLObject> map;
                     if (type == TYPE_USERS) {
                         delayResults--;
-                        if (req.filter instanceof TLRPC.TL_channelParticipantsContacts) {
+                        if (req.filter instanceof TLGen_ChannelParticipantsFilter_channelParticipantsContacts) {
                             objects = contacts;
                             map = contactsMap;
-                        } else if (req.filter instanceof TLRPC.TL_channelParticipantsBots) {
+                        } else if (req.filter instanceof TLGen_ChannelParticipantsFilter_channelParticipantsBots) {
                             objects = bots;
                             map = botsMap;
                         } else {
@@ -2298,7 +2651,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                         }
                     }
                     try {
-                        if ((type == TYPE_BANNED || type == TYPE_KICKED || type == TYPE_USERS) && currentChat != null && currentChat.megagroup && info instanceof TLRPC.TL_channelFull && info.participants_count <= 200) {
+                        if ((type == TYPE_BANNED || type == TYPE_KICKED || type == TYPE_USERS) && currentChat != null && currentChat.megagroup && info instanceof TLGen_ChatFull_channelFull && info.participants_count <= 200) {
                             sortUsers(objects);
                         } else if (type == TYPE_ADMIN) {
                             sortAdmins(participants);
@@ -2331,8 +2684,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 responses.add(null);
                 final int index = i;
                 int reqId = getConnectionsManager().sendRequest(requests.get(index), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                    if (error == null && response instanceof TLRPC.TL_channels_channelParticipants)
-                        responses.set(index, (TLRPC.TL_channels_channelParticipants) response);
+                    if (error == null && response instanceof TLGen_channels_ChannelParticipants_channelParticipants)
+                        responses.set(index, (TLGen_channels_ChannelParticipants_channelParticipants) response);
                     responsesReceived.getAndIncrement();
                     if (responsesReceived.get() == requests.size()) {
                         onRequestsEnd.run();
@@ -2352,7 +2705,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             long peer2 = MessageObject.getPeerId(p2.peer);
             int status1 = 0;
             if (peer1 > 0) {
-                TLRPC.User user1 = getMessagesController().getUser(MessageObject.getPeerId(p1.peer));
+                TLGen_User user1 = getMessagesController().getUser(MessageObject.getPeerId(p1.peer));
                 if (user1 != null && user1.status != null) {
                     if (user1.self) {
                         status1 = currentTime + 50000;
@@ -2365,7 +2718,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             }
             int status2 = 0;
             if (peer2 > 0) {
-                TLRPC.User user2 = getMessagesController().getUser(MessageObject.getPeerId(p2.peer));
+                TLGen_User user2 = getMessagesController().getUser(MessageObject.getPeerId(p2.peer));
                 if (user2 != null && user2.status != null) {
                     if (user2.self) {
                         status2 = currentTime + 50000;
@@ -2508,7 +2861,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 searchRunnable = null;
 
                 final ArrayList<TLObject> participantsCopy = !ChatObject.isChannel(currentChat) && info != null ? new ArrayList<>(info.participants.participants) : null;
-                final ArrayList<TLRPC.TL_contact> contactsCopy = selectType == SELECT_TYPE_ADMIN ? new ArrayList<>(getContactsController().contacts) : null;
+                final ArrayList<TLGen_Contact> contactsCopy = selectType == SELECT_TYPE_ADMIN ? new ArrayList<>(getContactsController().contacts) : null;
 
                 Runnable addContacts = null;
                 if (participantsCopy != null || contactsCopy != null) {
@@ -2548,7 +2901,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                 String firstName;
                                 String lastName;
                                 if (peerId > 0) {
-                                    TLRPC.User user = getMessagesController().getUser(peerId);
+                                    TLGen_User user = getMessagesController().getUser(peerId);
                                     if (user.id == getUserConfig().getClientUserId()) {
                                         continue;
                                     }
@@ -2557,7 +2910,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                     firstName = user.first_name;
                                     lastName = user.last_name;
                                 } else {
-                                    TLRPC.Chat chat = getMessagesController().getChat(-peerId);
+                                    TLGen_Chat chat = getMessagesController().getChat(-peerId);
                                     name = chat.title.toLowerCase();
                                     username = ChatObject.getPublicUsername(chat);
                                     firstName = chat.title;
@@ -2592,8 +2945,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
 
                         if (contactsCopy != null) {
                             for (int a = 0; a < contactsCopy.size(); a++) {
-                                TLRPC.TL_contact contact = contactsCopy.get(a);
-                                TLRPC.User user = getMessagesController().getUser(contact.user_id);
+                                TLGen_Contact contact = contactsCopy.get(a);
+                                TLGen_User user = getMessagesController().getUser(contact.user_id);
                                 if (user.id == getUserConfig().getClientUserId()) {
                                     continue;
                                 }
@@ -2759,9 +3112,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             switch (viewType) {
                 case 0:
                     ManageChatUserCell manageChatUserCell = new ManageChatUserCell(mContext, 2, 2, selectType == SELECT_TYPE_MEMBERS);
-                    manageChatUserCell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    manageChatUserCell.setUsernameSubtitle();
                     manageChatUserCell.setDelegate((cell, click) -> {
-                        TLObject object = getItem((Integer) cell.getTag());
+                        Object object = click ? getBoundParticipant(cell) : cell.getTag();
                         if (object instanceof TLRPC.ChannelParticipant) {
                             TLRPC.ChannelParticipant participant = (TLRPC.ChannelParticipant) object;
                             return createMenuForParticipant(participant, !click, cell);
@@ -2773,7 +3126,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     break;
                 case 1:
                 default:
-                    view = new GraySectionCell(mContext);
+                    view = new GraySectionCell(mContext, 26, resourceProvider);
+                    view.setBackground(null);
                     break;
             }
             return new RecyclerListView.Holder(view);
@@ -2786,18 +3140,18 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     TLObject object = getItem(position);
                     TLObject peerObject;
                     String un = null;
-                    if (object instanceof TLRPC.User) {
+                    if (object instanceof TLGen_User) {
                         peerObject = object;
                     } else if (object instanceof TLRPC.ChannelParticipant) {
                         long peerId = MessageObject.getPeerId(((TLRPC.ChannelParticipant) object).peer);
                         if (peerId >= 0) {
-                            TLRPC.User user = getMessagesController().getUser(peerId);
+                            TLGen_User user = getMessagesController().getUser(peerId);
                             if (user != null) {
                                 un = UserObject.getPublicUsername(user);
                             }
                             peerObject = user;
                         } else {
-                            TLRPC.Chat chat = getMessagesController().getChat(-peerId);
+                            TLGen_Chat chat = getMessagesController().getChat(-peerId);
                             if (chat != null) {
                                 un = ChatObject.getPublicUsername(chat);
                             }
@@ -2860,7 +3214,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                         } else {
                                             index++;
                                         }
-                                        spannableStringBuilder.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4)), index, index + len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                        spannableStringBuilder.setSpan(new ForegroundColorSpanThemable(Theme.key_windowBackgroundWhiteBlueText4), index, index + len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                                     }
                                     username = spannableStringBuilder;
                                 } catch (Exception e) {
@@ -2875,12 +3229,12 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                         name = new SpannableStringBuilder(un);
                         int idx = AndroidUtilities.indexOfIgnoreCase(un, nameSearch);
                         if (idx != -1) {
-                            ((SpannableStringBuilder) name).setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4)), idx, idx + nameSearch.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            ((SpannableStringBuilder) name).setSpan(new ForegroundColorSpanThemable(Theme.key_windowBackgroundWhiteBlueText4), idx, idx + nameSearch.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         }
                     }
 
                     ManageChatUserCell userCell = (ManageChatUserCell) holder.itemView;
-                    userCell.setTag(position);
+                    userCell.setTag(object);
                     userCell.setData(peerObject, name, username, false);
 
                     break;
@@ -2889,20 +3243,20 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     GraySectionCell sectionCell = (GraySectionCell) holder.itemView;
                     if (position == groupStartRow) {
                         if (type == TYPE_BANNED) {
-                            sectionCell.setText(LocaleController.getString("ChannelBlockedUsers", R.string.ChannelBlockedUsers));
+                            sectionCell.setText(getString(R.string.ChannelBlockedUsers));
                         } else if (type == TYPE_KICKED) {
-                            sectionCell.setText(LocaleController.getString("ChannelRestrictedUsers", R.string.ChannelRestrictedUsers));
+                            sectionCell.setText(getString(R.string.ChannelRestrictedUsers));
                         } else {
                             if (isChannel) {
-                                sectionCell.setText(LocaleController.getString("ChannelSubscribers", R.string.ChannelSubscribers));
+                                sectionCell.setText(getString(R.string.ChannelSubscribers));
                             } else {
-                                sectionCell.setText(LocaleController.getString("ChannelMembers", R.string.ChannelMembers));
+                                sectionCell.setText(getString(R.string.ChannelMembers));
                             }
                         }
                     } else if (position == globalStartRow) {
-                        sectionCell.setText(LocaleController.getString("GlobalSearch", R.string.GlobalSearch));
+                        sectionCell.setText(getString(R.string.GlobalSearch));
                     } else if (position == contactsStartRow) {
-                        sectionCell.setText(LocaleController.getString("Contacts", R.string.Contacts));
+                        sectionCell.setText(getString(R.string.Contacts));
                     }
                     break;
                 }
@@ -2936,13 +3290,16 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             int viewType = holder.getItemViewType();
+            if (viewType == VIEW_TYPE_CHECK) {
+                return true;
+            }
             if (viewType == 7 || viewType == VIEW_TYPE_EXPANDABLE_SWITCH || viewType == VIEW_TYPE_INNER_CHECK) {
                 return ChatObject.canBlockUsers(currentChat);
             } else if (viewType == 0) {
                 ManageChatUserCell cell = (ManageChatUserCell) holder.itemView;
                 Object object = cell.getCurrentObject();
-                if (type != TYPE_ADMIN && object instanceof TLRPC.User) {
-                    TLRPC.User user = (TLRPC.User) object;
+                if (type != TYPE_ADMIN && object instanceof TLGen_User) {
+                    TLGen_User user = (TLGen_User) object;
                     if (user.self) {
                         return false;
                     }
@@ -2958,6 +3315,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     return ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES);
                 } else if (position == hideMembersRow) {
                     return ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_BLOCK_USERS);
+                } else if (position == tagsRow) {
+                    return true;
                 }
             }
             if (viewType == VIEW_TYPE_INNER_CHECK) {
@@ -2980,9 +3339,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             switch (viewType) {
                 case 0:
                     ManageChatUserCell manageChatUserCell = new ManageChatUserCell(mContext, type == TYPE_BANNED || type == TYPE_KICKED ? 7 : 6, type == TYPE_BANNED || type == TYPE_KICKED ? 6 : 2, selectType == SELECT_TYPE_MEMBERS);
-                    manageChatUserCell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     manageChatUserCell.setDelegate((cell, click) -> {
-                        TLObject participant = listViewAdapter.getItem((Integer) cell.getTag());
+                        TLObject participant = click ? getBoundParticipant(cell) : (TLObject) cell.getTag();
                         return createMenuForParticipant(participant, !click, cell);
                     });
                     view = manageChatUserCell;
@@ -2992,7 +3350,6 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     break;
                 case 2:
                     view = new ManageChatTextCell(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     break;
                 case 3:
                     view = new ShadowSectionCell(mContext);
@@ -3001,81 +3358,108 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     view = new TextInfoPrivacyCell(mContext);
                     TextInfoPrivacyCell privacyCell = (TextInfoPrivacyCell) view;
                     if (isChannel) {
-                        privacyCell.setText(LocaleController.getString(R.string.NoBlockedChannel2));
+                        privacyCell.setText(getString(R.string.NoBlockedChannel2));
+                    } else if (isCommunity) {
+                        privacyCell.setText(getString(R.string.NoBlockedCommunity2));
                     } else {
-                        privacyCell.setText(LocaleController.getString(R.string.NoBlockedGroup2));
+                        privacyCell.setText(getString(R.string.NoBlockedGroup2));
                     }
-                    privacyCell.setBackground(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                     break;
                 case 5:
                     HeaderCell headerCell = new HeaderCell(mContext, Theme.key_windowBackgroundWhiteBlueHeader, 21, 11, false);
-                    headerCell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     headerCell.setHeight(43);
                     view = headerCell;
                     break;
                 case 6:
                     view = new TextSettingsCell(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     break;
                 case VIEW_TYPE_EXPANDABLE_SWITCH:
                 case 7:
                     view = new TextCheckCell2(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     break;
                 case 8:
-                    view = new GraySectionCell(mContext);
+                    view = new GraySectionCell(mContext, 26, resourceProvider);
                     view.setBackground(null);
                     break;
                 case 10:
-                    view = new LoadingCell(mContext, AndroidUtilities.dp(40), AndroidUtilities.dp(120));
+                    view = new LoadingCell(mContext, dp(40), dp(120));
                     break;
                 case 11:
                     FlickerLoadingView flickerLoadingView = new FlickerLoadingView(mContext);
                     flickerLoadingView.setIsSingleCell(true);
                     flickerLoadingView.setViewType(FlickerLoadingView.USERS_TYPE);
                     flickerLoadingView.showDate(false);
-                    flickerLoadingView.setPaddingLeft(AndroidUtilities.dp(5));
-                    flickerLoadingView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-                    flickerLoadingView.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    flickerLoadingView.setUseHeaderOffset(false);
+                    flickerLoadingView.setPaddingLeft(dp(5));
+                    RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                    lp.leftMargin = lp.rightMargin = dp(12);
+                    lp.topMargin = dp(30);
+                    flickerLoadingView.setLayoutParams(lp);
                     view = flickerLoadingView;
                     break;
                 case 12:
                     TextCell textCell = new TextCell(mContext, 23, false, true, getResourceProvider());
                     textCell.heightDp = 50;
-                    textCell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     view = textCell;
                     break;
                 case 9:
                 default:
                     SlideChooseView chooseView = new SlideChooseView(mContext);
                     view = chooseView;
-                    chooseView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     chooseView.setAllowSlide(ChatObject.hasAdminRights(currentChat));
                     chooseView.setOptions(
                             selectedSlowmode,
-                            LocaleController.getString("SlowmodeOff", R.string.SlowmodeOff),
-                            LocaleController.formatString("SlowmodeSeconds", R.string.SlowmodeSeconds, 10),
-                            LocaleController.formatString("SlowmodeSeconds", R.string.SlowmodeSeconds, 30),
-                            LocaleController.formatString("SlowmodeMinutes", R.string.SlowmodeMinutes, 1),
-                            LocaleController.formatString("SlowmodeMinutes", R.string.SlowmodeMinutes, 5),
-                            LocaleController.formatString("SlowmodeMinutes", R.string.SlowmodeMinutes, 15),
-                            LocaleController.formatString("SlowmodeHours", R.string.SlowmodeHours, 1)
+                            getString("SlowmodeOff", R.string.SlowmodeOff),
+                            LocaleController.formatString(R.string.SlowmodeSeconds, 5),
+                            LocaleController.formatString(R.string.SlowmodeSeconds, 10),
+                            LocaleController.formatString(R.string.SlowmodeSeconds, 30),
+                            LocaleController.formatString(R.string.SlowmodeMinutes, 1),
+                            LocaleController.formatString(R.string.SlowmodeMinutes, 5),
+                            LocaleController.formatString(R.string.SlowmodeMinutes, 15),
+                            LocaleController.formatString(R.string.SlowmodeHours, 1)
                     );
                     chooseView.setCallback(which -> {
                         if (info == null) {
                             return;
                         }
+                        boolean needRowsUpdate = (selectedSlowmode > 0 && which == 0) || (selectedSlowmode == 0 && which > 0);
                         selectedSlowmode = which;
+                        if (needRowsUpdate) {
+                            DiffCallback diffCallback = saveState();
+                            updateRows();
+                            updateListAnimated(diffCallback);
+                        }
                         listViewAdapter.notifyItemChanged(slowmodeInfoRow);
                     });
                     break;
+                case VIEW_TYPE_NOT_RESTRICT_BOOSTERS_SLIDER: {
+                    SlideChooseView slider = new SlideChooseView(mContext);
+                    view = slider;
+                    Drawable[] drawables = new Drawable[]{
+                            ContextCompat.getDrawable(getContext(), R.drawable.mini_boost_profile_badge),
+                            ContextCompat.getDrawable(getContext(), R.drawable.mini_boost_profile_badge2),
+                            ContextCompat.getDrawable(getContext(), R.drawable.mini_boost_profile_badge2),
+                            ContextCompat.getDrawable(getContext(), R.drawable.mini_boost_profile_badge2),
+                            ContextCompat.getDrawable(getContext(), R.drawable.mini_boost_profile_badge2)
+                    };
+                    slider.setOptions(notRestrictBoosters > 0 ? (notRestrictBoosters - 1) : 0, drawables, "1", "2", "3", "4", "5");
+                    slider.setCallback(which -> {
+                        notRestrictBoosters = which + 1;
+                    });
+                    break;
+                }
                 case VIEW_TYPE_INNER_CHECK:
                     CheckBoxCell checkBoxCell = new CheckBoxCell(mContext, 4, 21, getResourceProvider());
                     checkBoxCell.getCheckBoxRound().setDrawBackgroundAsArc(14);
                     checkBoxCell.getCheckBoxRound().setColor(Theme.key_switch2TrackChecked, Theme.key_radioBackground, Theme.key_checkboxCheck);
                     checkBoxCell.setEnabled(true);
                     view = checkBoxCell;
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    break;
+                case VIEW_TYPE_CHECK:
+                    view = new TextCheckCell(mContext, getResourceProvider());
+                    break;
+                case VIEW_TYPE_SLIDER:
+                    view = new SlideIntChooseView(mContext, getResourceProvider());
                     break;
             }
             return new RecyclerListView.Holder(view);
@@ -3086,8 +3470,8 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             switch (holder.getItemViewType()) {
                 case 0:
                     ManageChatUserCell userCell = (ManageChatUserCell) holder.itemView;
-                    userCell.setTag(position);
                     TLObject item = getItem(position);
+                    userCell.setTag(item);
                     int lastRow;
 
                     boolean showJoined = false;
@@ -3109,7 +3493,16 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     boolean creator;
                     boolean admin;
                     int joined;
-                    if (item instanceof TLRPC.ChannelParticipant) {
+                    if (item instanceof TLGen_User) {
+                        peerId = ((TLGen_User) item).id;
+                        kickedBy = 0;
+                        promotedBy = 0;
+                        bannedRights = null;
+                        joined = 0;
+                        banned = false;
+                        creator = false;
+                        admin = false;
+                    } else if (item instanceof TLRPC.ChannelParticipant) {
                         TLRPC.ChannelParticipant participant = (TLRPC.ChannelParticipant) item;
                         peerId = MessageObject.getPeerId(participant.peer);
                         kickedBy = participant.kicked_by;
@@ -3138,29 +3531,31 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     } else {
                         object = getMessagesController().getChat(-peerId);
                     }
-                    if (object != null) {
+                    if (object == null) {
+                        userCell.setData(null, null, null, false);
+                    } else {
                         if (type == TYPE_KICKED) {
                             userCell.setData(object, null, formatUserPermissions(bannedRights), position != lastRow - 1);
                         } else if (type == TYPE_BANNED) {
                             String role = null;
                             if (banned) {
-                                TLRPC.User user1 = getMessagesController().getUser(kickedBy);
+                                TLGen_User user1 = getMessagesController().getUser(kickedBy);
                                 if (user1 != null) {
-                                    role = LocaleController.formatString("UserRemovedBy", R.string.UserRemovedBy, UserObject.getUserName(user1));
+                                    role = LocaleController.formatString(R.string.UserRemovedBy, UserObject.getUserName(user1));
                                 }
                             }
                             userCell.setData(object, null, role, position != lastRow - 1);
                         } else if (type == TYPE_ADMIN) {
                             String role = null;
                             if (creator) {
-                                role = LocaleController.getString("ChannelCreator", R.string.ChannelCreator);
+                                role = getString(R.string.ChannelCreator);
                             } else if (admin) {
-                                TLRPC.User user1 = getMessagesController().getUser(promotedBy);
+                                TLGen_User user1 = getMessagesController().getUser(promotedBy);
                                 if (user1 != null) {
                                     if (user1.id == peerId) {
-                                        role = LocaleController.getString("ChannelAdministrator", R.string.ChannelAdministrator);
+                                        role = getString(R.string.ChannelAdministrator);
                                     } else {
-                                        role = LocaleController.formatString("EditAdminPromotedBy", R.string.EditAdminPromotedBy, UserObject.getUserName(user1));
+                                        role = LocaleController.formatString(R.string.EditAdminPromotedBy, UserObject.getUserName(user1));
                                     }
                                 }
                             }
@@ -3179,48 +3574,60 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 case 1:
                     TextInfoPrivacyCell privacyCell = (TextInfoPrivacyCell) holder.itemView;
                     if (position == antiSpamInfoRow) {
-                        privacyCell.setText(LocaleController.getString("ChannelAntiSpamInfo", R.string.ChannelAntiSpamInfo));
-                        privacyCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
+                        privacyCell.setText(getString("ChannelAntiSpamInfo", R.string.ChannelAntiSpamInfo));
                     } else if (position == participantsInfoRow) {
                         if (type == TYPE_BANNED || type == TYPE_KICKED) {
                             if (isChannel) {
-                                privacyCell.setText(LocaleController.getString("NoBlockedChannel2", R.string.NoBlockedChannel2));
+                                privacyCell.setText(getString(R.string.NoBlockedChannel2));
+                            } else if (isCommunity) {
+                                privacyCell.setText(getString(R.string.NoBlockedCommunity2));
                             } else {
-                                privacyCell.setText(LocaleController.getString("NoBlockedGroup2", R.string.NoBlockedGroup2));
+                                privacyCell.setText(getString(R.string.NoBlockedGroup2));
                             }
-                            privacyCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                         } else if (type == TYPE_ADMIN) {
                             if (addNewRow != -1) {
                                 if (isChannel) {
-                                    privacyCell.setText(LocaleController.getString("ChannelAdminsInfo", R.string.ChannelAdminsInfo));
+                                    privacyCell.setText(getString("ChannelAdminsInfo", R.string.ChannelAdminsInfo));
                                 } else {
-                                    privacyCell.setText(LocaleController.getString("MegaAdminsInfo", R.string.MegaAdminsInfo));
+                                    privacyCell.setText(getString("MegaAdminsInfo", R.string.MegaAdminsInfo));
                                 }
                             } else {
                                 privacyCell.setText("");
                             }
-                            privacyCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                         } else if (type == TYPE_USERS) {
                             if (!isChannel || selectType != SELECT_TYPE_MEMBERS) {
                                 privacyCell.setText("");
                             } else {
-                                privacyCell.setText(LocaleController.getString("ChannelMembersInfo", R.string.ChannelMembersInfo));
+                                privacyCell.setText(getString("ChannelMembersInfo", R.string.ChannelMembersInfo));
                             }
-                            privacyCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                         }
                     } else if (position == slowmodeInfoRow) {
-                        privacyCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
                         int seconds = getSecondsForIndex(selectedSlowmode);
                         if (info == null || seconds == 0) {
-                            privacyCell.setText(LocaleController.getString("SlowmodeInfoOff", R.string.SlowmodeInfoOff));
+                            privacyCell.setText(getString(R.string.SlowmodeInfoOff));
                         } else {
-                            privacyCell.setText(LocaleController.formatString("SlowmodeInfoSelected", R.string.SlowmodeInfoSelected, formatSeconds(seconds)));
+                            privacyCell.setText(LocaleController.formatString(R.string.SlowmodeInfoSelected, formatSeconds(seconds)));
                         }
+                    } else if (position == payInfoRow) {
+                        privacyCell.setText(getString(R.string.GroupMessagesChargePriceInfo));
+                    } else if (position == priceInfoRow) {
+                        final float revenuePercent = getMessagesController().config.starsPaidMessageCommissionPermille.get() / 1000.0f;
+                        final String income = String.valueOf((int) ((starsPrice * revenuePercent / 1000.0 * getMessagesController().config.starsUsdWithdrawRate1000.get())) / 100.0);
+                        privacyCell.setText(LocaleController.formatString(R.string.GroupMessagesPriceInfo, percents(getMessagesController().config.starsPaidMessageCommissionPermille.get()), income));
                     } else if (position == hideMembersInfoRow) {
-                        privacyCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
-                        privacyCell.setText(LocaleController.getString("ChannelHideMembersInfo", R.string.ChannelHideMembersInfo));
-                    } else if (position == gigaInfoRow) {
-                        privacyCell.setText(LocaleController.getString("BroadcastGroupConvertInfo", R.string.BroadcastGroupConvertInfo));
+                        privacyCell.setText(getString(R.string.ChannelHideMembersInfo));
+                    } else if (position == tagsInfoRow) {
+                        privacyCell.setText(getString(R.string.ChannelMemberTagsInfo));
+                    }else if (position == gigaInfoRow) {
+                        privacyCell.setText(getString(R.string.BroadcastGroupConvertInfo));
+                    } else if (position == dontRestrictBoostersInfoRow) {
+                        if (isEnabledNotRestrictBoosters) {
+                            privacyCell.setText(getString(R.string.GroupNotRestrictBoostersInfo2));
+                        } else {
+                            privacyCell.setText(getString(R.string.GroupNotRestrictBoostersInfo));
+                        }
+                    } else if (position == signMessagesInfoRow) {
+                        privacyCell.setText(getString(signatures ? R.string.ChannelSignProfilesInfo : R.string.ChannelSignInfo));
                     }
                     break;
                 case 2:
@@ -3229,39 +3636,34 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     if (position == addNewRow) {
                         if (type == TYPE_KICKED) {
                             actionCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
-                            actionCell.setText(LocaleController.getString("ChannelAddException", R.string.ChannelAddException), null, R.drawable.msg_contact_add, participantsStartRow != -1);
+                            actionCell.setText(getString("ChannelAddException", R.string.ChannelAddException), null, R.drawable.msg_contact_add, participantsStartRow != -1);
                         } else if (type == TYPE_BANNED) {
-                            actionCell.setText(LocaleController.getString("ChannelBlockUser", R.string.ChannelBlockUser), null, R.drawable.msg_user_remove, false);
+                            actionCell.setText(getString("ChannelBlockUser", R.string.ChannelBlockUser), null, R.drawable.msg_user_remove, false);
                         } else if (type == TYPE_ADMIN) {
                             actionCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
                             boolean showDivider = !(loadingUsers && !firstLoaded);
-                            actionCell.setText(LocaleController.getString("ChannelAddAdmin", R.string.ChannelAddAdmin), null, R.drawable.msg_admin_add, showDivider);
+                            actionCell.setText(getString("ChannelAddAdmin", R.string.ChannelAddAdmin), null, R.drawable.msg_admin_add, showDivider);
                         } else if (type == TYPE_USERS) {
                             actionCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
                             boolean showDivider = addNew2Row != -1 || (!(loadingUsers && !firstLoaded) && membersHeaderRow == -1 && !participants.isEmpty());
                             if (isChannel) {
-                                actionCell.setText(LocaleController.getString("AddSubscriber", R.string.AddSubscriber), null, R.drawable.msg_contact_add, showDivider);
+                                actionCell.setText(getString(R.string.AddSubscriber), null, R.drawable.msg_contact_add, showDivider);
                             } else {
-                                actionCell.setText(LocaleController.getString("AddMember", R.string.AddMember), null, R.drawable.msg_contact_add, showDivider);
+                                actionCell.setText(getString(R.string.AddMember), null, R.drawable.msg_contact_add, showDivider);
                             }
                         }
                     } else if (position == recentActionsRow) {
-                        actionCell.setText(LocaleController.getString("EventLog", R.string.EventLog), null, R.drawable.msg_log, antiSpamRow > recentActionsRow);
+                        actionCell.setText(getString(R.string.EventLog), null, R.drawable.msg_log, antiSpamRow > recentActionsRow);
                     } else if (position == addNew2Row) {
                         actionCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
                         boolean showDivider = !(loadingUsers && !firstLoaded) && membersHeaderRow == -1 && !participants.isEmpty();
-                        actionCell.setText(LocaleController.getString("ChannelInviteViaLink", R.string.ChannelInviteViaLink), null, R.drawable.msg_link2, showDivider);
+                        actionCell.setText(getString("ChannelInviteViaLink", R.string.ChannelInviteViaLink), null, R.drawable.msg_link2, showDivider);
                     } else if (position == gigaConvertRow) {
                         actionCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
-                        actionCell.setText(LocaleController.getString("BroadcastGroupConvert", R.string.BroadcastGroupConvert), null, R.drawable.msg_channel, false);
+                        actionCell.setText(getString("BroadcastGroupConvert", R.string.BroadcastGroupConvert), null, R.drawable.msg_channel, false);
                     }
                     break;
                 case 3:
-                    if (position == addNewSectionRow || type == TYPE_KICKED && position == participantsDividerRow && addNewRow == -1 && participantsStartRow == -1) {
-                        holder.itemView.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
-                    } else {
-                        holder.itemView.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
-                    }
                     break;
                 case 5:
                     HeaderCell headerCell = (HeaderCell) holder.itemView;
@@ -3271,40 +3673,52 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                             if (count != 0) {
                                 headerCell.setText(LocaleController.formatPluralString("RemovedUser", count));
                             } else {
-                                headerCell.setText(LocaleController.getString("ChannelBlockedUsers", R.string.ChannelBlockedUsers));
+                                headerCell.setText(getString(R.string.ChannelBlockedUsers));
                             }
                         } else {
-                            headerCell.setText(LocaleController.getString("ChannelRestrictedUsers", R.string.ChannelRestrictedUsers));
+                            headerCell.setText(getString(R.string.ChannelRestrictedUsers));
                         }
                     } else if (position == permissionsSectionRow) {
-                        headerCell.setText(LocaleController.getString("ChannelPermissionsHeader", R.string.ChannelPermissionsHeader));
+                        headerCell.setText(getString(isCommunity ? R.string.CommunityPermissionsHeader : R.string.ChannelPermissionsHeader));
                     } else if (position == slowmodeRow) {
-                        headerCell.setText(LocaleController.getString("Slowmode", R.string.Slowmode));
+                        headerCell.setText(getString(R.string.Slowmode));
                     } else if (position == gigaHeaderRow) {
-                        headerCell.setText(LocaleController.getString("BroadcastGroup", R.string.BroadcastGroup));
+                        headerCell.setText(getString(R.string.BroadcastGroup));
+                    } else if (position == priceHeaderRow) {
+                        headerCell.setText(getString(R.string.GroupMessagesPriceHeader));
                     }
                     break;
                 case 6:
                     TextSettingsCell settingsCell = (TextSettingsCell) holder.itemView;
-                    settingsCell.setTextAndValue(LocaleController.getString("ChannelBlacklist", R.string.ChannelBlacklist), String.format("%d", info != null ? info.kicked_count : 0), false);
+                    settingsCell.setTextAndValue(getString("ChannelBlacklist", R.string.ChannelBlacklist), String.format("%d", info != null ? info.kicked_count : 0), false);
                     break;
                 case VIEW_TYPE_EXPANDABLE_SWITCH:
                 case 7:
                     TextCheckCell2 checkCell = (TextCheckCell2) holder.itemView;
+                    checkCell.getCheckBox().setDrawIconType(1);
+                    checkCell.getCheckBox().setColors(Theme.key_fill_RedNormal, Theme.key_switch2TrackChecked, Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhite);
                     boolean animated = checkCell.getTag() != null && (Integer) checkCell.getTag() == position;
                     checkCell.setTag(position);
                     if (position == changeInfoRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("UserRestrictionsChangeInfo", R.string.UserRestrictionsChangeInfo), !defaultBannedRights.change_info && !ChatObject.isPublic(currentChat), manageTopicsRow != -1, animated);
+                        checkCell.setTextAndCheck(getString(isCommunity ? R.string.CommunityAdminRightEditCommunityName : R.string.UserRestrictionsChangeInfo), !defaultBannedRights.change_info && !ChatObject.isPublic(currentChat), manageTopicsRow != -1, animated);
+                    } else if (position == manageLinkedPeersRow) {
+                        checkCell.setTextAndCheck(getString(R.string.CommunityAdminRightEditGroupList), !defaultBannedRights.manage_linked_peers, false, animated);
                     } else if (position == addUsersRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("UserRestrictionsInviteUsers", R.string.UserRestrictionsInviteUsers), !defaultBannedRights.invite_users, true, animated);
+                        checkCell.setTextAndCheck(getString("UserRestrictionsInviteUsers", R.string.UserRestrictionsInviteUsers), !defaultBannedRights.invite_users, true, animated);
                     } else if (position == pinMessagesRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("UserRestrictionsPinMessages", R.string.UserRestrictionsPinMessages), !defaultBannedRights.pin_messages && !ChatObject.isPublic(currentChat), true, animated);
+                        checkCell.setTextAndCheck(getString(R.string.UserRestrictionsPinMessages), !defaultBannedRights.pin_messages && !ChatObject.isPublic(currentChat), true, animated);
+                    } else if (position == editTagRow) {
+                        checkCell.setTextAndCheck(getString(R.string.UserRestrictionsEditTags), !defaultBannedRights.edit_rank, true, animated);
                     } else if (position == sendMessagesRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("UserRestrictionsSendText", R.string.UserRestrictionsSendText), !defaultBannedRights.send_plain, true, animated);
+                        checkCell.setTextAndCheck(getString("UserRestrictionsSendText", R.string.UserRestrictionsSendText), !defaultBannedRights.send_plain, true, animated);
+                    } else if(position == dontRestrictBoostersRow) {
+                        checkCell.setTextAndCheck(getString(R.string.GroupNotRestrictBoosters), isEnabledNotRestrictBoosters, false, animated);
+                        checkCell.getCheckBox().setDrawIconType(0);
+                        checkCell.getCheckBox().setColors(Theme.key_switchTrack, Theme.key_switchTrackChecked, Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhite);
                     } else if (position == sendMediaRow) {
                         int sentMediaCount = getSendMediaSelectedCount();
-                        checkCell.setTextAndCheck(LocaleController.getString("UserRestrictionsSendMedia", R.string.UserRestrictionsSendMedia), sentMediaCount > 0, true, animated);
-                        checkCell.setCollapseArrow(String.format(Locale.US, "%d/9", sentMediaCount), !sendMediaExpanded, new Runnable() {
+                        checkCell.setTextAndCheck(getString("UserRestrictionsSendMedia", R.string.UserRestrictionsSendMedia), sentMediaCount > 0, true, animated);
+                        checkCell.setCollapseArrow(String.format(Locale.US, "%d/10", sentMediaCount), !sendMediaExpanded, new Runnable() {
                             @Override
                             public void run() {
                                 if (!ChatObject.canBlockUsers(currentChat)) {
@@ -3313,19 +3727,20 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                                 boolean checked = !checkCell.isChecked();
                                 checkCell.setChecked(checked);
                                 setSendMediaEnabled(checked);
-
                             }
                         });
                     } else if (position == sendStickersRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("UserRestrictionsSendStickers", R.string.UserRestrictionsSendStickers), !defaultBannedRights.send_stickers, true, animated);
+                        checkCell.setTextAndCheck(getString("UserRestrictionsSendStickers", R.string.UserRestrictionsSendStickers), !defaultBannedRights.send_stickers, true, animated);
                     } else if (position == embedLinksRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("UserRestrictionsEmbedLinks", R.string.UserRestrictionsEmbedLinks), !defaultBannedRights.embed_links, true, animated);
+                        checkCell.setTextAndCheck(getString("UserRestrictionsEmbedLinks", R.string.UserRestrictionsEmbedLinks), !defaultBannedRights.embed_links, true, animated);
                     } else if (position == sendPollsRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("UserRestrictionsSendPollsShort", R.string.UserRestrictionsSendPollsShort), !defaultBannedRights.send_polls, true);
+                        checkCell.setTextAndCheck(getString("UserRestrictionsSendPollsShort", R.string.UserRestrictionsSendPollsShort), !defaultBannedRights.send_polls, true);
                     } else if (position == manageTopicsRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("CreateTopicsPermission", R.string.CreateTopicsPermission), !defaultBannedRights.manage_topics, false, animated);
+                        checkCell.setTextAndCheck(getString("CreateTopicsPermission", R.string.CreateTopicsPermission), !defaultBannedRights.manage_topics, false, animated);
                     }
-                    if (ChatObject.canBlockUsers(currentChat)) {
+                    if ((position == pinMessagesRow || position == changeInfoRow) && ChatObject.isDiscussionGroup(currentAccount, chatId)) {
+                        checkCell.setIcon(R.drawable.permission_locked);
+                    } else if (ChatObject.canBlockUsers(currentChat)) {
                         if (position == addUsersRow && !ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_INVITE) ||
                                 position == pinMessagesRow && !ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_PIN) ||
                                 position == changeInfoRow && !ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_CHANGE_INFO) ||
@@ -3343,17 +3758,17 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     GraySectionCell sectionCell = (GraySectionCell) holder.itemView;
                     if (position == membersHeaderRow) {
                         if (ChatObject.isChannel(currentChat) && !currentChat.megagroup) {
-                            sectionCell.setText(LocaleController.getString("ChannelOtherSubscribers", R.string.ChannelOtherSubscribers));
+                            sectionCell.setText(getString("ChannelOtherSubscribers", R.string.ChannelOtherSubscribers));
                         } else {
-                            sectionCell.setText(LocaleController.getString("ChannelOtherMembers", R.string.ChannelOtherMembers));
+                            sectionCell.setText(getString("ChannelOtherMembers", R.string.ChannelOtherMembers));
                         }
                     } else if (position == botHeaderRow) {
-                        sectionCell.setText(LocaleController.getString("ChannelBots", R.string.ChannelBots));
+                        sectionCell.setText(getString("ChannelBots", R.string.ChannelBots));
                     } else if (position == contactsHeaderRow) {
                         if (ChatObject.isChannel(currentChat) && !currentChat.megagroup) {
-                            sectionCell.setText(LocaleController.getString("ChannelContacts", R.string.ChannelContacts));
+                            sectionCell.setText(getString("ChannelContacts", R.string.ChannelContacts));
                         } else {
-                            sectionCell.setText(LocaleController.getString("GroupContacts", R.string.GroupContacts));
+                            sectionCell.setText(getString("GroupContacts", R.string.GroupContacts));
                         }
                     } else if (position == loadingHeaderRow) {
                         sectionCell.setText("");
@@ -3370,11 +3785,14 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 case 12:
                     TextCell textCell = (TextCell) holder.itemView;
                     if (position == antiSpamRow) {
-                        textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES) && (info == null || info.antispam || getParticipantsCount() >= getMessagesController().telegramAntispamGroupSizeMin) ? 0 : R.drawable.permission_locked);
-                        textCell.setTextAndCheckAndIcon(LocaleController.getString("ChannelAntiSpam", R.string.ChannelAntiSpam), info != null && info.antispam, R.drawable.msg_policy, false);
+                        textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES) && (info == null || info.antispam || getParticipantsCount() >= getMessagesController().config.telegramAntispamGroupSizeMin.get()) ? 0 : R.drawable.permission_locked);
+                        textCell.setTextAndCheckAndIcon(getString("ChannelAntiSpam", R.string.ChannelAntiSpam), info != null && info.antispam, R.drawable.msg_policy, false);
                     } else if (position == hideMembersRow) {
-                        textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_BLOCK_USERS) && (info == null || info.participants_hidden || getParticipantsCount() >= getMessagesController().hiddenMembersGroupSizeMin) ? 0 : R.drawable.permission_locked);
-                        textCell.setTextAndCheck(LocaleController.getString("ChannelHideMembers", R.string.ChannelHideMembers), info != null && info.participants_hidden, false);
+                        textCell.getCheckBox().setIcon(ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_BLOCK_USERS) && (info == null || info.participants_hidden || getParticipantsCount() >= getMessagesController().config.hiddenMembersGroupSizeMin.get()) ? 0 : R.drawable.permission_locked);
+                        textCell.setTextAndCheck(getString(R.string.ChannelHideMembers), info != null && info.participants_hidden, false);
+                    } else if (position == tagsRow) {
+                        textCell.getCheckBox().setIcon(0);
+                        textCell.setTextAndCheck(getString(R.string.ChannelMemberTags), !(currentChat != null && currentChat.default_banned_rights != null && currentChat.default_banned_rights.edit_rank), false);
                     }
                     break;
                 case VIEW_TYPE_INNER_CHECK:
@@ -3382,26 +3800,48 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     animated = checkBoxCell.getTag() != null && (Integer) checkBoxCell.getTag() == position;
                     checkBoxCell.setTag(position);
                     if (position == sendMediaPhotosRow) {
-                        checkBoxCell.setText(LocaleController.getString("SendMediaPermissionPhotos", R.string.SendMediaPermissionPhotos), "", !defaultBannedRights.send_photos, true, animated);
+                        checkBoxCell.setText(getString("SendMediaPermissionPhotos", R.string.SendMediaPermissionPhotos), "", !defaultBannedRights.send_photos, true, animated);
                     } else if (position == sendMediaVideosRow) {
-                        checkBoxCell.setText(LocaleController.getString("SendMediaPermissionVideos", R.string.SendMediaPermissionVideos), "", !defaultBannedRights.send_videos, true, animated);
+                        checkBoxCell.setText(getString("SendMediaPermissionVideos", R.string.SendMediaPermissionVideos), "", !defaultBannedRights.send_videos, true, animated);
                     } else if (position == sendMediaStickerGifsRow) {
-                        checkBoxCell.setText(LocaleController.getString("SendMediaPermissionStickersGifs", R.string.SendMediaPermissionStickersGifs), "", !defaultBannedRights.send_stickers, true, animated);
+                        checkBoxCell.setText(getString("SendMediaPermissionStickersGifs", R.string.SendMediaPermissionStickersGifs), "", !defaultBannedRights.send_stickers, true, animated);
                     } else if (position == sendMediaMusicRow) {
-                        checkBoxCell.setText(LocaleController.getString("SendMediaPermissionMusic", R.string.SendMediaPermissionMusic), "", !defaultBannedRights.send_audios, true, animated);
+                        checkBoxCell.setText(getString("SendMediaPermissionMusic", R.string.SendMediaPermissionMusic), "", !defaultBannedRights.send_audios, true, animated);
                     } else if (position == sendMediaFilesRow) {
-                        checkBoxCell.setText(LocaleController.getString("SendMediaPermissionFiles", R.string.SendMediaPermissionFiles), "", !defaultBannedRights.send_docs, true, animated);
+                        checkBoxCell.setText(getString("SendMediaPermissionFiles", R.string.SendMediaPermissionFiles), "", !defaultBannedRights.send_docs, true, animated);
                     } else if (position == sendMediaVoiceMessagesRow) {
-                        checkBoxCell.setText(LocaleController.getString("SendMediaPermissionVoice", R.string.SendMediaPermissionVoice), "", !defaultBannedRights.send_voices, true, animated);
+                        checkBoxCell.setText(getString("SendMediaPermissionVoice", R.string.SendMediaPermissionVoice), "", !defaultBannedRights.send_voices, true, animated);
                     } else if (position == sendMediaVideoMessagesRow) {
-                        checkBoxCell.setText(LocaleController.getString("SendMediaPermissionRound", R.string.SendMediaPermissionRound), "", !defaultBannedRights.send_roundvideos, true, animated);
+                        checkBoxCell.setText(getString("SendMediaPermissionRound", R.string.SendMediaPermissionRound), "", !defaultBannedRights.send_roundvideos, true, animated);
                     } else if (position == sendMediaEmbededLinksRow) {
-                        checkBoxCell.setText(LocaleController.getString("SendMediaEmbededLinks", R.string.SendMediaEmbededLinks), "", !defaultBannedRights.embed_links && !defaultBannedRights.send_plain, false, animated);
-                    }else if (position == sendPollsRow) {
-                        checkBoxCell.setText(LocaleController.getString("SendMediaPolls", R.string.SendMediaPolls), "", !defaultBannedRights.send_polls, false, animated);
-                    }
+                        checkBoxCell.setText(getString("SendMediaEmbededLinks", R.string.SendMediaEmbededLinks), "", !defaultBannedRights.embed_links && !defaultBannedRights.send_plain, true, animated);
+                    } else if (position == sendReactionsRow) {
+                        checkBoxCell.setText(getString(R.string.UserRestrictionsSendReactions), "", !defaultBannedRights.send_reactions, false, animated);
+                    } else if (position == sendPollsRow) {
+                        checkBoxCell.setText(getString("SendMediaPolls", R.string.SendMediaPolls), "", !defaultBannedRights.send_polls, true, animated);
+                    } else
                     //  checkBoxCell.setText(getCheckBoxTitle(item.headerName, percents[item.index < 0 ? 8 : item.index], item.index < 0), AndroidUtilities.formatFileSize(item.size), selected, item.index < 0 ? !collapsed : !item.last);
                     checkBoxCell.setPad(1);
+                    break;
+                case VIEW_TYPE_CHECK:
+                    TextCheckCell checkCell2 = (TextCheckCell) holder.itemView;
+                    if (position == signMessagesRow) {
+                        checkCell2.setTextAndCheck(getString(R.string.ChannelSignMessages), signatures, signatures);
+                    } else if (position == signMessagesProfilesRow) {
+                        checkCell2.setTextAndCheck(getString(R.string.ChannelSignMessagesWithProfile), profiles, false);
+                    } else if (position == payRow) {
+                        checkCell2.setTextAndCheck(getString(R.string.GroupMessagesChargePrice), enablePrice, false);
+                    }
+                    break;
+                case VIEW_TYPE_SLIDER:
+                    SlideIntChooseView cell = (SlideIntChooseView) holder.itemView;
+                    if (position == priceRow) {
+                        final int[] steps = SlideIntChooseView.cut(new int[] { 1, 10, 50, 100, 200, 250, 400, 500, 1000, 2500, 5000, 7500, 9000, 10_000 }, (int) getMessagesController().config.starsPaidMessageAmountMax.get());
+                        cell.set((int) Utilities.clamp(starsPrice, getMessagesController().config.starsPaidMessageAmountMax.get(), 1), SlideIntChooseView.Options.make(1, steps, 20, (type, val) -> type == 0 ? LocaleController.formatPluralStringComma("Stars", val) : "" + val), newValue -> {
+                            starsPrice = newValue;
+                            AndroidUtilities.updateVisibleRow(listView, priceInfoRow);
+                        });
+                    }
                     break;
             }
         }
@@ -3423,16 +3863,16 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 return 0;
             } else if (position == addNewSectionRow || position == participantsDividerRow || position == participantsDivider2Row) {
                 return 3;
-            } else if (position == restricted1SectionRow || position == permissionsSectionRow || position == slowmodeRow || position == gigaHeaderRow) {
+            } else if (position == restricted1SectionRow || position == permissionsSectionRow || position == slowmodeRow || position == gigaHeaderRow || position == priceHeaderRow) {
                 return 5;
-            } else if (position == participantsInfoRow || position == slowmodeInfoRow || position == gigaInfoRow || position == antiSpamInfoRow || position == hideMembersInfoRow) {
+            } else if (position == participantsInfoRow || position == slowmodeInfoRow || position == dontRestrictBoostersInfoRow || position == gigaInfoRow || position == antiSpamInfoRow || position == hideMembersInfoRow || position == tagsInfoRow || position == signMessagesInfoRow || position == payInfoRow || position == priceInfoRow) {
                 return 1;
             } else if (position == blockedEmptyRow) {
                 return 4;
             } else if (position == removedUsersRow) {
                 return 6;
-            } else if (position == changeInfoRow || position == addUsersRow || position == pinMessagesRow || position == sendMessagesRow ||
-                    position == sendStickersRow || position == embedLinksRow || position == manageTopicsRow) {
+            } else if (position == changeInfoRow || position == addUsersRow || position == manageLinkedPeersRow || position == pinMessagesRow || position == editTagRow || position == sendMessagesRow ||
+                    position == sendStickersRow || position == embedLinksRow || position == manageTopicsRow || position == dontRestrictBoostersRow) {
                 return 7;
             } else if (position == membersHeaderRow || position == contactsHeaderRow || position == botHeaderRow || position == loadingHeaderRow) {
                 return 8;
@@ -3442,12 +3882,18 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 return 10;
             } else if (position == loadingUserCellRow) {
                 return 11;
-            } else if (position == antiSpamRow || position == hideMembersRow) {
+            } else if (position == antiSpamRow || position == hideMembersRow || position == tagsRow) {
                 return 12;
             } else if (isExpandableSendMediaRow(position)) {
                 return VIEW_TYPE_INNER_CHECK;
             } else if (position == sendMediaRow) {
                 return VIEW_TYPE_EXPANDABLE_SWITCH;
+            } else if (position == dontRestrictBoostersSliderRow) {
+                return VIEW_TYPE_NOT_RESTRICT_BOOSTERS_SLIDER;
+            } else if (position == signMessagesRow || position == signMessagesProfilesRow || position == payRow) {
+                return VIEW_TYPE_CHECK;
+            } else if (position == priceRow) {
+                return VIEW_TYPE_SLIDER;
             }
             return 0;
         }
@@ -3466,6 +3912,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
 
     private void setSendMediaEnabled(boolean enabled) {
         defaultBannedRights.send_media = !enabled;
+        defaultBannedRights.send_gifs = !enabled;
+        defaultBannedRights.send_inline = !enabled;
+        defaultBannedRights.send_games = !enabled;
         defaultBannedRights.send_photos = !enabled;
         defaultBannedRights.send_videos = !enabled;
         defaultBannedRights.send_stickers = !enabled;
@@ -3475,12 +3924,17 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         defaultBannedRights.send_roundvideos = !enabled;
         defaultBannedRights.embed_links = !enabled;
         defaultBannedRights.send_polls = !enabled;
+        defaultBannedRights.send_reactions = !enabled;
         AndroidUtilities.updateVisibleRows(listView);
+        DiffCallback diffCallback = saveState();
+        updateRows();
+        updateListAnimated(diffCallback);
     }
 
     private boolean isExpandableSendMediaRow(int position) {
         return position == sendMediaPhotosRow || position == sendMediaVideosRow || position == sendMediaStickerGifsRow ||
                 position == sendMediaMusicRow || position == sendMediaFilesRow || position == sendMediaVoiceMessagesRow ||
+                position == sendReactionsRow ||
                 position == sendMediaVideoMessagesRow || position == sendMediaEmbededLinksRow || position == sendPollsRow;
     }
 
@@ -3603,7 +4057,10 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             put(++pointer, sendPollsRow, sparseIntArray);
             put(++pointer, embedLinksRow, sparseIntArray);
             put(++pointer, addUsersRow, sparseIntArray);
+            put(++pointer, manageLinkedPeersRow, sparseIntArray);
             put(++pointer, pinMessagesRow, sparseIntArray);
+            put(++pointer, editTagRow, sparseIntArray);
+            put(++pointer, sendReactionsRow, sparseIntArray);
             if (isForum) {
                 put(++pointer, manageTopicsRow, sparseIntArray);
             }
@@ -3615,9 +4072,20 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
             put(++pointer, slowmodeRow, sparseIntArray);
             put(++pointer, slowmodeSelectRow, sparseIntArray);
             put(++pointer, slowmodeInfoRow, sparseIntArray);
+            put(++pointer, dontRestrictBoostersRow, sparseIntArray);
+            put(++pointer, dontRestrictBoostersSliderRow, sparseIntArray);
+            put(++pointer, dontRestrictBoostersInfoRow, sparseIntArray);
             put(++pointer, loadingProgressRow, sparseIntArray);
             put(++pointer, loadingUserCellRow, sparseIntArray);
             put(++pointer, loadingHeaderRow, sparseIntArray);
+            put(++pointer, signMessagesRow, sparseIntArray);
+            put(++pointer, signMessagesProfilesRow, sparseIntArray);
+            put(++pointer, signMessagesInfoRow, sparseIntArray);
+            put(++pointer, payRow, sparseIntArray);
+            put(++pointer, payInfoRow, sparseIntArray);
+            put(++pointer, priceHeaderRow, sparseIntArray);
+            put(++pointer, priceRow, sparseIntArray);
+            put(++pointer, priceInfoRow, sparseIntArray);
         }
 
         private void put(int id, int position, SparseIntArray sparseIntArray) {
@@ -3660,6 +4128,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         if (!bannedRights.send_polls) {
             i++;
         }
+        if (!bannedRights.send_reactions) {
+            i++;
+        }
         return i;
     }
 
@@ -3667,80 +4138,119 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
-            if (listView != null) {
-                int count = listView.getChildCount();
-                for (int a = 0; a < count; a++) {
-                    View child = listView.getChildAt(a);
-                    if (child instanceof ManageChatUserCell) {
-                        ((ManageChatUserCell) child).update(0);
-                    }
-                }
-            }
-        };
+        ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{HeaderCell.class, ManageChatUserCell.class, ManageChatTextCell.class, TextCheckCell2.class, TextSettingsCell.class, SlideChooseView.class}, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
 
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{GraySectionCell.class}, new String[]{"textView"}, null, null, null, Theme.key_graySectionText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{GraySectionCell.class}, null, null, null, Theme.key_graySection));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteValueText));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell2.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell2.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell2.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switch2Track));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell2.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switch2TrackChecked));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ManageChatUserCell.class}, new String[]{"nameTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ManageChatUserCell.class}, new String[]{"statusColor"}, null, null, cellDelegate, Theme.key_windowBackgroundWhiteGrayText));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ManageChatUserCell.class}, new String[]{"statusOnlineColor"}, null, null, cellDelegate, Theme.key_windowBackgroundWhiteBlueText));
 
-        themeDescriptions.add(new ThemeDescription(undoView, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_undo_background));
-        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"undoImageView"}, null, null, null, Theme.key_undo_cancelColor));
-        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"undoTextView"}, null, null, null, Theme.key_undo_cancelColor));
-        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"infoTextView"}, null, null, null, Theme.key_undo_infoColor));
-        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"textPaint"}, null, null, null, Theme.key_undo_infoColor));
-        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"progressPaint"}, null, null, null, Theme.key_undo_infoColor));
-        themeDescriptions.add(new ThemeDescription(undoView, ThemeDescription.FLAG_IMAGECOLOR, new Class[]{UndoView.class}, new String[]{"leftImageView"}, null, null, null, Theme.key_undo_infoColor));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{ManageChatTextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{ManageChatTextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{ManageChatTextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueButton));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{ManageChatTextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueIcon));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{StickerEmptyView.class}, new String[]{"title"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{StickerEmptyView.class}, new String[]{"subtitle"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(emptyView.title, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(emptyView.subtitle, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ManageChatUserCell.class}, null, Theme.avatarDrawables, null, Theme.key_avatar_text));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundRed));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundOrange));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundViolet));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundGreen));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundCyan));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundBlue));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundPink));
 
         return themeDescriptions;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Nullable
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            updateUserCellStatusColors();
+            cellDelegateThemeColors();
+
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void cellDelegateThemeColors() {
+        // ManageChatUserCell recolors itself in updateColors()
+    }
+
+    private int lastStatusColor, lastStatusOnlineColor;
+
+    private void updateUserCellStatusColors() {
+        try {
+            if (listView == null) {
+                return;
+            }
+            final int statusColor = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText);
+            final int statusOnlineColor = Theme.getColor(Theme.key_windowBackgroundWhiteBlueText);
+            if (statusColor == lastStatusColor && statusOnlineColor == lastStatusOnlineColor) {
+                return;
+            }
+            lastStatusColor = statusColor;
+            lastStatusOnlineColor = statusOnlineColor;
+            // attached cells recolor themselves (ManageChatUserCell.updateColors); detached ones are refreshed here
+            for (int list = 1; list < 4; list++) {
+                final int count = list == 0 ? listView.getChildCount() : list == 1 ? listView.getHiddenChildCount() : list == 2 ? listView.getCachedChildCount() : listView.getAttachedScrapChildCount();
+                for (int a = 0; a < count; a++) {
+                    final View child = list == 0 ? listView.getChildAt(a) : list == 1 ? listView.getHiddenChildAt(a) : list == 2 ? listView.getCachedChildAt(a) : listView.getAttachedScrapChildAt(a);
+                    if (child instanceof ManageChatUserCell) {
+                        ((ManageChatUserCell) child).updateColors();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_avatar_backgroundPink);
+        keys.add(Theme.key_avatar_backgroundBlue);
+        keys.add(Theme.key_avatar_backgroundCyan);
+        keys.add(Theme.key_avatar_backgroundGreen);
+        keys.add(Theme.key_avatar_backgroundViolet);
+        keys.add(Theme.key_avatar_backgroundOrange);
+        keys.add(Theme.key_avatar_backgroundRed);
+        keys.add(Theme.key_avatar_text);
+        keys.add(Theme.key_windowBackgroundWhiteBlackText);
+        keys.add(Theme.key_windowBackgroundWhiteBlueIcon);
+        keys.add(Theme.key_windowBackgroundWhiteBlueButton);
+        keys.add(Theme.key_windowBackgroundWhiteGrayIcon);
+        keys.add(Theme.key_undo_infoColor);
+        keys.add(Theme.key_undo_cancelColor);
+        keys.add(Theme.key_undo_background);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText2);
+        keys.add(Theme.key_windowBackgroundWhiteValueText);
+        keys.add(Theme.key_graySectionText);
+        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
+        keys.add(Theme.key_windowBackgroundGrayShadow);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
+        keys.add(Theme.key_divider);
+        keys.add(Theme.key_listSelector);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefault);
     }
 }

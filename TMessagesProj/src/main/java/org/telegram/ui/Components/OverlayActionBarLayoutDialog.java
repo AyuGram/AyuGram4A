@@ -35,7 +35,7 @@ public class OverlayActionBarLayoutDialog extends Dialog implements INavigationL
         super(context, R.style.TransparentDialog);
         this.resourcesProvider = resourcesProvider;
 
-        actionBarLayout = INavigationLayout.newLayout(context);
+        actionBarLayout = INavigationLayout.newLayout(context, false);
         actionBarLayout.setFragmentStack(new ArrayList<>());
         actionBarLayout.presentFragment(new INavigationLayout.NavigationParams(new EmptyFragment()).setNoAnimation(true));
         actionBarLayout.setDelegate(this);
@@ -117,15 +117,21 @@ public class OverlayActionBarLayoutDialog extends Dialog implements INavigationL
             window.setStatusBarColor(Color.TRANSPARENT);
         }
 
-        frameLayout.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
-        frameLayout.setOnApplyWindowInsetsListener((v, insets) -> {
-            v.setPadding(0, 0, 0, insets.getSystemWindowInsetBottom());
-            return insets;
-        });
+        if (!AndroidUtilities.isTablet() || AndroidUtilities.isInMultiwindow || AndroidUtilities.isSmallTablet()) {
+            // full screen: the window goes under the navigation bar, and the layout fills its inset (and the keyboard's)
+            // itself; otherwise the transparent window ends above the navigation bar and the screen below shows through
+            frameLayout.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        } else {
+            frameLayout.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            frameLayout.setOnApplyWindowInsetsListener((v, insets) -> {
+                v.setPadding(0, 0, 0, insets.getSystemWindowInsetBottom());
+                return insets;
+            });
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             int color = Theme.getColor(Theme.key_windowBackgroundWhite, null, true);
-            AndroidUtilities.setLightNavigationBar(window, ColorUtils.calculateLuminance(color) >= 0.9);
+            AndroidUtilities.setLightNavigationBar(this, ColorUtils.calculateLuminance(color) >= 0.9);
         }
     }
 

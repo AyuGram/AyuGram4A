@@ -4,6 +4,7 @@ import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
@@ -12,12 +13,17 @@ import android.text.TextPaint;
 import android.util.Property;
 import android.view.View;
 
+import androidx.core.graphics.ColorUtils;
+
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.ui.ActionBar.ServiceType;
+import org.telegram.ui.ActionBar.ServiceFill;
 import org.telegram.ui.ActionBar.Theme;
 
 public class WallpaperCheckBoxView extends View {
 
     Theme.ResourcesProvider resourcesProvider;
+    private final ServiceFill serviceFill;
     private Paint eraserPaint;
     private Paint checkPaint;
     private TextPaint textPaint;
@@ -55,7 +61,8 @@ public class WallpaperCheckBoxView extends View {
 
     public WallpaperCheckBoxView(Context context, boolean check, View parent, Theme.ResourcesProvider resourcesProvider) {
         super(context);
-       // this.resourcesProvider = resourcesProvider;
+        this.resourcesProvider = resourcesProvider;
+        this.serviceFill = new ServiceFill(resourcesProvider);
         rect = new RectF();
 
         if (check) {
@@ -67,7 +74,7 @@ public class WallpaperCheckBoxView extends View {
 
         textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         textPaint.setTextSize(AndroidUtilities.dp(14));
-        textPaint.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+        textPaint.setTypeface(AndroidUtilities.bold());
 
         checkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         checkPaint.setStyle(Paint.Style.STROKE);
@@ -106,16 +113,22 @@ public class WallpaperCheckBoxView extends View {
         super.onMeasure(MeasureSpec.makeMeasureSpec(maxTextSize + AndroidUtilities.dp(14 * 2 + 28), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(32), MeasureSpec.EXACTLY));
     }
 
+    private final Paint dimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private float dimAmount;
+    public void setDimAmount(float dimAmount) {
+        this.dimAmount = dimAmount;
+        dimPaint.setColor(ColorUtils.setAlphaComponent(Color.BLACK, (int) (0xFF * dimAmount)));
+        invalidate();
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         rect.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
-        Theme.applyServiceShaderMatrixForView(this, parentView, resourcesProvider);
-        canvas.drawRoundRect(rect, getMeasuredHeight() / 2, getMeasuredHeight() / 2, getThemedPaint(Theme.key_paint_chatActionBackground));
-        boolean hasGradient = resourcesProvider == null ? Theme.hasGradientService() : resourcesProvider.hasGradientService();
-        if (hasGradient) {
-            canvas.drawRoundRect(rect, getMeasuredHeight() / 2, getMeasuredHeight() / 2, Theme.chat_actionBackgroundGradientDarkenPaint);
+        Theme.setServicePositionForView(this, parentView, serviceFill);
+        canvas.drawRoundRect(rect, getMeasuredHeight() / 2, getMeasuredHeight() / 2, serviceFill.getPaint(ServiceType.ACTION, 1f));
+        if (dimAmount > 0) {
+            canvas.drawRoundRect(rect, getMeasuredHeight() / 2, getMeasuredHeight() / 2, dimPaint);
         }
-
 
         textPaint.setColor(Theme.getColor(Theme.key_chat_serviceText, resourcesProvider));
         int x = (getMeasuredWidth() - currentTextSize - AndroidUtilities.dp(28)) / 2;
@@ -221,10 +234,5 @@ public class WallpaperCheckBoxView extends View {
 
     public boolean isChecked() {
         return isChecked;
-    }
-
-    private Paint getThemedPaint(String paintKey) {
-        Paint paint = resourcesProvider != null ? resourcesProvider.getPaint(paintKey) : null;
-        return paint != null ? paint : Theme.getThemePaint(paintKey);
     }
 }

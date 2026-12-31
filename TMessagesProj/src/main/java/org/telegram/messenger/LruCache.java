@@ -25,6 +25,7 @@ import java.util.Set;
 public class LruCache<T> {
     private final LinkedHashMap<String, T> map;
     private final LinkedHashMap<String, ArrayList<String>> mapFilters;
+    private final HashMap<String, Integer> entrySizes = new HashMap<>();
 
     /** Size of this cache in units. Not necessarily the number of elements. */
     private int size;
@@ -65,7 +66,7 @@ public class LruCache<T> {
         return null;
     }
 
-    public ArrayList<String> getFilterKeys(String key) {
+    public synchronized ArrayList<String> getFilterKeys(String key) {
         ArrayList<String> arr = mapFilters.get(key);
         if (arr != null) {
             return new ArrayList<>(arr);
@@ -73,7 +74,7 @@ public class LruCache<T> {
         return null;
     }
 
-    public void moveToFront(String key) {
+    public synchronized void moveToFront(String key) {
         T value = map.remove(key);
         if (value != null) {
             map.put(key, value);
@@ -93,22 +94,24 @@ public class LruCache<T> {
 
         T previous;
         synchronized (this) {
-            size += safeSizeOf(key, value);
+            final int valueSize = safeSizeOf(key, value);
+            size += valueSize;
             previous = map.put(key, value);
+            final Integer previousSize = entrySizes.put(key, valueSize);
             if (previous != null) {
-                size -= safeSizeOf(key, previous);
+                size -= previousSize != null ? previousSize : safeSizeOf(key, previous);
             }
-        }
 
-        String[] args = key.split("@");
-        if (args.length > 1) {
-            ArrayList<String> arr = mapFilters.get(args[0]);
-            if (arr == null) {
-                arr = new ArrayList<>();
-                mapFilters.put(args[0], arr);
-            }
-            if (!arr.contains(args[1])) {
-                arr.add(args[1]);
+            String[] args = key.split("@");
+            if (args.length > 1) {
+                ArrayList<String> arr = mapFilters.get(args[0]);
+                if (arr == null) {
+                    arr = new ArrayList<>();
+                    mapFilters.put(args[0], arr);
+                }
+                if (!arr.contains(args[1])) {
+                    arr.add(args[1]);
+                }
             }
         }
 
@@ -118,6 +121,25 @@ public class LruCache<T> {
 
         trimToSize(maxSize, key);
         return previous;
+    }
+
+    /** Updates the weight of cached references to value without changing their recency. */
+    public final void updateSize(T value) {
+        synchronized (this) {
+            boolean found = false;
+            for (Map.Entry<String, T> entry : map.entrySet()) {
+                if (entry.getValue() == value) {
+                    String key = entry.getKey();
+                    int valueSize = safeSizeOf(key, value);
+                    Integer previousSize = entrySizes.put(key, valueSize);
+                    size += valueSize - (previousSize != null ? previousSize : valueSize);
+                    found = true;
+                }
+            }
+            if (found) {
+                trimToSize(maxSize, null);
+            }
+        }
     }
 
     /**
@@ -138,7 +160,7 @@ public class LruCache<T> {
                     continue;
                 }
                 T value = entry.getValue();
-                size -= safeSizeOf(key, value);
+                size -= removeEntrySize(key, value);
                 iterator.remove();
 
                 String[] args = key.split("@");
@@ -171,29 +193,29 @@ public class LruCache<T> {
         synchronized (this) {
             previous = map.remove(key);
             if (previous != null) {
-                size -= safeSizeOf(key, previous);
+                size -= removeEntrySize(key, previous);
+
+                String[] args = key.split("@");
+                if (args.length > 1) {
+                    ArrayList<String> arr = mapFilters.get(args[0]);
+                    if (arr != null) {
+                        arr.remove(args[1]);
+                        if (arr.isEmpty()) {
+                            mapFilters.remove(args[0]);
+                        }
+                    }
+                }
             }
         }
 
         if (previous != null) {
-            String[] args = key.split("@");
-            if (args.length > 1) {
-                ArrayList<String> arr = mapFilters.get(args[0]);
-                if (arr != null) {
-                    arr.remove(args[1]);
-                    if (arr.isEmpty()) {
-                        mapFilters.remove(args[0]);
-                    }
-                }
-            }
-
             entryRemoved(false, key, previous, null);
         }
 
         return previous;
     }
     
-    public boolean contains(String key){
+    public synchronized boolean contains(String key){
     	return map.containsKey(key);
     }
 
@@ -214,6 +236,11 @@ public class LruCache<T> {
      */
     protected void entryRemoved(boolean evicted, String key, T oldValue, T newValue) {}
 
+    private int removeEntrySize(String key, T value) {
+        Integer entrySize = entrySizes.remove(key);
+        return entrySize != null ? entrySize : safeSizeOf(key, value);
+    }
+
     private int safeSizeOf(String key, T value) {
         int result = sizeOf(key, value);
         if (result < 0) {
@@ -227,7 +254,8 @@ public class LruCache<T> {
      * user-defined units.  The default implementation returns 1 so that size
      * is the number of entries and max size is the maximum number of entries.
      *
-     * <p>An entry's size must not change while it is in the cache.
+     * <p>Call {@link #updateSize} when a cached value's size changes. Removal
+     * subtracts its last recorded weight, even if that update has not run yet.
      */
     protected int sizeOf(String key, T value) {
         return 1;

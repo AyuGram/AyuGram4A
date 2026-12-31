@@ -1,10 +1,13 @@
 package org.telegram.ui;
 
+import org.telegram.messenger.FileLog;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
@@ -26,12 +29,13 @@ import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.TooManyCommunitiesHintCell;
 import org.telegram.ui.Cells.EmptyCell;
@@ -59,7 +63,7 @@ public class TooManyCommunitiesActivity extends BaseFragment {
     private TextView buttonTextView;
     private Adapter adapter;
     private SearchAdapter searchAdapter;
-    private ArrayList<TLRPC.Chat> inactiveChats = new ArrayList<>();
+    private ArrayList<TLGen_Chat> inactiveChats = new ArrayList<>();
     private ArrayList<String> inactiveChatsSignatures = new ArrayList<>();
     private FrameLayout buttonLayout;
     private EmptyTextProgressView emptyView;
@@ -90,7 +94,7 @@ public class TooManyCommunitiesActivity extends BaseFragment {
 
     RecyclerListView.OnItemClickListener onItemClickListener = (view, position) -> {
         if (view instanceof GroupCreateUserCell) {
-            TLRPC.Chat chat = (TLRPC.Chat) ((GroupCreateUserCell) view).getObject();
+            TLGen_Chat chat = (TLGen_Chat) ((GroupCreateUserCell) view).getObject();
             if (selectedIds.contains(chat.id)) {
                 selectedIds.remove(chat.id);
                 ((GroupCreateUserCell) view).setChecked(false, true);
@@ -127,7 +131,7 @@ public class TooManyCommunitiesActivity extends BaseFragment {
 
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(true);
-        actionBar.setTitle(LocaleController.getString("LimitReached", R.string.LimitReached));
+        actionBar.setTitle(LocaleController.getString(R.string.LimitReached));
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -138,7 +142,7 @@ public class TooManyCommunitiesActivity extends BaseFragment {
         });
 
         ActionBarMenu menu = actionBar.createMenu();
-        ActionBarMenuItem searchItem = menu.addItem(0, R.drawable.ic_ab_search).setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+        ActionBarMenuItem searchItem = menu.addItem(0, R.drawable.outline_header_search).setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
 
             boolean expanded = false;
 
@@ -188,8 +192,8 @@ public class TooManyCommunitiesActivity extends BaseFragment {
                 }
             }
         });
-        searchItem.setContentDescription(LocaleController.getString("Search", R.string.Search));
-        searchItem.setSearchFieldHint(LocaleController.getString("Search", R.string.Search));
+        searchItem.setContentDescription(LocaleController.getString(R.string.Search));
+        searchItem.setSearchFieldHint(LocaleController.getString(R.string.Search));
 
         FrameLayout contentView = new FrameLayout(context);
         fragmentView = contentView;
@@ -215,7 +219,7 @@ public class TooManyCommunitiesActivity extends BaseFragment {
         });
         emptyView = new EmptyTextProgressView(context);
         emptyView.setShowAtCenter(true);
-        emptyView.setText(LocaleController.getString("NoResult", R.string.NoResult));
+        emptyView.setText(LocaleController.getString(R.string.NoResult));
         emptyView.showTextView();
 
 
@@ -233,7 +237,7 @@ public class TooManyCommunitiesActivity extends BaseFragment {
 
         loadInactiveChannels();
 
-        fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(fragmentView, Theme.key_windowBackgroundWhite);
 
         buttonLayout = new FrameLayout(context) {
             @Override
@@ -244,28 +248,28 @@ public class TooManyCommunitiesActivity extends BaseFragment {
         };
         buttonLayout.setWillNotDraw(false);
         buttonTextView = new TextView(context);
-        buttonTextView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+        ThemeBind.textColor(buttonTextView, Theme.key_featuredStickers_buttonText);
         buttonTextView.setGravity(Gravity.CENTER);
         buttonTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        buttonTextView.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+        buttonTextView.setTypeface(AndroidUtilities.bold());
         buttonTextView.setBackground(Theme.AdaptiveRipple.filledRectByKey(Theme.key_featuredStickers_addButton, 4));
         contentView.addView(buttonLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 64, Gravity.BOTTOM));
-        buttonLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(buttonLayout, Theme.key_windowBackgroundWhite);
         buttonLayout.addView(buttonTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, 0, 16, 12, 16, 12));
         buttonLayout.setVisibility(View.GONE);
         buttonTextView.setOnClickListener(v -> {
             if (selectedIds.isEmpty()) {
                 return;
             }
-            TLRPC.User currentUser = getMessagesController().getUser(getUserConfig().getClientUserId());
-            ArrayList<TLRPC.Chat> chats = new ArrayList<>();
+            TLGen_User currentUser = getMessagesController().getUser(getUserConfig().getClientUserId());
+            ArrayList<TLGen_Chat> chats = new ArrayList<>();
             for (int i = 0; i < inactiveChats.size(); i++) {
                 if (selectedIds.contains(inactiveChats.get(i).id)) {
                     chats.add(inactiveChats.get(i));
                 }
             }
             for (int i = 0; i < chats.size(); i++) {
-                TLRPC.Chat chat = chats.get(i);
+                TLGen_Chat chat = chats.get(i);
                 getMessagesController().putChat(chat, false);
                 getMessagesController().deleteParticipantFromChat(chat.id, currentUser);
             }
@@ -333,13 +337,13 @@ public class TooManyCommunitiesActivity extends BaseFragment {
         adapter.notifyDataSetChanged();
         enterProgress = 0f;
         AndroidUtilities.runOnUIThread(showProgressRunnable, 500);
-        TLRPC.TL_channels_getInactiveChannels inactiveChannelsRequest = new TLRPC.TL_channels_getInactiveChannels();
+        TLMethod_channels_getInactiveChannels inactiveChannelsRequest = new TLMethod_channels_getInactiveChannels();
         getConnectionsManager().sendRequest(inactiveChannelsRequest, ((response, error) -> {
             if (error == null) {
-                final TLRPC.TL_messages_inactiveChats chats = (TLRPC.TL_messages_inactiveChats) response;
+                final TLGen_messages_InactiveChats chats = (TLGen_messages_InactiveChats) response;
                 final ArrayList<String> signatures = new ArrayList<>();
                 for (int i = 0; i < chats.chats.size(); i++) {
-                    TLRPC.Chat chat = chats.chats.get(i);
+                    TLGen_Chat chat = chats.chats.get(i);
                     int currentDate = getConnectionsManager().getCurrentTime();
                     int date = chats.dates.get(i);
                     int daysDif = (currentDate - date) / 86400;
@@ -449,11 +453,11 @@ public class TooManyCommunitiesActivity extends BaseFragment {
                     view = hintCell;
                     String message;
                     if (type == TYPE_JOIN) {
-                        message = LocaleController.getString("TooManyCommunitiesHintJoin", R.string.TooManyCommunitiesHintJoin);
+                        message = LocaleController.getString(R.string.TooManyCommunitiesHintJoin);
                     } else if (type == TYPE_EDIT) {
-                        message = LocaleController.getString("TooManyCommunitiesHintEdit", R.string.TooManyCommunitiesHintEdit);
+                        message = LocaleController.getString(R.string.TooManyCommunitiesHintEdit);
                     } else {
-                        message = LocaleController.getString("TooManyCommunitiesHintCreate", R.string.TooManyCommunitiesHintCreate);
+                        message = LocaleController.getString(R.string.TooManyCommunitiesHintCreate);
                     }
                     hintCell.setMessageText(message);
                     RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -465,15 +469,17 @@ public class TooManyCommunitiesActivity extends BaseFragment {
                 case 2:
                     view = new ShadowSectionCell(parent.getContext());
                     Drawable drawable = Theme.getThemedDrawableByKey(parent.getContext(), R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
-                    CombinedDrawable combinedDrawable = new CombinedDrawable(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundGray)), drawable);
+                    final ColorDrawable grayDrawable = new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundGray));
+                    CombinedDrawable combinedDrawable = new CombinedDrawable(grayDrawable, drawable);
                     combinedDrawable.setFullsize(true);
                     view.setBackground(combinedDrawable);
+                    ThemeBind.drawableColorFilter(view, grayDrawable, Theme.key_windowBackgroundGray, PorterDuff.Mode.SRC_IN);
                     break;
                 case 3:
                     HeaderCell header = new HeaderCell(parent.getContext(), Theme.key_windowBackgroundWhiteBlueHeader, 21, 8, false);
                     view = header;
                     header.setHeight(54);
-                    header.setText(LocaleController.getString("InactiveChats", R.string.InactiveChats));
+                    header.setText(LocaleController.getString(R.string.InactiveChats));
                     break;
                 case 5:
                     view = new EmptyCell(parent.getContext(), AndroidUtilities.dp(12));
@@ -496,7 +502,7 @@ public class TooManyCommunitiesActivity extends BaseFragment {
             }
             if (getItemViewType(position) == 4) {
                 GroupCreateUserCell cell = (GroupCreateUserCell) holder.itemView;
-                TLRPC.Chat chat = inactiveChats.get(position - inactiveChatsStartRow);
+                TLGen_Chat chat = inactiveChats.get(position - inactiveChatsStartRow);
                 String signature = inactiveChatsSignatures.get(position - inactiveChatsStartRow);
                 cell.setObject(chat, chat.title, signature, position != inactiveChatsEndRow - 1);
                 cell.setChecked(selectedIds.contains(chat.id), false);
@@ -533,7 +539,7 @@ public class TooManyCommunitiesActivity extends BaseFragment {
 
     class SearchAdapter extends RecyclerListView.SelectionAdapter {
 
-        ArrayList<TLRPC.Chat> searchResults = new ArrayList<>();
+        ArrayList<TLGen_Chat> searchResults = new ArrayList<>();
         ArrayList<String> searchResultsSignatures = new ArrayList<>();
         private Runnable searchRunnable;
         private int lastSearchId;
@@ -551,7 +557,7 @@ public class TooManyCommunitiesActivity extends BaseFragment {
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-            TLRPC.Chat chat = searchResults.get(position);
+            TLGen_Chat chat = searchResults.get(position);
             String signature = searchResultsSignatures.get(position);
             GroupCreateUserCell cell = ((GroupCreateUserCell) holder.itemView);
             cell.setObject(chat, chat.title, signature, position != searchResults.size() - 1);
@@ -596,11 +602,11 @@ public class TooManyCommunitiesActivity extends BaseFragment {
                     search[1] = search2;
                 }
 
-                ArrayList<TLRPC.Chat> resultArray = new ArrayList<>();
+                ArrayList<TLGen_Chat> resultArray = new ArrayList<>();
                 ArrayList<String> resultArraySignatures = new ArrayList<>();
 
                 for (int a = 0; a < inactiveChats.size(); a++) {
-                    TLRPC.Chat chat = inactiveChats.get(a);
+                    TLGen_Chat chat = inactiveChats.get(a);
                     boolean found = false;
                     for (int i = 0; i < 2; i++) {
                         String name = i == 0 ? chat.title : ChatObject.getPublicUsername(chat);
@@ -626,7 +632,7 @@ public class TooManyCommunitiesActivity extends BaseFragment {
             });
         }
 
-        private void updateSearchResults(ArrayList<TLRPC.Chat> chats, ArrayList<String> signatures, int searchId) {
+        private void updateSearchResults(ArrayList<TLGen_Chat> chats, ArrayList<String> signatures, int searchId) {
             AndroidUtilities.runOnUIThread(() -> {
                 if (searchId != lastSearchId) {
                     return;
@@ -649,78 +655,113 @@ public class TooManyCommunitiesActivity extends BaseFragment {
     }
 
     public ArrayList<ThemeDescription> getThemeDescriptions() {
-        ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
-            if (listView != null) {
-                int count = listView.getChildCount();
-                for (int a = 0; a < count; a++) {
-                    View child = listView.getChildAt(a);
-                    if (child instanceof GroupCreateUserCell) {
-                        ((GroupCreateUserCell) child).update(0);
-                    }
-                }
-            }
+        ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
 
-            if (searchListView != null) {
-                int count = searchListView.getChildCount();
-                for (int a = 0; a < count; a++) {
-                    View child = searchListView.getChildAt(a);
-                    if (child instanceof GroupCreateUserCell) {
-                        ((GroupCreateUserCell) child).update(0);
-                    }
-                }
-            }
-
-            buttonTextView.setBackground(Theme.AdaptiveRipple.filledRectByKey(Theme.key_featuredStickers_addButton, 4));
-            progressBar.setProgressColor(Theme.getColor(Theme.key_progressCircle));
-        };
-
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
         themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SEARCH, null, null, null, null, Theme.key_actionBarDefaultSearch));
         themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SEARCHPLACEHOLDER, null, null, null, null, Theme.key_actionBarDefaultSearchPlaceholder));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
 
-        themeDescriptions.add(new ThemeDescription(hintCell, 0, new Class[]{TooManyCommunitiesHintCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_chats_nameMessage_threeLines));
-        themeDescriptions.add(new ThemeDescription(hintCell, 0, new Class[]{TooManyCommunitiesHintCell.class}, new String[]{"headerTextView"}, null, null, null, Theme.key_chats_nameMessage_threeLines));
-        themeDescriptions.add(new ThemeDescription(hintCell, 0, new Class[]{TooManyCommunitiesHintCell.class}, new String[]{"messageTextView"}, null, null, null, Theme.key_chats_message));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(buttonLayout, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGray));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"textView"}, null, null, null, Theme.key_groupcreate_sectionText));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkbox));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxDisabled));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxCheck));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"nameTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{GroupCreateUserCell.class}, new String[]{"statusTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{GroupCreateUserCell.class}, null, Theme.avatarDrawables, null, Theme.key_avatar_text));
 
         themeDescriptions.add(new ThemeDescription(searchListView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"textView"}, null, null, null, Theme.key_groupcreate_sectionText));
         themeDescriptions.add(new ThemeDescription(searchListView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkbox));
         themeDescriptions.add(new ThemeDescription(searchListView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxDisabled));
         themeDescriptions.add(new ThemeDescription(searchListView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxCheck));
-        themeDescriptions.add(new ThemeDescription(searchListView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"nameTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(searchListView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{GroupCreateUserCell.class}, new String[]{"statusTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText));
-        themeDescriptions.add(new ThemeDescription(searchListView, 0, new Class[]{GroupCreateUserCell.class}, null, Theme.avatarDrawables, null, Theme.key_avatar_text));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundRed));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundOrange));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundViolet));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundGreen));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundCyan));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundBlue));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundPink));
         themeDescriptions.add(new ThemeDescription(emptyView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_emptyListPlaceholder));
 
         themeDescriptions.add(new ThemeDescription(buttonTextView, 0, null, null, null, cellDelegate, Theme.key_featuredStickers_addButton));
         themeDescriptions.add(new ThemeDescription(buttonTextView, 0, null, null, null, cellDelegate, Theme.key_featuredStickers_addButtonPressed));
-        themeDescriptions.add(new ThemeDescription(progressBar, 0, null, null, null, cellDelegate, Theme.key_featuredStickers_addButtonPressed));
-        themeDescriptions.add(new ThemeDescription(hintCell, 0, new Class[]{TooManyCommunitiesHintCell.class}, new String[]{"imageLayout"}, null, null, null, Theme.key_text_RedRegular));
 
         return themeDescriptions;
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            cellDelegateThemeColors();
+            updateShadowSectionColors();
+    
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void updateShadowSectionColors() {
+        try {
+            if (listView == null) {
+                return;
+            }
+            final int shadowColor = Theme.getColor(Theme.key_windowBackgroundGrayShadow);
+            if (shadowFilter == null || shadowFilterColor != shadowColor) {
+                shadowFilterColor = shadowColor;
+                shadowFilter = new PorterDuffColorFilter(shadowColor, PorterDuff.Mode.MULTIPLY);
+            }
+            for (int a = 0; a < listView.getChildCount(); a++) {
+                final View child = listView.getChildAt(a);
+                if (child instanceof ShadowSectionCell && child.getBackground() instanceof CombinedDrawable) {
+                    Theme.setCombinedDrawableColor(child.getBackground(), Theme.getColor(Theme.key_windowBackgroundGray), false);
+                    final Drawable icon = ((CombinedDrawable) child.getBackground()).getIcon();
+                    if (icon != null) {
+                        icon.setColorFilter(shadowFilter);
+                    }
+                    child.invalidate();
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private PorterDuffColorFilter shadowFilter;
+    private int shadowFilterColor;
+    private int lastButtonColor;
+    private boolean lastButtonColorDark;
+
+    private void cellDelegateThemeColors() {
+        if (buttonTextView != null) {
+            final int color = Theme.getColor(Theme.key_featuredStickers_addButton);
+            if (color != lastButtonColor || lastButtonColorDark != Theme.isCurrentThemeDark()) {
+                lastButtonColorDark = Theme.isCurrentThemeDark(); // the ripple shade depends on dark / light
+                lastButtonColor = color;
+                // recolor in place: content layer and ripple of the AdaptiveRipple.filledRect background
+                Theme.setSelectorDrawableColor(buttonTextView.getBackground(), color, false);
+                Theme.setSelectorDrawableColor(buttonTextView.getBackground(), Theme.AdaptiveRipple.calcRippleColor(color), true);
+            }
+        }
+        if (progressBar != null) {
+            progressBar.setProgressColor(Theme.getColor(Theme.key_progressCircle));
+        }
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_text_RedRegular);
+        keys.add(Theme.key_featuredStickers_addButtonPressed);
+        keys.add(Theme.key_avatar_backgroundPink);
+        keys.add(Theme.key_avatar_backgroundBlue);
+        keys.add(Theme.key_avatar_backgroundCyan);
+        keys.add(Theme.key_avatar_backgroundGreen);
+        keys.add(Theme.key_avatar_backgroundViolet);
+        keys.add(Theme.key_avatar_backgroundOrange);
+        keys.add(Theme.key_avatar_backgroundRed);
+        keys.add(Theme.key_avatar_text);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText);
+        keys.add(Theme.key_windowBackgroundWhiteBlackText);
+        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
+        keys.add(Theme.key_windowBackgroundGray);
+        keys.add(Theme.key_windowBackgroundGrayShadow);
+        keys.add(Theme.key_chats_message);
+        keys.add(Theme.key_chats_nameMessage_threeLines);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefault);
     }
 }

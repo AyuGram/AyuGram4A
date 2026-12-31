@@ -6,7 +6,7 @@ import android.animation.ValueAnimator;
 import android.graphics.Canvas;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
-import android.os.Build;
+import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -17,15 +17,15 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
-import com.exteragram.messenger.ExteraConfig;
-
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
+import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AvatarsImageView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.MemberRequestsBottomSheet;
@@ -35,55 +35,45 @@ import java.util.List;
 public class ChatActivityMemberRequestsDelegate {
 
     private final BaseFragment fragment;
-    private final Callback callback;
-    private final TLRPC.Chat currentChat;
+    private final TLGen_Chat currentChat;
     private final int currentAccount;
 
-    private FrameLayout root;
+    public FrameLayout root;
     private AvatarsImageView avatarsView;
+    private LinearLayout requestsDataLayout;
     private TextView requestsCountTextView;
     private ImageView closeView;
 
     @Nullable
     private MemberRequestsBottomSheet bottomSheet;
     @Nullable
-    private TLRPC.ChatFull chatInfo;
-    @Nullable
-    private ValueAnimator pendingRequestsAnimator;
-    private float pendingRequestsEnterOffset;
+    private TLGen_ChatFull chatInfo;
     private int pendingRequestsCount;
     private int closePendingRequestsCount = -1;
 
-    public ChatActivityMemberRequestsDelegate(BaseFragment fragment, TLRPC.Chat currentChat, Callback callback) {
+    public ChatActivityMemberRequestsDelegate(BaseFragment fragment, TLGen_Chat currentChat) {
         this.fragment = fragment;
         this.currentChat = currentChat;
         this.currentAccount = fragment.getCurrentAccount();
-        this.callback = callback;
+    }
+
+    private ChangeVisibilityDelegate delegate;
+    public interface ChangeVisibilityDelegate {
+        void setVisible(boolean visible, boolean animated);
+    }
+
+    public void setDelegate(ChangeVisibilityDelegate delegate) {
+        this.delegate = delegate;
     }
 
     public View getView() {
         if (root == null) {
-            root = new FrameLayout(fragment.getParentActivity()) {
-                @Override
-                protected void onDraw(Canvas canvas) {
-                    super.onDraw(canvas);
-                    if (!ExteraConfig.disableDividers)
-                        canvas.drawLine(0, getMeasuredHeight() - AndroidUtilities.dp(2), getMeasuredWidth(), getMeasuredHeight() - AndroidUtilities.dp(2), Theme.dividerPaint);
-                }
-            };
-            root.setBackgroundResource(R.drawable.blockpanel);
-            root.getBackground().mutate().setColorFilter(new PorterDuffColorFilter(fragment.getThemedColor(Theme.key_chat_topPanelBackground), PorterDuff.Mode.MULTIPLY));
-            root.setVisibility(View.GONE);
-            pendingRequestsEnterOffset = -getViewHeight();
-
-            View pendingRequestsSelector = new View(fragment.getParentActivity());
-            pendingRequestsSelector.setBackground(Theme.getSelectorDrawable(false));
-            pendingRequestsSelector.setOnClickListener((v) -> showBottomSheet());
-            root.addView(pendingRequestsSelector, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.LEFT | Gravity.TOP, 0, 0, 0, 2));
-
-            LinearLayout requestsDataLayout = new LinearLayout(fragment.getParentActivity());
+            root = new FrameLayout(fragment.getParentActivity());
+            root.setBackground(Theme.getSelectorDrawable(false));
+            root.setOnClickListener((v) -> showBottomSheet());
+            requestsDataLayout = new LinearLayout(fragment.getParentActivity());
             requestsDataLayout.setOrientation(LinearLayout.HORIZONTAL);
-            root.addView(requestsDataLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP, 0, 0, 36, 0));
+            root.addView(requestsDataLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP, 0, 0, 36 + 64, 2));
 
             avatarsView = new AvatarsImageView(fragment.getParentActivity(), false) {
                 @Override
@@ -92,6 +82,7 @@ public class ChatActivityMemberRequestsDelegate {
                     super.onMeasure(MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(width), MeasureSpec.EXACTLY), heightMeasureSpec);
                 }
             };
+            avatarsView.setAvatarsTextSize(AndroidUtilities.dp(18));
             avatarsView.reset();
             requestsDataLayout.addView(avatarsView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.TOP, 8, 0, 10, 0));
 
@@ -100,14 +91,20 @@ public class ChatActivityMemberRequestsDelegate {
             requestsCountTextView.setGravity(Gravity.CENTER_VERTICAL);
             requestsCountTextView.setSingleLine();
             requestsCountTextView.setText(null);
-            requestsCountTextView.setTextColor(fragment.getThemedColor(Theme.key_chat_topPanelTitle));
-            requestsCountTextView.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+            ThemeBind.textColor(requestsCountTextView, Theme.key_chat_topPanelTitle, fragment.getResourceProvider());
+            requestsCountTextView.setTypeface(AndroidUtilities.bold());
             requestsDataLayout.addView(requestsCountTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP, 0, 0, 0, 0));
 
             closeView = new ImageView(fragment.getParentActivity());
-            closeView.setBackground(Theme.createSelectorDrawable(fragment.getThemedColor(Theme.key_inappPlayerClose) & 0x19ffffff, 1, AndroidUtilities.dp(14)));
-            closeView.setColorFilter(new PorterDuffColorFilter(fragment.getThemedColor(Theme.key_chat_topPanelClose), PorterDuff.Mode.MULTIPLY));
-            closeView.setContentDescription(LocaleController.getString("Close", R.string.Close));
+            final int closeColor = fragment.getThemedColor(Theme.key_inappPlayerClose);
+            final Drawable closeSelector = Theme.createSelectorDrawable(closeColor & 0x19ffffff, 1, AndroidUtilities.dp(14));
+            if ((closeColor >>> 24) == 0xFF) {
+                ThemeBind.selectorBackground(closeView, closeSelector, null, ThemeBind.alpha(Theme.key_inappPlayerClose, 0x19), fragment.getResourceProvider());
+            } else {
+                closeView.setBackground(closeSelector);
+            }
+            ThemeBind.colorFilter(closeView, Theme.key_chat_topPanelClose, fragment.getResourceProvider(), PorterDuff.Mode.MULTIPLY);
+            closeView.setContentDescription(LocaleController.getString(R.string.Close));
             closeView.setImageResource(R.drawable.miniplayer_close);
             closeView.setScaleType(ImageView.ScaleType.CENTER);
             closeView.setOnClickListener((v) -> {
@@ -115,27 +112,29 @@ public class ChatActivityMemberRequestsDelegate {
                 closePendingRequestsCount = pendingRequestsCount;
                 animatePendingRequests(false, true);
             });
-            root.addView(closeView, LayoutHelper.createFrame(36, LayoutHelper.MATCH_PARENT, Gravity.RIGHT | Gravity.CENTER, 0, 0, 2, 0));
+            root.addView(closeView, LayoutHelper.createFrame(36, LayoutHelper.MATCH_PARENT, Gravity.RIGHT | Gravity.CENTER, 0, 0, 4, 1));
             if (chatInfo != null) {
-                setPendingRequests(chatInfo.requests_pending, chatInfo.recent_requesters, false);
+                setPendingRequests((ChatActivity.DEBUG_TOP_PANELS ? 1 : 0) + chatInfo.requests_pending, chatInfo.recent_requesters, false);
             }
         }
         return root;
     }
 
-    public void setChatInfo(@Nullable TLRPC.ChatFull chatInfo, boolean animated) {
+    public void setLeftMargin(float leftMargin) {
+        if (requestsDataLayout != null) {
+            requestsDataLayout.setTranslationX(leftMargin);
+        }
+    }
+
+    public void setChatInfo(@Nullable TLGen_ChatFull chatInfo, boolean animated) {
         this.chatInfo = chatInfo;
         if (chatInfo != null) {
-            setPendingRequests(chatInfo.requests_pending, chatInfo.recent_requesters, animated);
+            setPendingRequests((ChatActivity.DEBUG_TOP_PANELS ? 1 : 0) + chatInfo.requests_pending, chatInfo.recent_requesters, animated);
         }
     }
 
     public int getViewHeight() {
         return AndroidUtilities.dp(40);
-    }
-
-    public float getViewEnterOffset() {
-        return pendingRequestsEnterOffset;
     }
 
     public void onBackToScreen() {
@@ -180,7 +179,7 @@ public class ChatActivityMemberRequestsDelegate {
             if (recentRequestersIdList != null && !recentRequestersIdList.isEmpty()) {
                 int usersCount = Math.min(3, recentRequestersIdList.size());
                 for (int i = 0; i < usersCount; ++i) {
-                    TLRPC.User user = fragment.getMessagesController().getUser(recentRequestersIdList.get(i));
+                    TLGen_User user = fragment.getMessagesController().getUser(recentRequestersIdList.get(i));
                     if (user != null) {
                         avatarsView.setObject(i, currentAccount, user);
                     }
@@ -207,53 +206,14 @@ public class ChatActivityMemberRequestsDelegate {
                 fragment.getMessagesController().setChatPendingRequestsOnClose(currentChat.id, 0);
             }
         }
-        if (pendingRequestsAnimator != null) {
-            pendingRequestsAnimator.cancel();
-        }
-        if (animated) {
-            pendingRequestsAnimator = ValueAnimator.ofFloat(appear ? 0f : 1f, appear ? 1f : 0f);
-            pendingRequestsAnimator.addUpdateListener(animation -> {
-                float progress = (float) animation.getAnimatedValue();
-                pendingRequestsEnterOffset = -getViewHeight() * (1f - progress);
-                if (callback != null) {
-                    callback.onEnterOffsetChanged();
-                }
-            });
-            pendingRequestsAnimator.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationStart(Animator animation) {
-                    if (appear) {
-                        root.setVisibility(View.VISIBLE);
-                    }
-                }
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    if (!appear) {
-                        root.setVisibility(View.GONE);
-                    }
-                    if (callback != null) {
-                        callback.onEnterOffsetChanged();
-                    }
-                }
-            });
-            pendingRequestsAnimator.setDuration(200);
-            pendingRequestsAnimator.start();
-        } else {
-            root.setVisibility(appear ? View.VISIBLE : View.GONE);
-            pendingRequestsEnterOffset = appear ? 0 : -getViewHeight();
-            if (callback != null) {
-                callback.onEnterOffsetChanged();
-            }
+
+        if (delegate != null) {
+            delegate.setVisible(appear, animated);
         }
     }
 
     public void fillThemeDescriptions(List<ThemeDescription> themeDescriptions) {
-        themeDescriptions.add(new ThemeDescription(root, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_chat_topPanelBackground));
         themeDescriptions.add(new ThemeDescription(requestsCountTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_chat_topPanelTitle));
         themeDescriptions.add(new ThemeDescription(closeView, ThemeDescription.FLAG_IMAGECOLOR, null, null, null, null, Theme.key_chat_topPanelClose));
-    }
-
-    public interface Callback {
-        void onEnterOffsetChanged();
     }
 }

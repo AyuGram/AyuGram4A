@@ -12,17 +12,12 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
-import android.animation.ValueAnimator;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
-import android.graphics.drawable.Drawable;
 import android.os.Bundle;
-import android.os.Vibrator;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -45,9 +40,10 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import com.exteragram.messenger.ExteraConfig;
-
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.exteragram.messenger.ExteraConfig;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
@@ -61,11 +57,13 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.AdminedChannelCell;
 import org.telegram.ui.Cells.HeaderCell;
@@ -76,29 +74,28 @@ import org.telegram.ui.Cells.TextBlockCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
-import org.telegram.ui.Components.CircularProgressDrawable;
-import org.telegram.ui.Components.CrossfadeDrawable;
-import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.ForegroundColorSpanThemable;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.EditTextEmoji;
 import org.telegram.ui.Components.ImageUpdater;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.LinkActionView;
 import org.telegram.ui.Components.LinkSpanDrawable;
-import org.telegram.ui.Components.OutlineTextContainerView;
 import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.RLottieImageView;
 import org.telegram.ui.Components.RadialProgressView;
+import org.telegram.ui.Components.SectionsScrollView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.TypefaceSpan;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 
 public class ChannelCreateActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, ImageUpdater.ImageUpdaterDelegate {
 
-    private View doneButton;
-    private CrossfadeDrawable doneButtonDrawable;
+    private SimpleActionBarDoneButton doneButton;
+    private SectionsScrollView scrollView;
     private EditTextEmoji nameTextView;
     private ShadowSectionCell sectionCell;
     private BackupImageView avatarImage;
@@ -108,7 +105,6 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
     private RadialProgressView avatarProgressView;
     private AvatarDrawable avatarDrawable;
     private ImageUpdater imageUpdater;
-    private OutlineTextContainerView descriptionFieldContainer;
     private EditTextBoldCursor descriptionTextView;
     private TLRPC.FileLocation avatar;
     private TLRPC.FileLocation avatarBig;
@@ -129,7 +125,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
     private RadioButtonCell radioButtonCell1;
     private RadioButtonCell radioButtonCell2;
     private TextInfoPrivacyCell typeInfoCell;
-    private TextView helpTextView;
+    private TextInfoPrivacyCell helpTextView;
     private TextView checkTextView;
     private HeaderCell headerCell;
     private int checkReqId;
@@ -138,7 +134,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
     private boolean lastNameAvailable;
     private boolean isPrivate;
     private boolean loadingInvite;
-    private TLRPC.TL_chatInviteExported invite;
+    private TLGen_ExportedChatInvite invite;
 
     private boolean loadingAdminedChannels;
     private TextInfoPrivacyCell adminedInfoCell;
@@ -149,8 +145,8 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
     private long chatId;
     private boolean canCreatePublic = true;
     private Boolean forcePublic;
-    private TLRPC.InputFile inputPhoto;
-    private TLRPC.InputFile inputVideo;
+    private TLGen_InputFile inputPhoto;
+    private TLGen_InputFile inputVideo;
     private TLRPC.VideoSize inputEmojiMarkup;
     private String inputVideoPath;
     private double videoTimestamp;
@@ -172,9 +168,9 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
             avatarDrawable = new AvatarDrawable();
             imageUpdater = new ImageUpdater(true, ImageUpdater.FOR_TYPE_CHANNEL, true);
 
-            TLRPC.TL_channels_checkUsername req = new TLRPC.TL_channels_checkUsername();
+            TLMethod_channels_checkUsername req = new TLMethod_channels_checkUsername();
             req.username = "1";
-            req.channel = new TLRPC.TL_inputChannelEmpty();
+            req.channel = new TLGen_InputChannel_inputChannelEmpty();
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> canCreatePublic = error == null || !error.text.equals("CHANNELS_ADMIN_PUBLIC_TOO_MUCH")));
         } else {
             if (currentStep == 1) {
@@ -194,8 +190,8 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
 
     @Override
     public boolean onFragmentCreate() {
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.chatDidCreated);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.chatDidFailCreate);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatDidCreated);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatDidFailCreate);
         if (currentStep == 1) {
             generateLink();
         }
@@ -268,12 +264,12 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
     }
 
     @Override
-    public boolean onBackPressed() {
+    public boolean onBackPressed(boolean invoked) {
         if (nameTextView != null && nameTextView.isPopupShowing()) {
-            nameTextView.hidePopup(true);
+            if (invoked) nameTextView.hidePopup(true);
             return false;
         }
-        return true;
+        return super.onBackPressed(invoked);
     }
 
     private AlertDialog cancelDialog;
@@ -282,10 +278,10 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
             return;
         }
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-        builder.setTitle(LocaleController.getString("StopLoadingTitle", R.string.StopLoadingTitle));
-        builder.setMessage(LocaleController.getString("StopLoading", R.string.StopLoading));
-        builder.setPositiveButton(LocaleController.getString("WaitMore", R.string.WaitMore), null);
-        builder.setNegativeButton(LocaleController.getString("Stop", R.string.Stop), (dialogInterface, i) -> {
+        builder.setTitle(LocaleController.getString(R.string.StopLoadingTitle));
+        builder.setMessage(LocaleController.getString(R.string.StopLoading));
+        builder.setPositiveButton(LocaleController.getString(R.string.WaitMore), null);
+        builder.setNegativeButton(LocaleController.getString(R.string.Stop), (dialogInterface, i) -> {
             donePressed = false;
             createAfterUpload = false;
             if (doneRequestId != null) {
@@ -299,23 +295,97 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
     }
 
     private Runnable enableDoneLoading = () -> updateDoneProgress(true);
-    private ValueAnimator doneButtonDrawableAnimator;
     private void updateDoneProgress(boolean loading) {
         if (!loading) {
             AndroidUtilities.cancelRunOnUIThread(enableDoneLoading);
         }
-        if (doneButtonDrawable != null) {
-            if (doneButtonDrawableAnimator != null) {
-                doneButtonDrawableAnimator.cancel();
+        if (doneButton != null) {
+            doneButton.setLoading(loading, true);
+        }
+    }
+
+    @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Nullable
+    @Override
+    protected SectionsScrollView getScrollViewForSimpleGlass() {
+        return scrollView;
+    }
+
+    private void onDonePressed() {
+        if (currentStep == 0) {
+            if (getParentActivity() == null) {
+                return;
             }
-            doneButtonDrawableAnimator = ValueAnimator.ofFloat(doneButtonDrawable.getProgress(), loading ? 1f : 0);
-            doneButtonDrawableAnimator.addUpdateListener(a -> {
-                doneButtonDrawable.setProgress((float) a.getAnimatedValue());
-                doneButtonDrawable.invalidateSelf();
-            });
-            doneButtonDrawableAnimator.setDuration((long) (200 * Math.abs(doneButtonDrawable.getProgress() - (loading ? 1f : 0))));
-            doneButtonDrawableAnimator.setInterpolator(CubicBezierInterpolator.DEFAULT);
-            doneButtonDrawableAnimator.start();
+            if (donePressed) {
+                showDoneCancelDialog();
+                return;
+            }
+            if (nameTextView.length() == 0) {
+                nameTextView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                AndroidUtilities.shakeView(nameTextView);
+                return;
+            }
+            donePressed = true;
+            AndroidUtilities.runOnUIThread(enableDoneLoading, 200);
+            if (imageUpdater.isUploadingImage()) {
+                createAfterUpload = true;
+                return;
+            }
+            doneRequestId = MessagesController.getInstance(currentAccount).createChat(nameTextView.getText().toString(), new ArrayList<>(), descriptionTextView.getText().toString(), ChatObject.CHAT_TYPE_CHANNEL, false, null, null, -1, ChannelCreateActivity.this);
+        } else if (currentStep == 1) {
+            if (!isPrivate) {
+                if (descriptionTextView.length() == 0) {
+                    AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                    builder.setTitle(LocaleController.getString(R.string.ChannelPublicEmptyUsernameTitle));
+                    builder.setMessage(LocaleController.getString(R.string.ChannelPublicEmptyUsername));
+                    builder.setPositiveButton(LocaleController.getString(R.string.Close), null);
+                    showDialog(builder.create());
+                    return;
+                } else {
+                    if (!lastNameAvailable) {
+                        checkTextView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                        AndroidUtilities.shakeView(checkTextView);
+                        return;
+                    } else {
+                        AndroidUtilities.runOnUIThread(enableDoneLoading, 200);
+                        MessagesController.getInstance(currentAccount).updateChannelUserName(ChannelCreateActivity.this, chatId, lastCheckName, () -> {
+                            updateDoneProgress(false);
+                            if (onFinishListener != null) {
+                                onFinishListener.run(ChannelCreateActivity.this, chatId);
+                            }
+                        }, () -> {
+                            updateDoneProgress(false);
+                            if (onFinishListener != null) {
+                                onFinishListener.run(ChannelCreateActivity.this, chatId);
+                            }
+                        });
+                    }
+                }
+            } else if (onFinishListener != null) {
+                onFinishListener.run(ChannelCreateActivity.this, chatId);
+            }
+            if (onFinishListener == null) {
+                Bundle args = new Bundle();
+                args.putInt("step", 2);
+                args.putLong("chatId", chatId);
+                args.putInt("chatType", ChatObject.CHAT_TYPE_CHANNEL);
+                presentFragment(new GroupCreateActivity(args), true);
+            }
+        }
+    }
+
+    private void updateDoneActive(boolean animated) {
+        if (doneButton != null && currentStep == 0 && nameTextView != null) {
+            doneButton.setActive(nameTextView.length() > 0, animated);
         }
     }
 
@@ -325,10 +395,9 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
             nameTextView.onDestroy();
         }
 
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
-
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        setHasOwnBackground(true);
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -338,78 +407,22 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                     }
                     finishFragment();
                 } else if (id == done_button) {
-                    if (currentStep == 0) {
-                        if (getParentActivity() == null) {
-                            return;
-                        }
-                        if (donePressed) {
-                            showDoneCancelDialog();
-                            return;
-                        }
-                        if (nameTextView.length() == 0) {
-                            nameTextView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                            AndroidUtilities.shakeView(nameTextView);
-                            return;
-                        }
-                        donePressed = true;
-                        AndroidUtilities.runOnUIThread(enableDoneLoading, 200);
-                        if (imageUpdater.isUploadingImage()) {
-                            createAfterUpload = true;
-                            return;
-                        }
-                        doneRequestId = MessagesController.getInstance(currentAccount).createChat(nameTextView.getText().toString(), new ArrayList<>(), descriptionTextView.getText().toString(), ChatObject.CHAT_TYPE_CHANNEL, false, null, null, -1, ChannelCreateActivity.this);
-                    } else if (currentStep == 1) {
-                        if (!isPrivate) {
-                            if (descriptionTextView.length() == 0) {
-                                AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                                builder.setTitle(LocaleController.getString("ChannelPublicEmptyUsernameTitle", R.string.ChannelPublicEmptyUsernameTitle));
-                                builder.setMessage(LocaleController.getString("ChannelPublicEmptyUsername", R.string.ChannelPublicEmptyUsername));
-                                builder.setPositiveButton(LocaleController.getString("Close", R.string.Close), null);
-                                showDialog(builder.create());
-                                return;
-                            } else {
-                                if (!lastNameAvailable) {
-                                    checkTextView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                                    AndroidUtilities.shakeView(checkTextView);
-                                    return;
-                                } else {
-                                    AndroidUtilities.runOnUIThread(enableDoneLoading, 200);
-                                    MessagesController.getInstance(currentAccount).updateChannelUserName(ChannelCreateActivity.this, chatId, lastCheckName, () -> {
-                                        updateDoneProgress(false);
-                                        if (onFinishListener != null) {
-                                            onFinishListener.run(ChannelCreateActivity.this, chatId);
-                                        }
-                                    }, () -> {
-                                        updateDoneProgress(false);
-                                        if (onFinishListener != null) {
-                                            onFinishListener.run(ChannelCreateActivity.this, chatId);
-                                        }
-                                    });
-                                }
-                            }
-                        } else if (onFinishListener != null) {
-                            onFinishListener.run(ChannelCreateActivity.this, chatId);
-                        }
-                        if (onFinishListener == null) {
-                            Bundle args = new Bundle();
-                            args.putInt("step", 2);
-                            args.putLong("chatId", chatId);
-                            args.putInt("chatType", ChatObject.CHAT_TYPE_CHANNEL);
-                            presentFragment(new GroupCreateActivity(args), true);
-                        }
-                    }
+                    onDonePressed();
                 }
             }
         });
+        doneButton = simpleActionBar.createDoneButton(done_button, LocaleController.getString(currentStep == 0 ? R.string.Create : onFinishListener == null ? R.string.Next : R.string.Done));
 
-        ActionBarMenu menu = actionBar.createMenu();
-        Drawable checkmark = context.getResources().getDrawable(R.drawable.ic_ab_done).mutate();
-        checkmark.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultIcon), PorterDuff.Mode.MULTIPLY));
-        doneButtonDrawable = new CrossfadeDrawable(checkmark, new CircularProgressDrawable(Theme.getColor(Theme.key_actionBarDefaultIcon)));
-        doneButton = menu.addItemWithWidth(done_button, doneButtonDrawable, AndroidUtilities.dp(56), LocaleController.getString("Done", R.string.Done));
+        linearLayout = new SectionsScrollView.SectionsLinearLayout(context);
+        linearLayout.setOrientation(LinearLayout.VERTICAL);
+        scrollView = new SectionsScrollView(context, linearLayout, resourceProvider, false);
+        scrollView.setFillViewport(true);
+        scrollView.setDrawBackground(true);
+        scrollView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+        scrollView.addView(linearLayout, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         if (currentStep == 0) {
-            actionBar.setTitle(LocaleController.getString("NewChannel", R.string.NewChannel));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.NewChannel));
 
             SizeNotifierFrameLayout sizeNotifierFrameLayout = new SizeNotifierFrameLayout(context) {
 
@@ -423,7 +436,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                     setMeasuredDimension(widthSize, heightSize);
                     heightSize -= getPaddingTop();
 
-                    measureChildWithMargins(actionBar, widthMeasureSpec, 0, heightMeasureSpec, 0);
+                    measureChildWithMargins(simpleActionBar, widthMeasureSpec, 0, heightMeasureSpec, 0);
 
                     int keyboardSize = measureKeyboardHeight();
                     if (keyboardSize > AndroidUtilities.dp(20)) {
@@ -435,7 +448,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                     int childCount = getChildCount();
                     for (int i = 0; i < childCount; i++) {
                         View child = getChildAt(i);
-                        if (child == null || child.getVisibility() == GONE || child == actionBar) {
+                        if (child == null || child.getVisibility() == GONE || child == simpleActionBar) {
                             continue;
                         }
                         if (nameTextView != null && nameTextView.isPopupView(child)) {
@@ -531,13 +544,8 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                 }
             };
             sizeNotifierFrameLayout.setOnTouchListener((v, event) -> true);
+            sizeNotifierFrameLayout.addView(scrollView, LayoutHelper.createFrameMatchParent());
             fragmentView = sizeNotifierFrameLayout;
-            fragmentView.setTag(Theme.key_windowBackgroundWhite);
-            fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-
-            linearLayout = new LinearLayout(context);
-            linearLayout.setOrientation(LinearLayout.VERTICAL);
-            sizeNotifierFrameLayout.addView(linearLayout, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             FrameLayout frameLayout = new FrameLayout(context);
             linearLayout.addView(frameLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -576,7 +584,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                     }
                 }
             };
-            avatarOverlay.setContentDescription(LocaleController.getString("ChatSetPhotoOrVideo", R.string.ChatSetPhotoOrVideo));
+            avatarOverlay.setContentDescription(LocaleController.getString(R.string.ChatSetPhotoOrVideo));
             frameLayout.addView(avatarOverlay, LayoutHelper.createFrame(56, 56, Gravity.TOP | (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT), LocaleController.isRTL ? 0 : 24, 20, LocaleController.isRTL ? 24 : 0, 12));
             avatarOverlay.setOnClickListener(view -> {
                 imageUpdater.openMenu(avatar != null, () -> {
@@ -604,7 +612,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                 avatarEditor.playAnimation();
             });
 
-            cameraDrawable = new RLottieDrawable(R.raw.camera, "" + R.raw.camera, AndroidUtilities.dp(52), AndroidUtilities.dp(52), false, null);
+            cameraDrawable = new RLottieDrawable(R.raw.camera, AndroidUtilities.dp(52), AndroidUtilities.dp(52), false, null);
 
             avatarEditor = new RLottieImageView(context) {
                 @Override
@@ -633,15 +641,25 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                     avatarOverlay.invalidate();
                 }
             };
-             avatarProgressView.setSize(AndroidUtilities.dp(30));
+            avatarProgressView.setSize(AndroidUtilities.dp(30));
             avatarProgressView.setProgressColor(0xffffffff);
             avatarProgressView.setNoProgress(false);
             frameLayout.addView(avatarProgressView, LayoutHelper.createFrame(56, 56, Gravity.TOP | (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT), LocaleController.isRTL ? 0 : 24, 20, LocaleController.isRTL ? 24 : 0, 12));
 
             showAvatarProgress(false, false);
 
-            nameTextView = new EditTextEmoji(context, sizeNotifierFrameLayout, this, EditTextEmoji.STYLE_FRAGMENT, false);
-            nameTextView.setHint(LocaleController.getString("EnterChannelName", R.string.EnterChannelName));
+            nameTextView = new EditTextEmoji(context, sizeNotifierFrameLayout, this, EditTextEmoji.STYLE_FRAGMENT, false) {
+                @Override
+                protected void createEmojiView() {
+                    super.createEmojiView();
+                    // edge-to-edge: the panel runs under the navigation bar, its content stays above it
+                    if (getEmojiView() != null) {
+                        getEmojiView().setBottomInset(AndroidUtilities.navigationBarHeight);
+                    }
+                }
+            };
+            nameTextView.includeNavigationBar = true;
+            nameTextView.setHint(LocaleController.getString(R.string.EnterChannelName));
             if (nameToSet != null) {
                 nameTextView.setText(nameToSet);
                 nameToSet = null;
@@ -656,92 +674,83 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                 }
                 return false;
             });
+            nameTextView.getEditText().addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+
+                }
+
+                @Override
+                public void afterTextChanged(Editable s) {
+                    updateDoneActive(true);
+                }
+            });
             frameLayout.addView(nameTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, LocaleController.isRTL ? 24 : 96, 0, LocaleController.isRTL ? 96 : 24, 0));
 
-            descriptionFieldContainer = new OutlineTextContainerView(context);
-            descriptionFieldContainer.setText(LocaleController.getString("DescriptionPlaceholder", R.string.DescriptionPlaceholder));
-            linearLayout.addView(descriptionFieldContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 24, 14, 24, 0));
+            linearLayout.addView(new ShadowSectionCell(context), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            // the description section: its bounds are the container's, the field keeps its margins inside
+            FrameLayout descriptionContainer = new FrameLayout(context);
+            linearLayout.addView(descriptionContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             descriptionTextView = new EditTextBoldCursor(context);
-            descriptionTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-            descriptionTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-            descriptionTextView.setBackground(null);
-            int padding = AndroidUtilities.dp(16);
-            descriptionTextView.setPadding(padding, padding, padding, padding);
+            descriptionTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+            ThemeBind.hintTextColor(descriptionTextView, Theme.key_windowBackgroundWhiteHintText);
+            ThemeBind.textColor(descriptionTextView, Theme.key_windowBackgroundWhiteBlackText);
+            descriptionTextView.setBackgroundDrawable(null);
+            descriptionTextView.setPadding(0, 0, 0, AndroidUtilities.dp(6));
             descriptionTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
             descriptionTextView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
             descriptionTextView.setImeOptions(EditorInfo.IME_ACTION_DONE);
             descriptionTextView.setFilters(new InputFilter.LengthFilter[]{new InputFilter.LengthFilter(120)});
-            descriptionTextView.setCursorColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.cursorColor(descriptionTextView, Theme.key_windowBackgroundWhiteBlackText);
             descriptionTextView.setCursorSize(AndroidUtilities.dp(20));
             descriptionTextView.setCursorWidth(1.5f);
-            descriptionTextView.setOnFocusChangeListener((v, hasFocus) -> descriptionFieldContainer.animateSelection(hasFocus ? 1 : 0));
-            descriptionFieldContainer.addView(descriptionTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-            descriptionFieldContainer.attachEditText(descriptionTextView);
+            descriptionContainer.addView(descriptionTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 21, 15, 21, 9));
             descriptionTextView.setOnEditorActionListener((textView, i, keyEvent) -> {
-                if (i == EditorInfo.IME_ACTION_DONE && doneButton != null) {
-                    doneButton.performClick();
+                if (i == EditorInfo.IME_ACTION_DONE) {
+                    onDonePressed();
                     return true;
                 }
                 return false;
             });
-            descriptionTextView.addTextChangedListener(new TextWatcher() {
-                @Override
-                public void beforeTextChanged(CharSequence charSequence, int i, int i2, int i3) {
 
-                }
+            helpTextView = new TextInfoPrivacyCell(context, resourceProvider);
+            helpTextView.setText(LocaleController.getString(R.string.DescriptionInfo));
+            linearLayout.addView(helpTextView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-                @Override
-                public void onTextChanged(CharSequence charSequence, int i, int i2, int i3) {
-
-                }
-
-                @Override
-                public void afterTextChanged(Editable editable) {
-
-                }
-            });
-
-            helpTextView = new TextView(context);
-            helpTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-            helpTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText8));
-            helpTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
-            helpTextView.setText(LocaleController.getString("DescriptionInfo", R.string.DescriptionInfo));
-            linearLayout.addView(helpTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT, 24, 10, 24, 20));
+            updateDoneActive(false);
         } else if (currentStep == 1) {
-            fragmentView = new ScrollView(context);
-            ScrollView scrollView = (ScrollView) fragmentView;
-            scrollView.setFillViewport(true);
-            linearLayout = new LinearLayout(context);
-            linearLayout.setOrientation(LinearLayout.VERTICAL);
-            scrollView.addView(linearLayout, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            FrameLayout frameLayout = new FrameLayout(context);
+            frameLayout.addView(scrollView, LayoutHelper.createFrameMatchParent());
+            fragmentView = frameLayout;
 
-            TLRPC.Chat chat = getMessagesController().getChat(chatId);
+            TLGen_Chat chat = getMessagesController().getChat(chatId);
             isGroup = chat != null && (!ChatObject.isChannel(chat) || ChatObject.isMegagroup(chat));
-            actionBar.setTitle(isGroup ? LocaleController.getString("GroupSettingsTitle", R.string.GroupSettingsTitle) : LocaleController.getString("ChannelSettingsTitle", R.string.ChannelSettingsTitle));
-            fragmentView.setTag(Theme.key_windowBackgroundGray);
-            fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+            simpleActionBar.setTitle(isGroup ? LocaleController.getString(R.string.GroupSettingsTitle) : LocaleController.getString(R.string.ChannelSettingsTitle));
 
             headerCell2 = new HeaderCell(context, 23);
             headerCell2.setHeight(46);
-            headerCell2.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-            headerCell2.setText(isGroup ? LocaleController.getString("GroupTypeHeader", R.string.GroupTypeHeader) : LocaleController.getString("ChannelTypeHeader", R.string.ChannelTypeHeader));
+            headerCell2.setText(isGroup ? LocaleController.getString(R.string.GroupTypeHeader) : LocaleController.getString(R.string.ChannelTypeHeader));
             linearLayout.addView(headerCell2);
 
             linearLayout2 = new LinearLayout(context);
             linearLayout2.setOrientation(LinearLayout.VERTICAL);
-            linearLayout2.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
             linearLayout.addView(linearLayout2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             radioButtonCell1 = new RadioButtonCell(context);
-            radioButtonCell1.setBackgroundDrawable(Theme.getSelectorDrawable(false));
             if (forcePublic != null && !forcePublic) {
                 isPrivate = true;
             }
             if (isGroup) {
-                radioButtonCell1.setTextAndValue(LocaleController.getString("MegaPublic", R.string.MegaPublic), LocaleController.getString("MegaPublicInfo", R.string.MegaPublicInfo), false, !isPrivate);
+                radioButtonCell1.setTextAndValue(LocaleController.getString(R.string.MegaPublic), LocaleController.getString(R.string.MegaPublicInfo), false, !isPrivate);
             } else {
-                radioButtonCell1.setTextAndValue(LocaleController.getString("ChannelPublic", R.string.ChannelPublic), LocaleController.getString("ChannelPublicInfo", R.string.ChannelPublicInfo), false, !isPrivate);
+                radioButtonCell1.setTextAndValue(LocaleController.getString(R.string.ChannelPublic), LocaleController.getString(R.string.ChannelPublicInfo), false, !isPrivate);
             }
             radioButtonCell1.setOnClickListener(v -> {
                 if (!canCreatePublic) {
@@ -759,14 +768,13 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
             }
 
             radioButtonCell2 = new RadioButtonCell(context);
-            radioButtonCell2.setBackgroundDrawable(Theme.getSelectorDrawable(false));
             if (forcePublic != null && forcePublic) {
                 isPrivate = false;
             }
             if (isGroup) {
-                radioButtonCell2.setTextAndValue(LocaleController.getString("MegaPrivate", R.string.MegaPrivate), LocaleController.getString("MegaPrivateInfo", R.string.MegaPrivateInfo), false, isPrivate);
+                radioButtonCell2.setTextAndValue(LocaleController.getString(R.string.MegaPrivate), LocaleController.getString(R.string.MegaPrivateInfo), false, isPrivate);
             } else {
-                radioButtonCell2.setTextAndValue(LocaleController.getString("ChannelPrivate", R.string.ChannelPrivate), LocaleController.getString("ChannelPrivateInfo", R.string.ChannelPrivateInfo), false, isPrivate);
+                radioButtonCell2.setTextAndValue(LocaleController.getString(R.string.ChannelPrivate), LocaleController.getString(R.string.ChannelPrivateInfo), false, isPrivate);
             }
             radioButtonCell2.setOnClickListener(v -> {
                 if (isPrivate) {
@@ -784,21 +792,19 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
 
             linkContainer = new LinearLayout(context);
             linkContainer.setOrientation(LinearLayout.VERTICAL);
-            linkContainer.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
             linearLayout.addView(linkContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-            headerCell = new HeaderCell(context);
+            headerCell = new HeaderCell(context, 23);
             linkContainer.addView(headerCell);
 
             publicContainer = new LinearLayout(context);
             publicContainer.setOrientation(LinearLayout.HORIZONTAL);
-            linkContainer.addView(publicContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 36, 21, 7, 21, 0));
-
+            linkContainer.addView(publicContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 36, 23, 7, 23, 0));
             editText = new EditTextBoldCursor(context);
             editText.setText(MessagesController.getInstance(currentAccount).linkPrefix + "/");
             editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-            editText.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
-            editText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.hintTextColor(editText, Theme.key_windowBackgroundWhiteHintText);
+            ThemeBind.textColor(editText, Theme.key_windowBackgroundWhiteBlackText);
             editText.setMaxLines(1);
             editText.setLines(1);
             editText.setEnabled(false);
@@ -811,8 +817,8 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
 
             descriptionTextView = new EditTextBoldCursor(context);
             descriptionTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-            descriptionTextView.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
-            descriptionTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.hintTextColor(descriptionTextView, Theme.key_windowBackgroundWhiteHintText);
+            ThemeBind.textColor(descriptionTextView, Theme.key_windowBackgroundWhiteBlackText);
             descriptionTextView.setMaxLines(1);
             descriptionTextView.setLines(1);
             descriptionTextView.setBackground(null);
@@ -820,8 +826,8 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
             descriptionTextView.setSingleLine(true);
             descriptionTextView.setInputType(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
             descriptionTextView.setImeOptions(EditorInfo.IME_ACTION_DONE);
-            descriptionTextView.setHint(LocaleController.getString("ChannelUsernamePlaceholder", R.string.ChannelUsernamePlaceholder));
-            descriptionTextView.setCursorColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            descriptionTextView.setHint(LocaleController.getString(R.string.ChannelUsernamePlaceholder));
+            ThemeBind.cursorColor(descriptionTextView, Theme.key_windowBackgroundWhiteBlackText);
             descriptionTextView.setCursorSize(AndroidUtilities.dp(20));
             descriptionTextView.setCursorWidth(1.5f);
             publicContainer.addView(descriptionTextView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 36));
@@ -860,7 +866,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                         int index = tagsString.toString().indexOf('\n');
                         if (index >= 0) {
                             tagsString.replace(index, index + 1, " ");
-                            tagsString.setSpan(new ForegroundColorSpan(getThemedColor(Theme.key_text_RedRegular)), 0, index, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            tagsString.setSpan(new ForegroundColorSpanThemable(Theme.key_text_RedRegular, getResourceProvider()), 0, index, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         }
                         TypefaceSpan[] spans = tagsString.getSpans(0, tagsString.length(), TypefaceSpan.class);
                         final String username = descriptionTextView == null || descriptionTextView.getText() == null ? "" : descriptionTextView.getText().toString();
@@ -889,28 +895,25 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                     super.setText(text, type);
                 }
             };
-            checkTextView.setLinkTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkText));
-            checkTextView.setHighlightColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkSelection));
+            ThemeBind.linkTextColor(checkTextView, Theme.key_windowBackgroundWhiteLinkText);
+            ThemeBind.highlightColor(checkTextView, Theme.key_windowBackgroundWhiteLinkSelection);
             checkTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
             checkTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
             checkTextView.setVisibility(View.GONE);
             checkTextView.setPadding(AndroidUtilities.dp(3), 0, AndroidUtilities.dp(3), 0);
-            linkContainer.addView(checkTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT, 18, 3, 18, 7));
+            linkContainer.addView(checkTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT, 20, 3, 20, 7));
 
-            typeInfoCell = new TextInfoPrivacyCell(context);
-            typeInfoCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
+            typeInfoCell = new TextInfoPrivacyCell(context, resourceProvider);
             linearLayout.addView(typeInfoCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             loadingAdminedCell = new LoadingCell(context);
             linearLayout.addView(loadingAdminedCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             adminnedChannelsLayout = new LinearLayout(context);
-            adminnedChannelsLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
             adminnedChannelsLayout.setOrientation(LinearLayout.VERTICAL);
             linearLayout.addView(adminnedChannelsLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-            adminedInfoCell = new TextInfoPrivacyCell(context);
-            adminedInfoCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
+            adminedInfoCell = new TextInfoPrivacyCell(context, resourceProvider);
             linearLayout.addView(adminedInfoCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             updatePrivatePublic();
@@ -923,7 +926,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
         if (loadingInvite || invite != null) {
             return;
         }
-        TLRPC.ChatFull chatFull = getMessagesController().getChatFull(chatId);
+        TLGen_ChatFull chatFull = getMessagesController().getChatFull(chatId);
         if (chatFull != null) {
             invite = chatFull.exported_invite;
         }
@@ -931,15 +934,15 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
             return;
         }
         loadingInvite = true;
-        TLRPC.TL_messages_getExportedChatInvites req = new TLRPC.TL_messages_getExportedChatInvites();
+        TLMethod_messages_getExportedChatInvites req = new TLMethod_messages_getExportedChatInvites();
         req.peer = getMessagesController().getInputPeer(-chatId);
         req.admin_id = getMessagesController().getInputUser(getUserConfig().getCurrentUser());
         req.limit = 1;
 
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (error == null) {
-                TLRPC.TL_messages_exportedChatInvites invites = (TLRPC.TL_messages_exportedChatInvites) response;
-                invite = (TLRPC.TL_chatInviteExported) invites.invites.get(0);
+                TLGen_messages_ExportedChatInvites invites = (TLGen_messages_ExportedChatInvites) response;
+                invite = invites.invites.get(0);
             }
             loadingInvite = false;
             permanentLinkView.setLink(invite != null ? invite.link : null);
@@ -951,37 +954,34 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
             return;
         }
         if (!isPrivate && !canCreatePublic) {
-            typeInfoCell.setText(LocaleController.getString("ChangePublicLimitReached", R.string.ChangePublicLimitReached));
+            typeInfoCell.setText(LocaleController.getString(R.string.ChangePublicLimitReached));
             typeInfoCell.setTag(Theme.key_text_RedRegular);
-            typeInfoCell.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+            ThemeBind.textColor(typeInfoCell.getTextView(), Theme.key_text_RedRegular);
             linkContainer.setVisibility(View.GONE);
             sectionCell.setVisibility(View.GONE);
             if (loadingAdminedChannels) {
                 loadingAdminedCell.setVisibility(View.VISIBLE);
                 adminnedChannelsLayout.setVisibility(View.GONE);
-                typeInfoCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(typeInfoCell.getContext(), R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                 adminedInfoCell.setVisibility(View.GONE);
             } else {
-                typeInfoCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(typeInfoCell.getContext(), R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
                 loadingAdminedCell.setVisibility(View.GONE);
                 adminnedChannelsLayout.setVisibility(View.VISIBLE);
                 adminedInfoCell.setVisibility(View.VISIBLE);
             }
         } else {
             typeInfoCell.setTag(Theme.key_windowBackgroundWhiteGrayText4);
-            typeInfoCell.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText4));
+            ThemeBind.textColor(typeInfoCell.getTextView(), Theme.key_windowBackgroundWhiteGrayText4);
             sectionCell.setVisibility(View.VISIBLE);
             adminedInfoCell.setVisibility(View.GONE);
             adminnedChannelsLayout.setVisibility(View.GONE);
-            typeInfoCell.setBackgroundDrawable(Theme.getThemedDrawableByKey(typeInfoCell.getContext(), R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
             linkContainer.setVisibility(View.VISIBLE);
             loadingAdminedCell.setVisibility(View.GONE);
             if (isGroup) {
-                typeInfoCell.setText(isPrivate ? LocaleController.getString("MegaPrivateLinkHelp", R.string.MegaPrivateLinkHelp) : LocaleController.getString("MegaUsernameHelp", R.string.MegaUsernameHelp));
-                headerCell.setText(isPrivate ? LocaleController.getString("ChannelInviteLinkTitle", R.string.ChannelInviteLinkTitle) : LocaleController.getString("ChannelLinkTitle", R.string.ChannelLinkTitle));
+                typeInfoCell.setText(isPrivate ? LocaleController.getString(R.string.MegaPrivateLinkHelp) : LocaleController.getString(R.string.MegaUsernameHelp));
+                headerCell.setText(isPrivate ? LocaleController.getString(R.string.ChannelInviteLinkTitle) : LocaleController.getString(R.string.ChannelLinkTitle));
             } else {
-                typeInfoCell.setText(isPrivate ? LocaleController.getString("ChannelPrivateLinkHelp", R.string.ChannelPrivateLinkHelp) : LocaleController.getString("ChannelUsernameHelp", R.string.ChannelUsernameHelp));
-                headerCell.setText(isPrivate ? LocaleController.getString("ChannelInviteLinkTitle", R.string.ChannelInviteLinkTitle) : LocaleController.getString("ChannelLinkTitle", R.string.ChannelLinkTitle));
+                typeInfoCell.setText(isPrivate ? LocaleController.getString(R.string.ChannelPrivateLinkHelp) : LocaleController.getString(R.string.ChannelUsernameHelp));
+                headerCell.setText(isPrivate ? LocaleController.getString(R.string.ChannelInviteLinkTitle) : LocaleController.getString(R.string.ChannelLinkTitle));
             }
             publicContainer.setVisibility(isPrivate ? View.GONE : View.VISIBLE);
             privateContainer.setVisibility(isPrivate ? View.VISIBLE : View.GONE);
@@ -1004,7 +1004,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
     }
 
     @Override
-    public void didStartUpload(boolean isVideo) {
+    public void didStartUpload(boolean fromAvatarConstructor, boolean isVideo) {
         if (avatarProgressView == null) {
             return;
         }
@@ -1012,7 +1012,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
     }
 
     @Override
-    public void didUploadPhoto(final TLRPC.InputFile photo, final TLRPC.InputFile video, double videoStartTimestamp, String videoPath, final TLRPC.PhotoSize bigSize, final TLRPC.PhotoSize smallSize, boolean isVideo, TLRPC.VideoSize emojiMarkup) {
+    public void didUploadPhoto(final TLGen_InputFile photo, final TLGen_InputFile video, double videoStartTimestamp, String videoPath, final TLRPC.PhotoSize bigSize, final TLRPC.PhotoSize smallSize, boolean isVideo, TLRPC.VideoSize emojiMarkup) {
         AndroidUtilities.runOnUIThread(() -> {
             if (photo != null || video != null) {
                 inputPhoto = photo;
@@ -1031,7 +1031,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                     }
                     updateDoneProgress(false);
                     donePressed = false;
-                    doneButton.performClick();
+                    onDonePressed();
                 }
                 showAvatarProgress(false, true);
                 avatarEditor.setImageDrawable(null);
@@ -1202,7 +1202,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
         }
         loadingAdminedChannels = true;
         updatePrivatePublic();
-        TLRPC.TL_channels_getAdminedPublicChannels req = new TLRPC.TL_channels_getAdminedPublicChannels();
+        TLMethod_channels_getAdminedPublicChannels req = new TLMethod_channels_getAdminedPublicChannels();
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             loadingAdminedChannels = false;
             if (response != null) {
@@ -1210,29 +1210,29 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                     return;
                 }
                 for (int a = 0; a < adminedChannelCells.size(); a++) {
-                    linearLayout.removeView(adminedChannelCells.get(a));
+                    adminnedChannelsLayout.removeView(adminedChannelCells.get(a));
                 }
                 adminedChannelCells.clear();
-                TLRPC.TL_messages_chats res = (TLRPC.TL_messages_chats) response;
+                TLGen_messages_Chats_chats res = (TLGen_messages_Chats_chats) response;
 
                 for (int a = 0; a < res.chats.size(); a++) {
                     AdminedChannelCell adminedChannelCell = new AdminedChannelCell(getParentActivity(), view -> {
                         AdminedChannelCell cell = (AdminedChannelCell) view.getParent();
-                        final TLRPC.Chat channel = cell.getCurrentChannel();
+                        final TLGen_Chat channel = cell.getCurrentChannel();
                         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                        builder.setTitle(LocaleController.getString("AppName", R.string.AppName));
+                        builder.setTitle(LocaleController.getString(R.string.AppName));
                         if (channel.megagroup) {
                             builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString("RevokeLinkAlert", R.string.RevokeLinkAlert, MessagesController.getInstance(currentAccount).linkPrefix + "/" + ChatObject.getPublicUsername(channel), channel.title)));
                         } else {
                             builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString("RevokeLinkAlertChannel", R.string.RevokeLinkAlertChannel, MessagesController.getInstance(currentAccount).linkPrefix  + "/" + ChatObject.getPublicUsername(channel), channel.title)));
                         }
-                        builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
-                        builder.setPositiveButton(LocaleController.getString("RevokeButton", R.string.RevokeButton), (dialogInterface, i) -> {
-                            TLRPC.TL_channels_updateUsername req1 = new TLRPC.TL_channels_updateUsername();
+                        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+                        builder.setPositiveButton(LocaleController.getString(R.string.RevokeButton), (dialogInterface, i) -> {
+                            TLMethod_channels_updateUsername req1 = new TLMethod_channels_updateUsername();
                             req1.channel = MessagesController.getInputChannel(channel);
                             req1.username = "";
                             ConnectionsManager.getInstance(currentAccount).sendRequest(req1, (response1, error1) -> {
-                                if (response1 instanceof TLRPC.TL_boolTrue) {
+                                if (TLGen_Bool.boolTrue.is(response1)) {
                                     AndroidUtilities.runOnUIThread(() -> {
                                         canCreatePublic = true;
                                         if (descriptionTextView.length() > 0) {
@@ -1271,74 +1271,74 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
         lastNameAvailable = false;
         if (name != null) {
             if (name.startsWith("_") || name.endsWith("_")) {
-                checkTextView.setText(LocaleController.getString("LinkInvalid", R.string.LinkInvalid));
+                checkTextView.setText(LocaleController.getString(R.string.LinkInvalid));
                 checkTextView.setTag(Theme.key_text_RedRegular);
-                checkTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
                 return false;
             }
             for (int a = 0; a < name.length(); a++) {
                 char ch = name.charAt(a);
                 if (a == 0 && ch >= '0' && ch <= '9') {
-                    checkTextView.setText(LocaleController.getString("LinkInvalidStartNumber", R.string.LinkInvalidStartNumber));
+                    checkTextView.setText(LocaleController.getString(R.string.LinkInvalidStartNumber));
                     checkTextView.setTag(Theme.key_text_RedRegular);
-                    checkTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                    ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
                     return false;
                 }
                 if (!(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch == '_')) {
-                    checkTextView.setText(LocaleController.getString("LinkInvalid", R.string.LinkInvalid));
+                    checkTextView.setText(LocaleController.getString(R.string.LinkInvalid));
                     checkTextView.setTag(Theme.key_text_RedRegular);
-                    checkTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                    ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
                     return false;
                 }
             }
         }
         if (name == null || name.length() < 4) {
-            checkTextView.setText(LocaleController.getString("LinkInvalidShort", R.string.LinkInvalidShort));
+            checkTextView.setText(LocaleController.getString(R.string.LinkInvalidShort));
             checkTextView.setTag(Theme.key_text_RedRegular);
-            checkTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+            ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
             return false;
         }
         if (name.length() > 32) {
-            checkTextView.setText(LocaleController.getString("LinkInvalidLong", R.string.LinkInvalidLong));
+            checkTextView.setText(LocaleController.getString(R.string.LinkInvalidLong));
             checkTextView.setTag(Theme.key_text_RedRegular);
-            checkTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+            ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
             return false;
         }
 
-        checkTextView.setText(LocaleController.getString("LinkChecking", R.string.LinkChecking));
+        checkTextView.setText(LocaleController.getString(R.string.LinkChecking));
         checkTextView.setTag(Theme.key_windowBackgroundWhiteGrayText8);
-        checkTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText8));
+        ThemeBind.textColor(checkTextView, Theme.key_windowBackgroundWhiteGrayText8);
         lastCheckName = name;
         checkRunnable = () -> {
-            TLRPC.TL_channels_checkUsername req = new TLRPC.TL_channels_checkUsername();
+            TLMethod_channels_checkUsername req = new TLMethod_channels_checkUsername();
             req.username = name;
             req.channel = MessagesController.getInstance(currentAccount).getInputChannel(chatId);
             checkReqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 checkReqId = 0;
                 if (lastCheckName != null && lastCheckName.equals(name)) {
-                    if (error == null && response instanceof TLRPC.TL_boolTrue) {
+                    if (error == null && TLGen_Bool.boolTrue.is(response)) {
                         checkTextView.setText(LocaleController.formatString("LinkAvailable", R.string.LinkAvailable, name));
                         checkTextView.setTag(Theme.key_windowBackgroundWhiteGreenText);
-                        checkTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGreenText));
+                        ThemeBind.textColor(checkTextView, Theme.key_windowBackgroundWhiteGreenText);
                         lastNameAvailable = true;
                     } else {
                         if (error != null && "USERNAME_INVALID".equals(error.text) && req.username.length() == 4) {
-                            checkTextView.setText(LocaleController.getString("UsernameInvalidShort", R.string.UsernameInvalidShort));
-                            checkTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                            checkTextView.setText(LocaleController.getString(R.string.UsernameInvalidShort));
+                            ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
                         } else if (error != null && "USERNAME_PURCHASE_AVAILABLE".equals(error.text)) {
                             if (req.username.length() == 4) {
-                                checkTextView.setText(LocaleController.getString("UsernameInvalidShortPurchase", R.string.UsernameInvalidShortPurchase));
+                                checkTextView.setText(LocaleController.getString(R.string.UsernameInvalidShortPurchase));
                             } else {
-                                checkTextView.setText(LocaleController.getString("UsernameInUsePurchase", R.string.UsernameInUsePurchase));
+                                checkTextView.setText(LocaleController.getString(R.string.UsernameInUsePurchase));
                             }
-                            checkTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText8));
+                            ThemeBind.textColor(checkTextView, Theme.key_windowBackgroundWhiteGrayText8);
                         } else if (error != null && "CHANNELS_ADMIN_PUBLIC_TOO_MUCH".equals(error.text)) {
-                            checkTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                            ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
                             canCreatePublic = false;
                             showPremiumIncreaseLimitDialog();
                         } else {
-                            checkTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
-                            checkTextView.setText(LocaleController.getString("LinkInUse", R.string.LinkInUse));
+                            ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
+                            checkTextView.setText(LocaleController.getString(R.string.LinkInUse));
                         }
                         lastNameAvailable = false;
                     }
@@ -1354,19 +1354,19 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
             return;
         }
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-        builder.setTitle(LocaleController.getString("AppName", R.string.AppName));
+        builder.setTitle(LocaleController.getString(R.string.AppName));
         switch (error) {
             case "USERNAME_INVALID":
-                builder.setMessage(LocaleController.getString("LinkInvalid", R.string.LinkInvalid));
+                builder.setMessage(LocaleController.getString(R.string.LinkInvalid));
                 break;
             case "USERNAME_OCCUPIED":
-                builder.setMessage(LocaleController.getString("LinkInUse", R.string.LinkInUse));
+                builder.setMessage(LocaleController.getString(R.string.LinkInUse));
                 break;
             default:
-                builder.setMessage(LocaleController.getString("ErrorOccurred", R.string.ErrorOccurred));
+                builder.setMessage(LocaleController.getString(R.string.ErrorOccurred));
                 break;
         }
-        builder.setPositiveButton(LocaleController.getString("OK", R.string.OK), null);
+        builder.setPositiveButton(LocaleController.getString(R.string.OK), null);
         showDialog(builder.create());
     }
 
@@ -1374,7 +1374,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
         if (getParentActivity() == null) {
             return;
         }
-        LimitReachedBottomSheet limitReachedBottomSheet = new LimitReachedBottomSheet(this, getParentActivity(), LimitReachedBottomSheet.TYPE_PUBLIC_LINKS, currentAccount);
+        LimitReachedBottomSheet limitReachedBottomSheet = new LimitReachedBottomSheet(this, getParentActivity(), LimitReachedBottomSheet.TYPE_PUBLIC_LINKS, currentAccount, null);
         limitReachedBottomSheet.parentIsChannel = true;
         limitReachedBottomSheet.onSuccessRunnable = () -> {
             canCreatePublic = true;
@@ -1383,84 +1383,87 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
         showDialog(limitReachedBottomSheet);
     }
 
+    private void updateThemeColorsExtra() {
+        try {
+            if (loadingAdminedCell != null && loadingAdminedCell.getChildCount() > 0 && loadingAdminedCell.getChildAt(0) instanceof RadialProgressView) {
+                ((RadialProgressView) loadingAdminedCell.getChildAt(0)).setProgressColor(Theme.getColor(Theme.key_progressCircle));
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
-            if (adminnedChannelsLayout != null) {
-                int count = adminnedChannelsLayout.getChildCount();
-                for (int a = 0; a < count; a++) {
-                    View child = adminnedChannelsLayout.getChildAt(a);
-                    if (child instanceof AdminedChannelCell) {
-                        ((AdminedChannelCell) child).update();
-                    }
-                }
-            }
-        };
-
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND | ThemeDescription.FLAG_CHECKTAG, null, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND | ThemeDescription.FLAG_CHECKTAG, null, null, null, null, Theme.key_windowBackgroundGray));
-
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
-
-        themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_HINTTEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteHintText));
         themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_windowBackgroundWhiteInputField));
         themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_windowBackgroundWhiteInputFieldActivated));
-        themeDescriptions.add(new ThemeDescription(descriptionTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(descriptionTextView, ThemeDescription.FLAG_HINTTEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteHintText));
         themeDescriptions.add(new ThemeDescription(descriptionTextView, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_windowBackgroundWhiteInputField));
         themeDescriptions.add(new ThemeDescription(descriptionTextView, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_windowBackgroundWhiteInputFieldActivated));
-        themeDescriptions.add(new ThemeDescription(helpTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText8));
 
-        themeDescriptions.add(new ThemeDescription(linearLayout2, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(linkContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(sectionCell, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(headerCell, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
-        themeDescriptions.add(new ThemeDescription(headerCell2, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
-        themeDescriptions.add(new ThemeDescription(editText, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(editText, ThemeDescription.FLAG_HINTTEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteHintText));
-        themeDescriptions.add(new ThemeDescription(checkTextView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, null, null, null, null, Theme.key_text_RedRegular));
-        themeDescriptions.add(new ThemeDescription(checkTextView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText8));
-        themeDescriptions.add(new ThemeDescription(checkTextView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, null, null, null, null, Theme.key_windowBackgroundWhiteGreenText));
-
-        themeDescriptions.add(new ThemeDescription(typeInfoCell, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(typeInfoCell, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
-        themeDescriptions.add(new ThemeDescription(typeInfoCell, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_text_RedRegular));
-
-        themeDescriptions.add(new ThemeDescription(adminedInfoCell, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(adminnedChannelsLayout, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
         themeDescriptions.add(new ThemeDescription(privateContainer, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
-        themeDescriptions.add(new ThemeDescription(privateContainer, 0, new Class[]{TextBlockCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(loadingAdminedCell, 0, new Class[]{LoadingCell.class}, new String[]{"progressBar"}, null, null, null, Theme.key_progressCircle));
         themeDescriptions.add(new ThemeDescription(radioButtonCell1, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
-        themeDescriptions.add(new ThemeDescription(radioButtonCell1, ThemeDescription.FLAG_CHECKBOX, new Class[]{RadioButtonCell.class}, new String[]{"radioButton"}, null, null, null, Theme.key_radioBackground));
-        themeDescriptions.add(new ThemeDescription(radioButtonCell1, ThemeDescription.FLAG_CHECKBOXCHECK, new Class[]{RadioButtonCell.class}, new String[]{"radioButton"}, null, null, null, Theme.key_radioBackgroundChecked));
-        themeDescriptions.add(new ThemeDescription(radioButtonCell1, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{RadioButtonCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(radioButtonCell1, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{RadioButtonCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
         themeDescriptions.add(new ThemeDescription(radioButtonCell2, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
-        themeDescriptions.add(new ThemeDescription(radioButtonCell2, ThemeDescription.FLAG_CHECKBOX, new Class[]{RadioButtonCell.class}, new String[]{"radioButton"}, null, null, null, Theme.key_radioBackground));
-        themeDescriptions.add(new ThemeDescription(radioButtonCell2, ThemeDescription.FLAG_CHECKBOXCHECK, new Class[]{RadioButtonCell.class}, new String[]{"radioButton"}, null, null, null, Theme.key_radioBackgroundChecked));
-        themeDescriptions.add(new ThemeDescription(radioButtonCell2, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{RadioButtonCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(radioButtonCell2, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{RadioButtonCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
-
-        themeDescriptions.add(new ThemeDescription(adminnedChannelsLayout, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{AdminedChannelCell.class}, new String[]{"nameTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(adminnedChannelsLayout, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{AdminedChannelCell.class}, new String[]{"statusTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText));
-        themeDescriptions.add(new ThemeDescription(adminnedChannelsLayout, ThemeDescription.FLAG_LINKCOLOR, new Class[]{AdminedChannelCell.class}, new String[]{"statusTextView"}, null, null, null, Theme.key_windowBackgroundWhiteLinkText));
-        themeDescriptions.add(new ThemeDescription(adminnedChannelsLayout, ThemeDescription.FLAG_IMAGECOLOR, new Class[]{AdminedChannelCell.class}, new String[]{"deleteButton"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, Theme.avatarDrawables, cellDelegate, Theme.key_avatar_text));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundRed));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundOrange));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundViolet));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundGreen));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundCyan));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundBlue));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundPink));
 
         return themeDescriptions;
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            cellDelegateThemeColors();
+    
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        updateThemeColorsExtra();
+    }
+
+    private int lastAvatarColorsHash;
+
+    private void cellDelegateThemeColors() {
+        int hash = Theme.getColor(Theme.key_avatar_text);
+        hash = hash * 31 + Theme.getColor(Theme.key_avatar_backgroundRed);
+        hash = hash * 31 + Theme.getColor(Theme.key_avatar_backgroundOrange);
+        hash = hash * 31 + Theme.getColor(Theme.key_avatar_backgroundViolet);
+        hash = hash * 31 + Theme.getColor(Theme.key_avatar_backgroundGreen);
+        hash = hash * 31 + Theme.getColor(Theme.key_avatar_backgroundCyan);
+        hash = hash * 31 + Theme.getColor(Theme.key_avatar_backgroundBlue);
+        hash = hash * 31 + Theme.getColor(Theme.key_avatar_backgroundPink);
+        if (hash == lastAvatarColorsHash) {
+            return;
+        }
+        lastAvatarColorsHash = hash;
+        if (adminnedChannelsLayout != null) {
+            int count = adminnedChannelsLayout.getChildCount();
+            for (int a = 0; a < count; a++) {
+                View child = adminnedChannelsLayout.getChildAt(a);
+                if (child instanceof AdminedChannelCell) {
+                    ((AdminedChannelCell) child).update();
+                }
+            }
+        }
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_avatar_backgroundPink);
+        keys.add(Theme.key_avatar_backgroundBlue);
+        keys.add(Theme.key_avatar_backgroundCyan);
+        keys.add(Theme.key_avatar_backgroundGreen);
+        keys.add(Theme.key_avatar_backgroundViolet);
+        keys.add(Theme.key_avatar_backgroundOrange);
+        keys.add(Theme.key_avatar_backgroundRed);
+        keys.add(Theme.key_avatar_text);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText2);
+        keys.add(Theme.key_radioBackgroundChecked);
+        keys.add(Theme.key_radioBackground);
+        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
     }
 }

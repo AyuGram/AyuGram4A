@@ -28,30 +28,40 @@ public class ScamDrawable extends Drawable {
         super();
         currentType = type;
         textPaint.setTextSize(AndroidUtilities.dp(textSize));
-        textPaint.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+        textPaint.setTypeface(AndroidUtilities.bold());
 
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(AndroidUtilities.dp(1));
 
-        if (type == 0) {
-            text = LocaleController.getString("ScamMessage", R.string.ScamMessage);
-        } else {
-            text = LocaleController.getString("FakeMessage", R.string.FakeMessage);
-        }
+        text = getTextForType(type);
         textWidth = (int) Math.ceil(textPaint.measureText(text));
     }
 
     public void checkText() {
-        String newText;
-        if (currentType == 0) {
-            newText = LocaleController.getString("ScamMessage", R.string.ScamMessage);
-        } else {
-            newText = LocaleController.getString("FakeMessage", R.string.FakeMessage);
-        }
+        String newText = getTextForType(currentType);
         if (!newText.equals(text)) {
             text = newText;
             textWidth = (int) Math.ceil(textPaint.measureText(text));
         }
+    }
+
+    public static final int TYPE_SCAM = 0;
+    public static final int TYPE_FAKE = 1;
+    public static final int TYPE_SPAM = 2;
+
+    private static String getTextForType(int type) {
+        switch (type) {
+            case TYPE_SCAM:
+                return LocaleController.getString(R.string.ScamMessage);
+            case TYPE_SPAM:
+                return LocaleController.getString(R.string.SpamBadge);
+            default:
+                return LocaleController.getString(R.string.FakeMessage);
+        }
+    }
+
+    public int getType() {
+        return currentType;
     }
 
     public void setColor(int color) {

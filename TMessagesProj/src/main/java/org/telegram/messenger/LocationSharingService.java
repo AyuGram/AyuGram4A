@@ -8,16 +8,21 @@
 
 package org.telegram.messenger;
 
+import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tlgen.*;
 import org.telegram.ui.LaunchActivity;
 
 import java.util.ArrayList;
@@ -101,23 +106,34 @@ public class LocationSharingService extends Service implements NotificationCente
             long dialogId = info.messageObject.getDialogId();
             int currentAccount = info.messageObject.currentAccount;
             if (DialogObject.isUserDialog(dialogId)) {
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
+                TLGen_User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
                 param = UserObject.getFirstName(user);
-                str = LocaleController.getString("AttachLiveLocationIsSharing", R.string.AttachLiveLocationIsSharing);
+                str = LocaleController.getString(R.string.AttachLiveLocationIsSharing);
             } else {
-                TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+                TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
                 if (chat != null) {
                     param = chat.title;
                 } else {
                     param = "";
                 }
-                str = LocaleController.getString("AttachLiveLocationIsSharingChat", R.string.AttachLiveLocationIsSharingChat);
+                str = LocaleController.getString(R.string.AttachLiveLocationIsSharingChat);
             }
         } else {
             param = LocaleController.formatPluralString("Chats", infos.size());
-            str = LocaleController.getString("AttachLiveLocationIsSharingChats", R.string.AttachLiveLocationIsSharingChats);
+            str = LocaleController.getString(R.string.AttachLiveLocationIsSharingChats);
         }
-        String text = String.format(str, LocaleController.getString("AttachLiveLocation", R.string.AttachLiveLocation), param);
+        String text = String.format(str, LocaleController.getString(R.string.AttachLiveLocation), param);
+        long remaining = 0;
+        for (LocationController.SharingLocationInfo info : infos) {
+            if (info.stopTime == Integer.MAX_VALUE) {
+                remaining = 0;
+                break;
+            }
+            remaining = Math.max(remaining, info.stopTime - (long) ConnectionsManager.getInstance(info.account).getCurrentTime());
+        }
+        builder.setOngoing(true).setOnlyAlertOnce(true).setRequestPromotedOngoing(remaining > 0);
+        builder.setShowWhen(remaining > 0).setUsesChronometer(remaining > 0).setChronometerCountDown(remaining > 0);
+        builder.setWhen(System.currentTimeMillis() + remaining * 1000L);
         builder.setTicker(text);
         builder.setContentText(text);
         if (post) {
@@ -128,6 +144,7 @@ public class LocationSharingService extends Service implements NotificationCente
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (getInfos().isEmpty()) {
             stopSelf();
+            return Service.START_NOT_STICKY;
         }
         try {
             if (builder == null) {
@@ -142,17 +159,90 @@ public class LocationSharingService extends Service implements NotificationCente
                 builder.setContentIntent(contentIntent);
                 NotificationsController.checkOtherNotificationsChannel();
                 builder.setChannelId(NotificationsController.OTHER_NOTIFICATIONS_CHANNEL);
-                builder.setContentTitle(LocaleController.getString("AppName", R.string.AppName));
-                builder.setCategory(NotificationCompat.CATEGORY_LOCATION_SHARING);
+                builder.setContentTitle(LocaleController.getString(R.string.AppName));
                 Intent stopIntent = new Intent(ApplicationLoader.applicationContext, StopLiveLocationReceiver.class);
-                builder.addAction(0, LocaleController.getString("StopLiveLocation", R.string.StopLiveLocation), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, stopIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                builder.addAction(0, LocaleController.getString(R.string.StopLiveLocation), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, stopIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
             }
 
             updateNotification(false);
-            startForeground(6, builder.build());
-        } catch (Exception e) {
+            if (!startForegroundCompat(builder.build())) {
+                showPausedNotification();
+                stopSelf();
+                return Service.START_NOT_STICKY;
+            }
+            hidePausedNotification();
+        } catch (Throwable e) {
             FileLog.e(e);
         }
         return Service.START_NOT_STICKY;
+    }
+
+    private boolean startForegroundCompat(Notification notification) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            startForeground(6, notification);
+            return true;
+        }
+        try {
+            startForeground(6, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            return true;
+        } catch (Throwable e) {
+            // not allowed when started from background, the location is available only while the app is in use
+            FileLog.e(e);
+            return false;
+        }
+    }
+
+    private static final String PAUSED_NOTIFICATION_TAG = "live_location_paused";
+
+    // shown while there are active sharings but the service can't run, LocationController restarts it when the app is resumed
+    public static void showPausedNotification() {
+        boolean hasSharings = false;
+        boolean forever = false;
+        long timeLeft = 0;
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            final ArrayList<LocationController.SharingLocationInfo> infos = LocationController.getInstance(a).sharingLocationsUI;
+            for (int i = 0; i < infos.size(); i++) {
+                final LocationController.SharingLocationInfo info = infos.get(i);
+                hasSharings = true;
+                if (info.stopTime == Integer.MAX_VALUE) {
+                    forever = true;
+                } else {
+                    timeLeft = Math.max(timeLeft, (info.stopTime - (long) ConnectionsManager.getInstance(info.account).getCurrentTime()) * 1000L);
+                }
+            }
+        }
+        if (!hasSharings || !forever && timeLeft <= 0) {
+            return;
+        }
+        try {
+            final Context context = ApplicationLoader.applicationContext;
+            Intent intent = new Intent(context, LaunchActivity.class);
+            intent.setAction("org.tmessages.openlocations");
+            intent.addCategory(Intent.CATEGORY_LAUNCHER);
+            PendingIntent contentIntent = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            Intent stopIntent = new Intent(context, StopLiveLocationReceiver.class);
+
+            final String text = LocaleController.getString(R.string.LiveLocationPausedText);
+            NotificationsController.checkOtherNotificationsChannel();
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, NotificationsController.OTHER_NOTIFICATIONS_CHANNEL);
+            builder.setSmallIcon(R.drawable.live_loc);
+            builder.setContentTitle(LocaleController.getString(R.string.LiveLocationPausedTitle));
+            builder.setContentText(text);
+            builder.setStyle(new NotificationCompat.BigTextStyle().bigText(text));
+            builder.setContentIntent(contentIntent);
+            builder.setAutoCancel(true);
+            builder.addAction(0, LocaleController.getString(R.string.StopLiveLocation), PendingIntent.getBroadcast(context, 2, stopIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+            if (!forever) {
+                // nothing to resume once the last sharing expires
+                builder.setTimeoutAfter(timeLeft);
+            }
+            NotificationManagerCompat.from(context).notify(PAUSED_NOTIFICATION_TAG, 6, builder.build());
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+    }
+
+    public static void hidePausedNotification() {
+        NotificationManagerCompat.from(ApplicationLoader.applicationContext).cancel(PAUSED_NOTIFICATION_TAG, 6);
     }
 }

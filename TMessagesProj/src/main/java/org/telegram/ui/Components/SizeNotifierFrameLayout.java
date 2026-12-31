@@ -8,41 +8,39 @@
 
 package org.telegram.ui.Components;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
-import android.animation.ValueAnimator;
+import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
+import com.exteragram.messenger.components.SnowflakesView;
+
 import android.content.Context;
-import android.graphics.Bitmap;
-import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
-import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
+import androidx.annotation.NonNull;
+
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.DispatchQueue;
-import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LiteMode;
-import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AdjustPanLayoutHelper;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.BlurSettingsBottomSheet;
 import org.telegram.ui.ChatBackgroundDrawable;
+import org.telegram.utils.glass.source.GlassSourceBitmap;
 
 import java.util.ArrayList;
 
-public class SizeNotifierFrameLayout extends FrameLayout {
+public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colorable {
 
     private Rect rect = new Rect();
     private Drawable backgroundDrawable;
@@ -52,7 +50,8 @@ public class SizeNotifierFrameLayout extends FrameLayout {
 
     protected int keyboardHeight;
     private int bottomClip;
-    private SizeNotifierFrameLayoutDelegate delegate;
+    protected SizeNotifierFrameLayoutDelegate delegate;
+    protected final ArrayList<SizeNotifierFrameLayoutDelegate> delegates = new ArrayList<>();
     private boolean occupyStatusBar = true;
     private WallpaperParallaxEffect parallaxEffect;
     private float translationX;
@@ -67,51 +66,23 @@ public class SizeNotifierFrameLayout extends FrameLayout {
     private float emojiOffset;
     private boolean animationInProgress;
     private boolean skipBackgroundDrawing;
-    SnowflakesEffect snowflakesEffect;
-    protected View backgroundView;
+    private SnowflakesView snowflakesView;
+    public View backgroundView;
+    private GiftContainer giftContainer;
+    private GiftView giftView;
     boolean attached;
 
 
-    //blur variables
-    public boolean needBlur;
-    public boolean needBlurBottom;
-    public boolean blurIsRunning;
-    public boolean blurGeneratingTuskIsRunning;
-    BlurBitmap currentBitmap;
-    BlurBitmap prevBitmap;
-    public ArrayList<BlurBitmap> unusedBitmaps = new ArrayList<>(10);
-    public ArrayList<View> blurBehindViews = new ArrayList<>();
-
-    Matrix matrix = new Matrix();
-    Matrix matrix2 = new Matrix();
-    public Paint blurPaintTop = new Paint();
-    public Paint blurPaintTop2 = new Paint();
-    public Paint blurPaintBottom = new Paint();
-    public Paint blurPaintBottom2 = new Paint();
-    private Paint selectedBlurPaint;
-    private Paint selectedBlurPaint2;
-    float saturation;
-
-    public float blurCrossfadeProgress;
-    private final float DOWN_SCALE = 12f;
-    private final int TOP_CLIP_OFFSET = (int) (10 + DOWN_SCALE * 2);
-    private static DispatchQueue blurQueue;
-    ValueAnimator blurCrossfade;
-    public boolean invalidateBlur;
-    int count;
-    int times;
-    int count2;
-    int times2;
     private float themeAnimationValue = 1f;
-    //
-
-    public void invalidateBlur() {
-        invalidateBlur = true;
-        invalidate();
-    }
 
     public void invalidateBackground() {
-        backgroundView.invalidate();
+        if (backgroundView != null) {
+            backgroundView.invalidate();
+        }
+    }
+
+    public int getBottomPadding() {
+        return 0;
     }
 
 
@@ -128,8 +99,6 @@ public class SizeNotifierFrameLayout extends FrameLayout {
         setWillNotDraw(false);
         parentLayout = layout;
         adjustPanLayoutHelper = createAdjustPanLayoutHelper();
-        addView(backgroundView = new BackgroundView(context), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        checkLayerType();
     }
 
     private class BackgroundView extends View {
@@ -138,8 +107,33 @@ public class SizeNotifierFrameLayout extends FrameLayout {
         }
 
         @Override
+        public void setVisibility(int visibility) {
+            super.setVisibility(visibility);
+            if (giftContainer != null) {
+                giftContainer.updateVisibility();
+            }
+            if (snowflakesView != null) {
+                snowflakesView.setVisibility(visibility);
+            }
+        }
+
+        @Override
+        public void setClipBounds(Rect clipBounds) {
+            super.setClipBounds(clipBounds);
+            if (snowflakesView != null) {
+                snowflakesView.setClipBounds(clipBounds);
+            }
+        }
+
+        @Override
         protected void onDraw(Canvas canvas) {
+            if (snowflakesView != null) {
+                snowflakesView.check();
+            }
             if (backgroundDrawable == null || skipBackgroundDrawing) {
+                if (giftContainer != null) {
+                    giftContainer.hide();
+                }
                 return;
             }
             Drawable newDrawable = getNewDrawable();
@@ -149,16 +143,32 @@ public class SizeNotifierFrameLayout extends FrameLayout {
                     oldBackgroundDrawable = backgroundDrawable;
                     oldBackgroundMotion = backgroundMotion;
                 }
+                if (backgroundDrawable instanceof MotionBackgroundDrawable) {
+                    // the gift view draws the gift of the new wallpaper; the old one fades out without its gift
+                    ((MotionBackgroundDrawable) backgroundDrawable).setGiftView(null);
+                }
                 if (newDrawable instanceof MotionBackgroundDrawable) {
                     MotionBackgroundDrawable motionBackgroundDrawable = (MotionBackgroundDrawable) newDrawable;
                     motionBackgroundDrawable.setParentView(backgroundView);
+                    motionBackgroundDrawable.setOnStaticChangedListener(staticChangedListener);
+                    motionBackgroundDrawable.setGiftView(giftView);
+                }
+                if (backgroundDrawable instanceof MotionBackgroundDrawable && oldBackgroundDrawable != backgroundDrawable) {
+                    ((MotionBackgroundDrawable) backgroundDrawable).setOnStaticChangedListener(null);
                 }
                 backgroundDrawable = newDrawable;
                 if (attached && backgroundDrawable instanceof ChatBackgroundDrawable) {
-                    ((ChatBackgroundDrawable) backgroundDrawable).onAttachedToWindow();
+                    ((ChatBackgroundDrawable) backgroundDrawable).onAttachedToWindow(this);
+                }
+                if (attached && backgroundDrawable instanceof MotionBackgroundDrawable) {
+                    ((MotionBackgroundDrawable) backgroundDrawable).onAttachedToWindow();
                 }
                 backgroundMotion = newMotion;
                 themeAnimationValue = 0f;
+                onUpdateBackgroundDrawable(backgroundDrawable);
+                checkMotion();
+            } else if (backgroundMotion != newMotion) {
+                backgroundMotion = newMotion;
                 checkMotion();
             }
             themeAnimationValue = Utilities.clamp(themeAnimationValue + AndroidUtilities.screenRefreshTime / 200, 1f, 0);
@@ -184,39 +194,39 @@ public class SizeNotifierFrameLayout extends FrameLayout {
                     parallaxScale = 1.0f;
                     translationX = 0;
                     translationY = 0;
-
                 }
                 if (drawable instanceof MotionBackgroundDrawable) {
                     MotionBackgroundDrawable motionBackgroundDrawable = (MotionBackgroundDrawable) drawable;
                     if (motionBackgroundDrawable.hasPattern()) {
-                        int actionBarHeight = (isActionBarVisible() ? ActionBar.getCurrentActionBarHeight() : 0) + (occupyStatusBar ? AndroidUtilities.statusBarHeight : 0);
-                        int viewHeight = getRootView().getMeasuredHeight() - actionBarHeight;
+                        int actionBarHeight = (isActionBarVisible() ? ActionBar.getCurrentActionBarHeight() : 0) + (isStatusBarVisible() && occupyStatusBar ? AndroidUtilities.statusBarHeight : 0);
+                        int viewHeight = useRootView() ? getRootView().getMeasuredHeight() - actionBarHeight : getHeight();
                         float scaleX = (float) getMeasuredWidth() / (float) drawable.getIntrinsicWidth();
                         float scaleY = (float) (viewHeight) / (float) drawable.getIntrinsicHeight();
                         float scale = Math.max(scaleX, scaleY);
                         int width = (int) Math.ceil(drawable.getIntrinsicWidth() * scale * parallaxScale);
                         int height = (int) Math.ceil(drawable.getIntrinsicHeight() * scale * parallaxScale);
-                        int x = (getMeasuredWidth() - width) / 2 + (int) translationX;
+                        // the pattern starts at the left edge, where the wallpaper has always drawn it
+                        int x = (int) translationX;
                         int y = backgroundTranslationY + (viewHeight - height) / 2 + actionBarHeight + (int) translationY;
                         canvas.save();
                         canvas.clipRect(0, actionBarHeight, width, getMeasuredHeight() - bottomClip);
                         drawable.setBounds(x, y, x + width, y + height);
                         drawable.draw(canvas);
-                        checkSnowflake(canvas);
                         canvas.restore();
+                        if (a == 1) {
+                            placeGift(motionBackgroundDrawable);
+                        }
                     } else {
+                        if (a == 1 && giftContainer != null) {
+                            giftContainer.hide();
+                        }
                         if (bottomClip != 0) {
                             canvas.save();
                             canvas.clipRect(0, 0, getMeasuredWidth(), getRootView().getMeasuredHeight() - bottomClip);
                         }
-                        motionBackgroundDrawable.setTranslationY(backgroundTranslationY);
+                        // the background is moved by its bounds: the drawable never draws outside them
                         int bottom = (int) (getRootView().getMeasuredHeight() - backgroundTranslationY + translationY);
-                        if (animationInProgress) {
-                            bottom -= emojiOffset;
-                        } else if (emojiHeight != 0) {
-                            bottom -= emojiHeight;
-                        }
-                        drawable.setBounds(0, 0, getMeasuredWidth(), bottom);
+                        drawable.setBounds(0, backgroundTranslationY, getMeasuredWidth(), backgroundTranslationY + bottom);
                         drawable.draw(canvas);
                         if (bottomClip != 0) {
                             canvas.restore();
@@ -229,7 +239,6 @@ public class SizeNotifierFrameLayout extends FrameLayout {
                     }
                     drawable.setBounds(0, 0, getMeasuredWidth(), getRootView().getMeasuredHeight());
                     drawable.draw(canvas);
-                    checkSnowflake(canvas);
                     if (bottomClip != 0) {
                         canvas.restore();
                     }
@@ -240,7 +249,6 @@ public class SizeNotifierFrameLayout extends FrameLayout {
                     }
                     drawable.setBounds(0, backgroundTranslationY, getMeasuredWidth(), backgroundTranslationY + getRootView().getMeasuredHeight());
                     drawable.draw(canvas);
-                    checkSnowflake(canvas);
                     if (bottomClip != 0) {
                         canvas.restore();
                     }
@@ -252,11 +260,10 @@ public class SizeNotifierFrameLayout extends FrameLayout {
                         canvas.scale(scale, scale);
                         drawable.setBounds(0, 0, (int) Math.ceil(getMeasuredWidth() / scale), (int) Math.ceil(getRootView().getMeasuredHeight() / scale));
                         drawable.draw(canvas);
-                        checkSnowflake(canvas);
                         canvas.restore();
                     } else {
-                        int actionBarHeight = (isActionBarVisible() ? ActionBar.getCurrentActionBarHeight() : 0) + (occupyStatusBar ? AndroidUtilities.statusBarHeight : 0);
-                        int viewHeight = getRootView().getMeasuredHeight() - actionBarHeight;
+                        int actionBarHeight = (isActionBarVisible() ? ActionBar.getCurrentActionBarHeight() : 0) + (isStatusBarVisible() && occupyStatusBar ? AndroidUtilities.statusBarHeight : 0);
+                        int viewHeight = useRootView() ? getRootView().getMeasuredHeight() - actionBarHeight : getHeight();
                         float scaleX = (float) getMeasuredWidth() / (float) drawable.getIntrinsicWidth();
                         float scaleY = (float) (viewHeight) / (float) drawable.getIntrinsicHeight();
                         float scale = Math.max(scaleX, scaleY);
@@ -268,7 +275,6 @@ public class SizeNotifierFrameLayout extends FrameLayout {
                         canvas.clipRect(0, actionBarHeight, width, getMeasuredHeight() - bottomClip);
                         drawable.setBounds(x, y, x + width, y + height);
                         drawable.draw(canvas);
-                        checkSnowflake(canvas);
                         canvas.restore();
                     }
                 } else {
@@ -287,43 +293,213 @@ public class SizeNotifierFrameLayout extends FrameLayout {
                             (int) (getMeasuredWidth() * parallaxScale + x),
                             (int) (backgroundTranslationY + getRootView().getMeasuredHeight() * parallaxScale + y)
                     );
+
                     drawable.draw(canvas);
-                    checkSnowflake(canvas);
                     if (bottomClip != 0) {
                         canvas.restore();
                     }
                 }
+                if (a == 1 && giftContainer != null) {
+                    if (!(drawable instanceof MotionBackgroundDrawable)) {
+                        giftContainer.hide();
+                    }
+                    giftContainer.setAlpha(oldBackgroundDrawable != null && parentLayout != null ? themeAnimationValue : 1f);
+                }
                 if (a == 0 && oldBackgroundDrawable != null && themeAnimationValue >= 1.0f) {
                     if (attached && oldBackgroundDrawable instanceof ChatBackgroundDrawable) {
-                        ((ChatBackgroundDrawable) oldBackgroundDrawable).onDetachedFromWindow();
+                        ((ChatBackgroundDrawable) oldBackgroundDrawable).onDetachedFromWindow(backgroundView);
+                    }
+                    if (attached && oldBackgroundDrawable instanceof MotionBackgroundDrawable) {
+                        ((MotionBackgroundDrawable) oldBackgroundDrawable).onDetachedFromWindow();
                     }
                     oldBackgroundDrawable = null;
                     oldBackgroundMotion = false;
                     checkMotion();
                     backgroundView.invalidate();
+                    AndroidUtilities.runOnUIThread(staticChangedListener);
                 }
             }
             if (themeAnimationValue != 1f) {
                 backgroundView.invalidate();
             }
         }
+
+        @Override
+        public void invalidate() {
+            super.invalidate();
+            onBackgroundViewInvalidate();
+        }
     }
+
+    protected void onBackgroundViewInvalidate() {
+
+    }
+
+    private final MotionBackgroundDrawable.GiftPlacement giftPlacement = new MotionBackgroundDrawable.GiftPlacement();
+
+    /** Moves the gift view to the gift of the current wallpaper, whose bounds are set. */
+    private void placeGift(MotionBackgroundDrawable drawable) {
+        if (giftContainer == null) {
+            return;
+        }
+        if (!drawable.getGiftPlacement(giftPlacement)) {
+            giftContainer.hide();
+            return;
+        }
+        giftContainer.place(giftPlacement);
+    }
+
+    /** The views that draw the wallpaper: they stay in place when the content moves. */
+    public boolean isBackgroundChild(View child) {
+        return child != null && (child == backgroundView || child == giftContainer || child == snowflakesView);
+    }
+
+    /** The index right above the wallpaper's views, for content that lies on the wallpaper under everything else. */
+    public int getIndexAboveBackground() {
+        int index = 0;
+        while (index < getChildCount() && isBackgroundChild(getChildAt(index))) {
+            index++;
+        }
+        return index;
+    }
+
+    /**
+     * The animated gift of a gift wallpaper, over the background view but not in it: the gift invalidates only
+     * its own area, and the wallpaper under it can be kept in a layer. The container is the gift's bounding box
+     * and clips to it: the chat's content view does not clip its children, so without it an invalidated gift
+     * would damage the whole window. It is moved to the gift with translation, in the background view's
+     * coordinates whatever the parent's layout does; the gift inside is rotated around the container's center.
+     */
+    private final class GiftContainer extends FrameLayout {
+        final GiftView gift;
+        private float centerX, centerY;
+        private boolean placed;
+
+        GiftContainer(Context context) {
+            super(context);
+            setVisibility(INVISIBLE);
+            gift = new GiftView(context);
+            addView(gift, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.LEFT));
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            super.onLayout(changed, left, top, right, bottom);
+            applyPosition();
+        }
+
+        void place(MotionBackgroundDrawable.GiftPlacement p) {
+            final int w = Math.max(1, (int) Math.ceil(p.width));
+            final int h = Math.max(1, (int) Math.ceil(p.height));
+            final double angle = Math.toRadians(p.rotation);
+            final float cos = (float) Math.abs(Math.cos(angle)), sin = (float) Math.abs(Math.sin(angle));
+            // the rotated gift's bounding box, one pixel wider on each side for the antialiased edges
+            final int cw = (int) Math.ceil(p.width * cos + p.height * sin) + 2;
+            final int ch = (int) Math.ceil(p.width * sin + p.height * cos) + 2;
+            resize(this, cw, ch);
+            resize(gift, w, h);
+            gift.setScaleX(p.width / w);
+            gift.setScaleY((p.mirrored ? -1 : 1) * p.height / h);
+            gift.setRotation(p.rotation);
+            gift.setTranslationX((cw - w) / 2f);
+            gift.setTranslationY((ch - h) / 2f);
+            centerX = p.centerX;
+            centerY = p.centerY;
+            applyPosition();
+            placed = true;
+            updateVisibility();
+        }
+
+        void hide() {
+            placed = false;
+            updateVisibility();
+        }
+
+        void updateVisibility() {
+            final int visibility = placed && backgroundView != null ? backgroundView.getVisibility() : INVISIBLE;
+            setVisibility(visibility == VISIBLE ? VISIBLE : INVISIBLE);
+        }
+
+        private void applyPosition() {
+            if (backgroundView == null) {
+                return;
+            }
+            setTranslationX(backgroundView.getLeft() + centerX - (getLeft() + getWidth() / 2f));
+            setTranslationY(backgroundView.getTop() + centerY - (getTop() + getHeight() / 2f));
+        }
+    }
+
+    /**
+     * Sets a view's size at once, without waiting for a layout pass. The parent's next pass measures the same
+     * size: the layout params say it, and requestLayout drops the sizes the view cached for earlier measure specs.
+     */
+    private static void resize(View view, int width, int height) {
+        final ViewGroup.LayoutParams lp = view.getLayoutParams();
+        if (lp.width == width && lp.height == height && view.getWidth() == width && view.getHeight() == height) {
+            return;
+        }
+        lp.width = width;
+        lp.height = height;
+        view.requestLayout();
+        view.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+        view.layout(view.getLeft(), view.getTop(), view.getLeft() + width, view.getTop() + height);
+    }
+
+    /** Draws the gift of the current wallpaper into its own bounds. */
+    private final class GiftView extends View {
+        GiftView(Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (!(backgroundDrawable instanceof MotionBackgroundDrawable) || backgroundView == null) {
+                return;
+            }
+            ((MotionBackgroundDrawable) backgroundDrawable).drawGift(canvas, getWidth(), getHeight());
+        }
+    }
+
+    public void onUpdateBackgroundDrawable(Drawable drawable) {
+
+    }
+
 
     public void setBackgroundImage(Drawable bitmap, boolean motion) {
         if (backgroundDrawable == bitmap) {
             return;
         }
+        if (backgroundView == null) {
+            addView(backgroundView = new BackgroundView(getContext()), 0, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            addView(giftContainer = new GiftContainer(getContext()), 1, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.LEFT));
+            addView(snowflakesView = new BackgroundSnowflakesView(getContext()), 2, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            giftView = giftContainer.gift;
+            checkLayerType();
+        }
+        if (backgroundDrawable instanceof MotionBackgroundDrawable) {
+            ((MotionBackgroundDrawable) backgroundDrawable).setOnStaticChangedListener(null);
+            ((MotionBackgroundDrawable) backgroundDrawable).setGiftView(null);
+        }
         if (bitmap instanceof MotionBackgroundDrawable) {
             MotionBackgroundDrawable motionBackgroundDrawable = (MotionBackgroundDrawable) bitmap;
             motionBackgroundDrawable.setParentView(backgroundView);
+            motionBackgroundDrawable.setOnStaticChangedListener(staticChangedListener);
+            motionBackgroundDrawable.setGiftView(giftView);
         }
         if (attached && backgroundDrawable instanceof ChatBackgroundDrawable) {
-            ((ChatBackgroundDrawable) backgroundDrawable).onDetachedFromWindow();
+            ((ChatBackgroundDrawable) backgroundDrawable).onDetachedFromWindow(backgroundView);
         }
         backgroundDrawable = bitmap;
         if (attached && backgroundDrawable instanceof ChatBackgroundDrawable) {
-            ((ChatBackgroundDrawable) backgroundDrawable).onAttachedToWindow();
+            ((ChatBackgroundDrawable) backgroundDrawable).onAttachedToWindow(backgroundView);
         }
+        if (attached && backgroundDrawable instanceof MotionBackgroundDrawable) {
+            ((MotionBackgroundDrawable) backgroundDrawable).onDetachedFromWindow();
+        }
+        if (attached && backgroundDrawable instanceof MotionBackgroundDrawable) {
+            ((MotionBackgroundDrawable) backgroundDrawable).onAttachedToWindow();
+        }
+        onUpdateBackgroundDrawable(backgroundDrawable);
         checkMotion();
         backgroundView.invalidate();
         checkLayerType();
@@ -338,7 +514,9 @@ public class SizeNotifierFrameLayout extends FrameLayout {
                     translationX = offsetX;
                     translationY = offsetY;
                     bgAngle = angle;
-                    backgroundView.invalidate();
+                    if (backgroundView != null) {
+                        backgroundView.invalidate();
+                    }
                 });
                 if (getMeasuredWidth() != 0 && getMeasuredHeight() != 0) {
                     parallaxScale = parallaxEffect.getScale(getMeasuredWidth(), getMeasuredHeight());
@@ -354,14 +532,28 @@ public class SizeNotifierFrameLayout extends FrameLayout {
             translationX = 0;
             translationY = 0;
         }
+        AndroidUtilities.runOnUIThread(staticChangedListener);
     }
 
+    private final Runnable staticChangedListener = this::checkLayerType;
+
+    /**
+     * A static wallpaper drawn in two passes is kept in a hardware layer: the passes run once, every frame of
+     * the window then draws the layer. Not while the wallpaper animates, moves with the parallax, cross-fades
+     * between themes or the holiday effect draws over it. An animated gift is drawn by its own view, over the layer.
+     */
     private void checkLayerType() {
-//        if (parallaxEffect == null && backgroundDrawable instanceof MotionBackgroundDrawable && SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_HIGH) {
-//            backgroundView.setLayerType(LAYER_TYPE_HARDWARE, null);
-//        } else {
-//            backgroundView.setLayerType(LAYER_TYPE_NONE, null);
-//        }
+        if (backgroundView == null) {
+            return;
+        }
+        final boolean cache = backgroundDrawable instanceof MotionBackgroundDrawable
+            && ((MotionBackgroundDrawable) backgroundDrawable).isStatic()
+            && parallaxEffect == null
+            && oldBackgroundDrawable == null;
+        final int type = cache ? LAYER_TYPE_HARDWARE : LAYER_TYPE_NONE;
+        if (backgroundView.getLayerType() != type) {
+            backgroundView.setLayerType(type, null);
+        }
     }
 
     public Drawable getBackgroundImage() {
@@ -371,6 +563,13 @@ public class SizeNotifierFrameLayout extends FrameLayout {
     public void setDelegate(SizeNotifierFrameLayoutDelegate delegate) {
         this.delegate = delegate;
     }
+    public void addDelegate(SizeNotifierFrameLayoutDelegate delegate) {
+        this.delegates.add(delegate);
+    }
+    public void removeDelegate(SizeNotifierFrameLayoutDelegate delegate) {
+        this.delegates.remove(delegate);
+    }
+
 
     public void setOccupyStatusBar(boolean value) {
         occupyStatusBar = value;
@@ -414,12 +613,15 @@ public class SizeNotifierFrameLayout extends FrameLayout {
         if (parallaxEffect != null) {
             parallaxScale = parallaxEffect.getScale(getMeasuredWidth(), getMeasuredHeight());
         }
-        if (delegate != null) {
+        if (delegate != null || !delegates.isEmpty()) {
             keyboardHeight = measureKeyboardHeight();
             final boolean isWidthGreater = AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y;
             post(() -> {
                 if (delegate != null) {
                     delegate.onSizeChanged(keyboardHeight, isWidthGreater);
+                }
+                for (int i = 0; i < delegates.size(); ++i) {
+                    delegates.get(i).onSizeChanged(keyboardHeight, isWidthGreater);
                 }
             });
         }
@@ -428,44 +630,59 @@ public class SizeNotifierFrameLayout extends FrameLayout {
     public void setBottomClip(int value) {
         if (value != bottomClip) {
             bottomClip = value;
-            backgroundView.invalidate();
+            if (backgroundView != null) {
+                backgroundView.invalidate();
+            }
         }
     }
 
     public void setBackgroundTranslation(int translation) {
         if (translation != backgroundTranslationY) {
             backgroundTranslationY = translation;
-            backgroundView.invalidate();
+            if (backgroundView != null) {
+                backgroundView.invalidate();
+            }
         }
     }
 
     public int getBackgroundTranslationY() {
         if (backgroundDrawable instanceof MotionBackgroundDrawable) {
-            if (animationInProgress) {
-                return (int) emojiOffset;
-            } else if (emojiHeight != 0) {
-                return emojiHeight;
-            }
+            return backgroundTranslationY;
+        } else if (backgroundDrawable instanceof ChatBackgroundDrawable) {
             return backgroundTranslationY;
         }
         return 0;
     }
 
+    /**
+     * Where this layout lays the wallpaper's gradient over an area of a size, the motion offset left out: service
+     * elements fill from the same place. A pattern's place starts at the left edge, as onDraw draws it.
+     */
+    public static GlassSourceBitmap.Placement servicePlacement(@NonNull MotionBackgroundDrawable drawable) {
+        return new GlassSourceBitmap.Placement() {
+            @Override
+            public void getMatrix(int bitmapWidth, int bitmapHeight, float width, float height, @NonNull Matrix out) {
+                if (drawable.hasPattern()) {
+                    final float patternWidth = drawable.getIntrinsicWidth(), patternHeight = drawable.getIntrinsicHeight();
+                    final float scale = Math.max(width / patternWidth, height / patternHeight);
+                    final float top = (height - patternHeight * scale) / 2;
+                    drawable.getGradientMatrix(bitmapWidth, bitmapHeight, 0, top, patternWidth * scale, top + patternHeight * scale, out);
+                } else {
+                    drawable.getGradientMatrix(bitmapWidth, bitmapHeight, 0, 0, width, height, out);
+                }
+            }
+
+            @Override
+            public long getGenerationId() {
+                return drawable.getPatternGeneration();
+            }
+        };
+    }
+
     public int getBackgroundSizeY() {
         int offset = 0;
-        if (backgroundDrawable instanceof MotionBackgroundDrawable) {
-            MotionBackgroundDrawable motionBackgroundDrawable = (MotionBackgroundDrawable) backgroundDrawable;
-            if (!motionBackgroundDrawable.hasPattern()) {
-                if (animationInProgress) {
-                    offset = (int) emojiOffset;
-                } else if (emojiHeight != 0) {
-                    offset = emojiHeight;
-                } else {
-                    offset = backgroundTranslationY;
-                }
-            } else {
-                offset = backgroundTranslationY != 0 ? 0 : -keyboardHeight;
-            }
+        if (backgroundDrawable instanceof ChatBackgroundDrawable) {
+            offset = backgroundTranslationY;
         }
         return getMeasuredHeight() - offset;
     }
@@ -477,7 +694,9 @@ public class SizeNotifierFrameLayout extends FrameLayout {
     public void setEmojiKeyboardHeight(int height) {
         if (emojiHeight != height) {
             emojiHeight = height;
-            backgroundView.invalidate();
+            if (backgroundView != null) {
+                backgroundView.invalidate();
+            }
         }
     }
 
@@ -485,20 +704,107 @@ public class SizeNotifierFrameLayout extends FrameLayout {
         if (emojiOffset != offset || animationInProgress != animInProgress) {
             emojiOffset = offset;
             animationInProgress = animInProgress;
-            backgroundView.invalidate();
+            if (backgroundView != null) {
+                backgroundView.invalidate();
+            }
         }
     }
 
-    private void checkSnowflake(Canvas canvas) {
-        if (Theme.canStartHolidayAnimation() && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BACKGROUND)) {
-            if (snowflakesEffect == null) {
-                snowflakesEffect = new SnowflakesEffect(1);
-            }
-            snowflakesEffect.onDraw(backgroundView, canvas);
+    @Override
+    public void addView(View child, int index, ViewGroup.LayoutParams params) {
+        if (snowflakesView != null && child != snowflakesView && index > 0) {
+            index = Math.max(index, indexOfChild(snowflakesView) + 1);
         }
+        super.addView(child, index, params);
+    }
+
+    private class BackgroundSnowflakesView extends SnowflakesView {
+        BackgroundSnowflakesView(Context context) {
+            super(context, 1);
+        }
+
+        @Override
+        protected boolean shouldDraw() {
+            return backgroundDrawable != null && !skipBackgroundDrawing;
+        }
+
+        @Override
+        protected int getForcedColor() {
+            return getSnowflakesColor();
+        }
+
+        @Override
+        protected void onDraw(@NonNull Canvas canvas) {
+            final int top = (isActionBarVisible() ? ActionBar.getCurrentActionBarHeight() : 0) + (isStatusBarVisible() && occupyStatusBar ? AndroidUtilities.statusBarHeight : 0);
+            canvas.save();
+            canvas.clipRect(0, top, getMeasuredWidth(), getMeasuredHeight() - bottomClip);
+            super.onDraw(canvas);
+            canvas.restore();
+        }
+    }
+
+    private Drawable snowflakesColorDrawable;
+    private int snowflakesColorAverage;
+
+    private int getSnowflakesColor() {
+        Drawable drawable = backgroundDrawable;
+        if (drawable instanceof ChatBackgroundDrawable) {
+            drawable = ((ChatBackgroundDrawable) drawable).getDrawable(true);
+        }
+        final int average;
+        if (drawable instanceof MotionBackgroundDrawable) {
+            final MotionBackgroundDrawable motion = (MotionBackgroundDrawable) drawable;
+            if (motion.getIntensity() < 0) {
+                return 0xFFFFFFFF;
+            }
+            final int[] colors = motion.getColors();
+            int color = colors[0];
+            for (int i = 1; i < colors.length; i++) {
+                if (colors[i] != 0) {
+                    color = AndroidUtilities.getAverageColor(color, colors[i]);
+                }
+            }
+            average = color;
+        } else if (drawable == null) {
+            return 0xFFFFFFFF;
+        } else {
+            if (drawable != snowflakesColorDrawable) {
+                snowflakesColorDrawable = drawable;
+                snowflakesColorAverage = calcSnowflakesAverageColor(drawable);
+            }
+            average = snowflakesColorAverage;
+        }
+        if (Color.alpha(average) == 0 || AndroidUtilities.computePerceivedBrightness(average) < 0.85f) {
+            return 0xFFFFFFFF;
+        }
+        final double[] hsv = AndroidUtilities.rgbToHsv(Color.red(average), Color.green(average), Color.blue(average));
+        final int[] rgb = AndroidUtilities.hsvToRgb(hsv[0], Math.min(1.0, hsv[1] + 0.05 + 0.1 * (1.0 - hsv[1])), hsv[2] * 0.7);
+        return Color.rgb(rgb[0], rgb[1], rgb[2]);
+    }
+
+    private static int calcSnowflakesAverageColor(Drawable drawable) {
+        if (drawable instanceof BitmapDrawable) {
+            return AndroidUtilities.calcBitmapColor(((BitmapDrawable) drawable).getBitmap());
+        } else if (drawable instanceof ColorDrawable) {
+            return ((ColorDrawable) drawable).getColor();
+        } else if (drawable instanceof BackgroundGradientDrawable) {
+            final int[] colors = ((BackgroundGradientDrawable) drawable).getColorsList();
+            if (colors != null && colors.length > 0) {
+                return colors.length > 1 ? AndroidUtilities.getAverageColor(colors[0], colors[1]) : colors[0];
+            }
+        }
+        return 0;
+    }
+
+    protected boolean useRootView() {
+        return true;
     }
 
     protected boolean isActionBarVisible() {
+        return true;
+    }
+
+    protected boolean isStatusBarVisible() {
         return true;
     }
 
@@ -509,7 +815,9 @@ public class SizeNotifierFrameLayout extends FrameLayout {
     public void setSkipBackgroundDrawing(boolean skipBackgroundDrawing) {
         if (this.skipBackgroundDrawing != skipBackgroundDrawing) {
             this.skipBackgroundDrawing = skipBackgroundDrawing;
-            backgroundView.invalidate();
+            if (backgroundView != null) {
+                backgroundView.invalidate();
+            }
         }
     }
 
@@ -526,236 +834,27 @@ public class SizeNotifierFrameLayout extends FrameLayout {
         return who == getBackgroundImage() || super.verifyDrawable(who);
     }
 
-    final BlurBackgroundTask blurBackgroundTask = new BlurBackgroundTask();
-
-    public void startBlur() {
-        if (!blurIsRunning || blurGeneratingTuskIsRunning || !invalidateBlur || !SharedConfig.chatBlurEnabled()) {
-            return;
-        }
-
-        int blurAlpha = Color.alpha(Theme.getColor(Theme.key_chat_BlurAlpha));
-        if (blurAlpha == 255) {
-            return;
-        }
-        int lastW = getMeasuredWidth();
-        int lastH = ActionBar.getCurrentActionBarHeight() + AndroidUtilities.statusBarHeight + AndroidUtilities.dp(100);
-        if (lastW == 0 || lastH == 0) {
-            return;
-        }
-// TODO uncomment for support saturation in blur
-//        if (this.saturation != BlurSettingsBottomSheet.saturation) {
-//            this.saturation = BlurSettingsBottomSheet.saturation;
-//            ColorMatrix colorMatrix = new ColorMatrix();
-//            colorMatrix.setSaturation(saturation * 5);
-//            blurPaintTop.setColorFilter(new ColorMatrixColorFilter(colorMatrix));
-//            blurPaintTop2.setColorFilter(new ColorMatrixColorFilter(colorMatrix));
-//            blurPaintBottom.setColorFilter(new ColorMatrixColorFilter(colorMatrix));
-//            blurPaintBottom2.setColorFilter(new ColorMatrixColorFilter(colorMatrix));
-//        }
-
-        invalidateBlur = false;
-        blurGeneratingTuskIsRunning = true;
-
-        int bitmapH = (int) (lastH / DOWN_SCALE) + TOP_CLIP_OFFSET;
-        int bitmapW = (int) (lastW / DOWN_SCALE);
-
-        long time = System.currentTimeMillis();
-        BlurBitmap bitmap = null;
-        if (unusedBitmaps.size() > 0) {
-            bitmap = unusedBitmaps.remove(unusedBitmaps.size() - 1);
-        }
-
-        if (bitmap == null) {
-            bitmap = new BlurBitmap();
-            bitmap.topBitmap = Bitmap.createBitmap(bitmapW, bitmapH, Bitmap.Config.ARGB_8888);
-            bitmap.topCanvas = new Canvas(bitmap.topBitmap);
-
-            if (needBlurBottom) {
-                bitmap.bottomBitmap = Bitmap.createBitmap(bitmapW, bitmapH, Bitmap.Config.ARGB_8888);
-                bitmap.bottomCanvas = new Canvas(bitmap.bottomBitmap);
-            }
-        } else {
-            bitmap.topBitmap.eraseColor(Color.TRANSPARENT);
-            if (bitmap.bottomBitmap != null) {
-                bitmap.bottomBitmap.eraseColor(Color.TRANSPARENT);
-            }
-        }
-
-        BlurBitmap finalBitmap = bitmap;
-
-        float sX = (float) finalBitmap.topBitmap.getWidth() / (float) lastW;
-        float sY = (float) (finalBitmap.topBitmap.getHeight() - TOP_CLIP_OFFSET) / (float) lastH;
-        finalBitmap.topCanvas.save();
-        finalBitmap.pixelFixOffset = getScrollOffset() % (int) (DOWN_SCALE * 2);
-
-        finalBitmap.topCanvas.clipRect(1, 10 * sY, finalBitmap.topBitmap.getWidth(), finalBitmap.topBitmap.getHeight() - 1);
-        finalBitmap.topCanvas.scale(sX, sY);
-        finalBitmap.topCanvas.translate(0, 10 * sY + finalBitmap.pixelFixOffset);
-
-        finalBitmap.topScaleX = 1f / sX;
-        finalBitmap.topScaleY = 1f / sY;
-
-        drawList(finalBitmap.topCanvas, true);
-        finalBitmap.topCanvas.restore();
-
-        if (needBlurBottom) {
-            sX = (float) finalBitmap.bottomBitmap.getWidth() / (float) lastW;
-            sY = (float) (finalBitmap.bottomBitmap.getHeight() - TOP_CLIP_OFFSET) / (float) lastH;
-            finalBitmap.needBlurBottom = true;
-            finalBitmap.bottomOffset = getBottomOffset() - lastH;
-            finalBitmap.drawnLisetTranslationY = getBottomOffset();
-            finalBitmap.bottomCanvas.save();
-            finalBitmap.bottomCanvas.clipRect(1, 10 * sY, finalBitmap.bottomBitmap.getWidth(), finalBitmap.bottomBitmap.getHeight() - 1);
-            finalBitmap.bottomCanvas.scale(sX, sY);
-            finalBitmap.bottomCanvas.translate(0, 10 * sY - finalBitmap.bottomOffset + finalBitmap.pixelFixOffset);
-            finalBitmap.bottomScaleX = 1f / sX;
-            finalBitmap.bottomScaleY = 1f / sY;
-
-            drawList(finalBitmap.bottomCanvas, false);
-            finalBitmap.bottomCanvas.restore();
-        } else {
-            finalBitmap.needBlurBottom = false;
-        }
-
-
-        times2 += System.currentTimeMillis() - time;
-        count2++;
-        if (count2 >= 20) {
-            count2 = 0;
-            times2 = 0;
-        }
-
-        if (blurQueue == null) {
-            blurQueue = new DispatchQueue("BlurQueue");
-        }
-        blurBackgroundTask.radius = (int) ((int) (Math.max(6, Math.max(lastH, lastW) / 180) * 2.5f) * BlurSettingsBottomSheet.blurRadius);
-        blurBackgroundTask.finalBitmap = finalBitmap;
-        blurQueue.postRunnable(blurBackgroundTask);
-    }
-
-    private class BlurBackgroundTask implements Runnable {
-
-        int radius;
-        BlurBitmap finalBitmap;
-
-        @Override
-        public void run() {
-            long time = System.currentTimeMillis();
-
-            Utilities.stackBlurBitmap(finalBitmap.topBitmap, radius);
-            if (finalBitmap.needBlurBottom && finalBitmap.bottomBitmap != null) {
-                Utilities.stackBlurBitmap(finalBitmap.bottomBitmap, radius);
-            }
-            times += System.currentTimeMillis() - time;
-            count++;
-            if (count > 1000) {
-                FileLog.d("chat blur generating average time" + (times / (float) count));
-                count = 0;
-                times = 0;
-            }
-
-            AndroidUtilities.runOnUIThread(() -> {
-                if (!blurIsRunning) {
-                    if (finalBitmap != null) {
-                        finalBitmap.recycle();
-                    }
-                    blurGeneratingTuskIsRunning = false;
-                    return;
-                }
-                prevBitmap = currentBitmap;
-                BlurBitmap oldBitmap = currentBitmap;
-                blurPaintTop2.setShader(blurPaintTop.getShader());
-                blurPaintBottom2.setShader(blurPaintBottom.getShader());
-
-                BitmapShader bitmapShader = new BitmapShader(finalBitmap.topBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                blurPaintTop.setShader(bitmapShader);
-
-                if (finalBitmap.needBlurBottom && finalBitmap.bottomBitmap != null) {
-                    bitmapShader = new BitmapShader(finalBitmap.bottomBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                    blurPaintBottom.setShader(bitmapShader);
-                }
-
-                if (blurCrossfade != null) {
-                    blurCrossfade.cancel();
-                }
-                blurCrossfadeProgress = 0;
-                blurCrossfade = ValueAnimator.ofFloat(0, 1f);
-                blurCrossfade.addUpdateListener(valueAnimator -> {
-                    blurCrossfadeProgress = (float) valueAnimator.getAnimatedValue();
-                    invalidateBlurredViews();
-                });
-                blurCrossfade.addListener(new AnimatorListenerAdapter() {
-                    @Override
-                    public void onAnimationEnd(Animator animation) {
-                        blurCrossfadeProgress = 1f;
-                        unusedBitmaps.add(oldBitmap);
-                        blurPaintTop2.setShader(null);
-                        blurPaintBottom2.setShader(null);
-                        invalidateBlurredViews();
-                        super.onAnimationEnd(animation);
-                    }
-                });
-                blurCrossfade.setDuration(50);
-                blurCrossfade.start();
-                invalidateBlurredViews();
-                currentBitmap = finalBitmap;
-
-                AndroidUtilities.runOnUIThread(() -> {
-                    blurGeneratingTuskIsRunning = false;
-                    startBlur();
-                }, 16);
-            });
-        }
-    }
-
-    public void invalidateBlurredViews() {
-        for (int i = 0; i < blurBehindViews.size(); i++) {
-            blurBehindViews.get(i).invalidate();
-        }
-    }
-
-    protected float getBottomOffset() {
-        return getMeasuredHeight();
-    }
-
-    protected float getListTranslationY() {
-        return 0f;
-    }
-
-    protected Theme.ResourcesProvider getResourceProvider() {
-        return null;
-    }
-
-    protected void drawList(Canvas blurCanvas, boolean top) {
-
-
-    }
-
-    protected int getScrollOffset() {
-        return 0;
-    }
-
-    @Override
-    protected void dispatchDraw(Canvas canvas) {
-        if (blurIsRunning) {
-            startBlur();
-        }
-        super.dispatchDraw(canvas);
-    }
-
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         attached = true;
-        if (needBlur && !blurIsRunning) {
-            blurIsRunning = true;
-            invalidateBlur = true;
+        if (backgroundDrawable instanceof MotionBackgroundDrawable) {
+            MotionBackgroundDrawable motion = (MotionBackgroundDrawable) backgroundDrawable;
+            motion.setOnStaticChangedListener(staticChangedListener);
+            motion.setGiftView(giftView);
+            checkLayerType();
         }
         if (backgroundDrawable instanceof ChatBackgroundDrawable) {
-            ((ChatBackgroundDrawable) backgroundDrawable).onAttachedToWindow();
+            ((ChatBackgroundDrawable) backgroundDrawable).onAttachedToWindow(backgroundView);
+        }
+        if (backgroundDrawable instanceof MotionBackgroundDrawable) {
+            ((MotionBackgroundDrawable) backgroundDrawable).onAttachedToWindow();
         }
         if (oldBackgroundDrawable instanceof ChatBackgroundDrawable) {
-            ((ChatBackgroundDrawable) oldBackgroundDrawable).onAttachedToWindow();
+            ((ChatBackgroundDrawable) oldBackgroundDrawable).onAttachedToWindow(backgroundView);
+        }
+        if (oldBackgroundDrawable instanceof MotionBackgroundDrawable) {
+            ((MotionBackgroundDrawable) oldBackgroundDrawable).onAttachedToWindow();
         }
     }
 
@@ -763,146 +862,30 @@ public class SizeNotifierFrameLayout extends FrameLayout {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         attached = false;
-        blurPaintTop.setShader(null);
-        blurPaintTop2.setShader(null);
-        blurPaintBottom.setShader(null);
-        blurPaintBottom2.setShader(null);
-        if (blurCrossfade != null) {
-            blurCrossfade.cancel();
+        if (backgroundDrawable instanceof MotionBackgroundDrawable) {
+            MotionBackgroundDrawable motion = (MotionBackgroundDrawable) backgroundDrawable;
+            motion.setOnStaticChangedListener(null);
+            motion.clearGiftView(giftView);
         }
-        if (currentBitmap != null) {
-            currentBitmap.recycle();
-            currentBitmap = null;
+        if (oldBackgroundDrawable instanceof MotionBackgroundDrawable) {
+            ((MotionBackgroundDrawable) oldBackgroundDrawable).clearGiftView(giftView);
         }
-        for (int i = 0; i < unusedBitmaps.size(); i++) {
-            if (unusedBitmaps.get(i) != null) {
-                unusedBitmaps.get(i).recycle();
-            }
-        }
-        unusedBitmaps.clear();
-        blurIsRunning = false;
-
         if (backgroundDrawable instanceof ChatBackgroundDrawable) {
-            ((ChatBackgroundDrawable) backgroundDrawable).onDetachedFromWindow();
+            ((ChatBackgroundDrawable) backgroundDrawable).onDetachedFromWindow(backgroundView);
         }
         if (oldBackgroundDrawable instanceof ChatBackgroundDrawable) {
-            ((ChatBackgroundDrawable) oldBackgroundDrawable).onDetachedFromWindow();
+            ((ChatBackgroundDrawable) oldBackgroundDrawable).onDetachedFromWindow(backgroundView);
+        }
+        if (backgroundDrawable instanceof MotionBackgroundDrawable) {
+            ((MotionBackgroundDrawable) backgroundDrawable).onDetachedFromWindow();
+        }
+        if (oldBackgroundDrawable instanceof MotionBackgroundDrawable) {
+            ((MotionBackgroundDrawable) oldBackgroundDrawable).onDetachedFromWindow();
         }
     }
 
-    public boolean blurWasDrawn() {
-        return SharedConfig.chatBlurEnabled() && currentBitmap != null;
+    @Override
+    public void updateColors() {
+
     }
-
-    public void drawBlurRect(Canvas canvas, float y, Rect rectTmp, Paint blurScrimPaint, boolean top) {
-        int blurAlpha = Color.alpha(Theme.getColor(Theme.key_chat_BlurAlpha));
-        if (currentBitmap == null || !SharedConfig.chatBlurEnabled()) {
-            canvas.drawRect(rectTmp, blurScrimPaint);
-            return;
-        }
-        updateBlurShaderPosition(y, top);
-        blurScrimPaint.setAlpha(255);
-        if (blurCrossfadeProgress != 1f && selectedBlurPaint2.getShader() != null) {
-            canvas.drawRect(rectTmp, blurScrimPaint);
-            canvas.drawRect(rectTmp, selectedBlurPaint2);
-            canvas.saveLayerAlpha(rectTmp.left, rectTmp.top, rectTmp.right, rectTmp.bottom, (int) (blurCrossfadeProgress * 255), Canvas.ALL_SAVE_FLAG);
-            canvas.drawRect(rectTmp, blurScrimPaint);
-            canvas.drawRect(rectTmp, selectedBlurPaint);
-            canvas.restore();
-        } else {
-            canvas.drawRect(rectTmp, blurScrimPaint);
-            canvas.drawRect(rectTmp, selectedBlurPaint);
-        }
-
-        blurScrimPaint.setAlpha(blurAlpha);
-        canvas.drawRect(rectTmp, blurScrimPaint);
-    }
-
-    public void drawBlurCircle(Canvas canvas, float viewY, float cx, float cy, float radius, Paint blurScrimPaint, boolean top) {
-        int blurAlpha = Color.alpha(Theme.getColor(Theme.key_chat_BlurAlpha));
-        if (currentBitmap == null || !SharedConfig.chatBlurEnabled()) {
-            canvas.drawCircle(cx, cy, radius, blurScrimPaint);
-            return;
-        }
-        updateBlurShaderPosition(viewY, top);
-        blurScrimPaint.setAlpha(255);
-        if (blurCrossfadeProgress != 1f && selectedBlurPaint2.getShader() != null) {
-            canvas.drawCircle(cx, cy, radius, blurScrimPaint);
-            canvas.drawCircle(cx, cy, radius, selectedBlurPaint2);
-            canvas.saveLayerAlpha(cx - radius, cy - radius, cx + radius, cy + radius, (int) (blurCrossfadeProgress * 255), Canvas.ALL_SAVE_FLAG);
-            canvas.drawCircle(cx, cy, radius, blurScrimPaint);
-            canvas.drawCircle(cx, cy, radius, selectedBlurPaint);
-            canvas.restore();
-        } else {
-            canvas.drawCircle(cx, cy, radius, blurScrimPaint);
-            canvas.drawCircle(cx, cy, radius, selectedBlurPaint);
-        }
-
-        blurScrimPaint.setAlpha(blurAlpha);
-        canvas.drawCircle(cx, cy, radius, blurScrimPaint);
-    }
-
-    private void updateBlurShaderPosition(float viewY, boolean top) {
-        selectedBlurPaint = top ? blurPaintTop : blurPaintBottom;
-        selectedBlurPaint2 = top ? blurPaintTop2 : blurPaintBottom2;
-
-        if (top) {
-            viewY += getTranslationY();
-        }
-
-        if (selectedBlurPaint.getShader() != null) {
-            matrix.reset();
-            matrix2.reset();
-            if (!top) {
-                float y1 = -viewY + currentBitmap.bottomOffset - currentBitmap.pixelFixOffset - TOP_CLIP_OFFSET - (currentBitmap.drawnLisetTranslationY - (getBottomOffset() + getListTranslationY()));
-                matrix.setTranslate(0, y1);
-                matrix.preScale(currentBitmap.bottomScaleX, currentBitmap.bottomScaleY);
-
-                if (prevBitmap != null) {
-                    y1 = -viewY + prevBitmap.bottomOffset - prevBitmap.pixelFixOffset - TOP_CLIP_OFFSET - (prevBitmap.drawnLisetTranslationY - (getBottomOffset() + getListTranslationY()));
-                    matrix2.setTranslate(0, y1);
-                    matrix2.preScale(prevBitmap.bottomScaleX, prevBitmap.bottomScaleY);
-                }
-            } else {
-                matrix.setTranslate(0, -viewY - currentBitmap.pixelFixOffset - TOP_CLIP_OFFSET);
-                matrix.preScale(currentBitmap.topScaleX, currentBitmap.topScaleY);
-
-                if (prevBitmap != null) {
-                    matrix2.setTranslate(0, -viewY - prevBitmap.pixelFixOffset - TOP_CLIP_OFFSET);
-                    matrix2.preScale(prevBitmap.topScaleX, prevBitmap.topScaleY);
-                }
-            }
-
-            selectedBlurPaint.getShader().setLocalMatrix(matrix);
-            if (selectedBlurPaint2.getShader() != null) {
-                selectedBlurPaint2.getShader().setLocalMatrix(matrix);
-            }
-        }
-    }
-
-    protected float getBottomTranslation() {
-        return 0;
-    }
-
-    private static class BlurBitmap {
-        public boolean needBlurBottom;
-        int pixelFixOffset;
-        Canvas topCanvas;
-        Bitmap topBitmap;
-        float topScaleX, topScaleY;
-        float bottomScaleX, bottomScaleY;
-        float bottomOffset;
-        float drawnLisetTranslationY;
-
-        Canvas bottomCanvas;
-        Bitmap bottomBitmap;
-
-        public void recycle() {
-            topBitmap.recycle();
-            if (bottomBitmap != null) {
-                bottomBitmap.recycle();
-            }
-        }
-    }
-
 }

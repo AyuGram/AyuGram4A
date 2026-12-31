@@ -8,15 +8,18 @@
 
 package org.telegram.ui.Adapters;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.LocaleController.getString;
+
 import android.content.Context;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
+import androidx.annotation.NonNull;
 import androidx.collection.LongSparseArray;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -28,11 +31,14 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DividerCell;
 import org.telegram.ui.Cells.GraySectionCell;
+import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Cells.InviteUserCell;
 import org.telegram.ui.Cells.LetterSectionCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCell;
@@ -45,32 +51,59 @@ import org.telegram.ui.Components.RecyclerListView;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Objects;
 
 public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
-    private int currentAccount = UserConfig.selectedAccount;
-    private Context mContext;
-    private int onlyUsers;
-    private boolean needPhonebook;
-    private LongSparseArray<TLRPC.User> ignoreUsers;
-    private LongSparseArray<?> checkedMap;
-    private ArrayList<TLRPC.TL_contact> onlineContacts;
-    private boolean scrolling;
-    private boolean isAdmin;
+    public boolean includeSearch;
+    private final int currentAccount = UserConfig.selectedAccount;
+    private final Context mContext;
+    private final int onlyUsers;
+    private final boolean needPhonebook;
+    private final LongSparseArray<TLGen_User> ignoreUsers;
+    private final LongSparseArray<TLGen_User> selectedContacts;
+    private ArrayList<TLGen_Contact> onlineContacts;
+    private final boolean isAdmin;
     private int sortType;
-    private boolean isChannel;
+    private final boolean isChannel;
     private boolean disableSections;
-    private boolean hasGps;
     private boolean isEmpty;
+    private boolean hasPhonebook;
+    public boolean isEmptyWithMainTabs;
 
-    public ContactsAdapter(Context context, int onlyUsersType, boolean showPhoneBook, LongSparseArray<TLRPC.User> usersToIgnore, int flags, boolean gps) {
+    BaseFragment fragment;
+
+    public ContactsAdapter(Context context, BaseFragment fragment, int onlyUsersType, boolean showPhoneBook, LongSparseArray<TLGen_User> usersToIgnore, LongSparseArray<TLGen_User> selectedContacts, int flags) {
         mContext = context;
         onlyUsers = onlyUsersType;
         needPhonebook = showPhoneBook;
         ignoreUsers = usersToIgnore;
+        this.selectedContacts = selectedContacts;
         isAdmin = flags != 0;
         isChannel = flags == 2;
-        hasGps = gps;
+        this.fragment = fragment;
+    }
+
+    private float sectionLettersProgress = 1f;
+    private float sectionLetterTextSize;
+
+    /** Appearance of the section letters, animated by the screen when the sorting changes. */
+    public void setSectionLettersProgress(float progress) {
+        sectionLettersProgress = progress;
+        // header views are cached by the list and drawn without rebinding
+        for (int i = 0; i < letterCells.size(); i++) {
+            letterCells.get(i).setLetterProgress(progress);
+        }
+    }
+
+    private final ArrayList<LetterSectionCell> letterCells = new ArrayList<>();
+
+    public void setSectionLetterTextSize(float sizeDp) {
+        sectionLetterTextSize = sizeDp;
+    }
+
+    public int getSortType() {
+        return sortType;
     }
 
     public void setDisableSections(boolean value) {
@@ -100,6 +133,10 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
         }
     }
 
+    public boolean isEmpty() {
+        return isEmpty;
+    }
+
     public void sortOnlineContacts() {
         if (onlineContacts == null) {
             return;
@@ -108,8 +145,8 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
             int currentTime = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
             MessagesController messagesController = MessagesController.getInstance(currentAccount);
             Collections.sort(onlineContacts, (o1, o2) -> {
-                TLRPC.User user1 = messagesController.getUser(o2.user_id);
-                TLRPC.User user2 = messagesController.getUser(o1.user_id);
+                TLGen_User user1 = messagesController.getUser(o2.user_id);
+                TLGen_User user2 = messagesController.getUser(o1.user_id);
                 int status1 = 0;
                 int status2 = 0;
                 if (user1 != null) {
@@ -153,21 +190,24 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
         }
     }
 
-    public void setCheckedMap(LongSparseArray<?> map) {
-        checkedMap = map;
-    }
-
-    public void setIsScrolling(boolean value) {
-        scrolling = value;
-    }
-
     public Object getItem(int section, int position) {
-        HashMap<String, ArrayList<TLRPC.TL_contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
+        if (isEmptyWithMainTabs && section == 1 && position > 1) {
+            final int index = position - 2;
+            if (index < ContactsController.getInstance(currentAccount).phoneBookContacts.size()) {
+                return ContactsController.getInstance(currentAccount).phoneBookContacts.get(index);
+            }
+        }
+
+        if (getItemViewType(section, position) == 2) {
+            return "Header";
+        }
+
+        HashMap<String, ArrayList<TLGen_Contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
         ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
 
         if (onlyUsers != 0 && !isAdmin) {
             if (section < sortedUsersSectionsArray.size()) {
-                ArrayList<TLRPC.TL_contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section));
+                ArrayList<TLGen_Contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section));
                 if (position < arr.size()) {
                     return MessagesController.getInstance(currentAccount).getUser(arr.get(position).user_id);
                 }
@@ -186,7 +226,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                     }
                 } else {
                     if (section - 1 < sortedUsersSectionsArray.size()) {
-                        ArrayList<TLRPC.TL_contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section - 1));
+                        ArrayList<TLGen_Contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section - 1));
                         if (position < arr.size()) {
                             return MessagesController.getInstance(currentAccount).getUser(arr.get(position).user_id);
                         }
@@ -201,25 +241,36 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
         return null;
     }
 
+
+    public int getHash(int section, int position) {
+        int sectionIndex = section;
+        Object item = getItem(section, position);
+        return Objects.hash(sectionIndex * -49612, item);
+    }
+
     @Override
     public boolean isEnabled(RecyclerView.ViewHolder holder, int section, int row) {
-        HashMap<String, ArrayList<TLRPC.TL_contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
+        if (isEmptyWithMainTabs) {
+            return section == 1 && row > 1;
+        }
+
+        HashMap<String, ArrayList<TLGen_Contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
         ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
 
         if (onlyUsers != 0 && !isAdmin) {
             if (isEmpty) {
                 return false;
             }
-            ArrayList<TLRPC.TL_contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section));
+            ArrayList<TLGen_Contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section));
             return row < arr.size();
         } else {
             if (section == 0) {
                 if (isAdmin) {
-                    return row != 1;
+                    return row < 1;
                 } else if (needPhonebook) {
-                    return hasGps && row != 2 || !hasGps && row != 1;
+                    return row < 2;
                 } else {
-                    return row != 3;
+                    return row < 3;
                 }
             } else {
                 if (isEmpty) {
@@ -231,7 +282,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                     }
                 } else {
                     if (section - 1 < sortedUsersSectionsArray.size()) {
-                        ArrayList<TLRPC.TL_contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section - 1));
+                        ArrayList<TLGen_Contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section - 1));
                         return row < arr.size();
                     }
                 }
@@ -248,7 +299,10 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
             count = 1;
             isEmpty = onlineContacts.isEmpty();
         } else {
-            ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
+            ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ?
+                ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray :
+                ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
+
             count = sortedUsersSectionsArray.size();
             if (count == 0) {
                 isEmpty = true;
@@ -264,12 +318,33 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
         if (needPhonebook) {
             //count++;
         }
+
+        hasPhonebook = !ContactsController.getInstance(currentAccount).phoneBookContacts.isEmpty();
+        isEmptyWithMainTabs = isEmpty && needPhonebook && !isAdmin && onlyUsers == 0;
+        if (isEmptyWithMainTabs) {
+            // empty + invite friends
+            return hasPhonebook ? 2 : 1;
+        }
+
         return count;
     }
 
     @Override
     public int getCountForSection(int section) {
-        HashMap<String, ArrayList<TLRPC.TL_contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
+        return getCountForSectionInternal(section);
+    }
+
+    private int getCountForSectionInternal(int section) {
+        if (isEmptyWithMainTabs) {
+            if (section == 0) { // empty
+                return (includeSearch ? 1 : 0) + 1;
+            } else if (section == 1) {  // invite contacts
+                return 2 + ContactsController.getInstance(currentAccount).phoneBookContacts.size();
+            }
+            return 0;
+        }
+
+        HashMap<String, ArrayList<TLGen_Contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
         ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
 
         if (onlyUsers != 0 && !isAdmin) {
@@ -277,7 +352,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                 return 1;
             }
             if (section < sortedUsersSectionsArray.size()) {
-                ArrayList<TLRPC.TL_contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section));
+                ArrayList<TLGen_Contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section));
                 int count = arr.size();
                 if (section != (sortedUsersSectionsArray.size() - 1) || needPhonebook) {
                     count++;
@@ -286,12 +361,16 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
             }
         } else {
             if (section == 0) {
+                if (isEmpty) {
+                    return (includeSearch ? 1 : 0) + 2;
+                }
+
                 if (isAdmin) {
-                    return 2;
+                    return (includeSearch ? 1 : 0) + 3;
                 } else if (needPhonebook) {
-                    return hasGps ? 3 : 2;
+                    return (includeSearch ? 1 : 0) + 4;
                 } else {
-                    return 4;
+                    return (includeSearch ? 1 : 0) + 4;
                 }
             } else {
                 if (isEmpty) {
@@ -299,14 +378,14 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                 }
                 if (sortType == SORT_TYPE_BY_TIME) {
                     if (section == 1) {
-                        return onlineContacts.isEmpty() ? 0 : onlineContacts.size() + 1;
+                        return onlineContacts.isEmpty() ? 0 : onlineContacts.size(); // + 1;
                     }
                 } else {
                     if (section - 1 < sortedUsersSectionsArray.size()) {
-                        ArrayList<TLRPC.TL_contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section - 1));
+                        ArrayList<TLGen_Contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section - 1));
                         int count = arr.size();
                         if (section - 1 != (sortedUsersSectionsArray.size() - 1) || needPhonebook) {
-                            count++;
+                        //    count++;
                         }
                         return count;
                     }
@@ -321,13 +400,18 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public View getSectionHeaderView(int section, View view) {
-        HashMap<String, ArrayList<TLRPC.TL_contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
+        HashMap<String, ArrayList<TLGen_Contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
         ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
 
         if (view == null) {
             view = new LetterSectionCell(mContext);
+            letterCells.add((LetterSectionCell) view);
         }
         LetterSectionCell cell = (LetterSectionCell) view;
+        if (sectionLetterTextSize > 0) {
+            cell.setLetterTextSize(sectionLetterTextSize);
+        }
+        cell.setLetterProgress(sectionLettersProgress);
         if (sortType == SORT_TYPE_BY_TIME || disableSections || isEmpty) {
             cell.setLetter("");
         } else {
@@ -350,29 +434,72 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
         return view;
     }
 
+    public static final int ID_SEARCH = 9;
+
+    private static final int USER_CELL = 0;
+    private static final int TEXT_CELL = 1;
+    private static final int GRAY_CELL = 2;
+    private static final int DIVIDER_CELL = 3;
+    private static final int EMPTY_CELL = 4;
+    private static final int SHADOW_CELL = 5;
+    private static final int HEADER_CELL = 7;
+    private static final int INVITE_CELL = 8;
+    private static final int SEARCH_CELL = 9;
+
+    @NonNull
     @Override
-    public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+    public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view;
         switch (viewType) {
-            case 0:
-                view = new UserCell(mContext, 58, 1, false);
+            case INVITE_CELL: {
+                view = new InviteUserCell(mContext, false);
                 break;
-            case 1:
+            }
+            case HEADER_CELL: {
+                view = new HeaderCell(mContext, Theme.key_windowBackgroundWhiteBlueHeader, 21, 14, 5, false, null);
+                break;
+            }
+            case SEARCH_CELL: {
+                view = new View(mContext) {
+                    @Override
+                    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                        super.onMeasure(
+                            MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(dp(52), MeasureSpec.EXACTLY)
+                        );
+                    }
+                };
+                view.setId(ID_SEARCH);
+                view.setTag(RecyclerListView.TAG_NOT_SECTION);
+                break;
+            }
+            case USER_CELL: {
+                UserCell cell = new UserCell(mContext, 58, 1, false);
+                cell.setCallCellStyle(58);
+                view = cell;
+                break;
+            }
+            case TEXT_CELL: {
                 view = new TextCell(mContext);
                 break;
-            case 2:
+            }
+            case GRAY_CELL:
                 view = new GraySectionCell(mContext);
                 break;
-            case 3:
+            case DIVIDER_CELL:
                 view = new DividerCell(mContext);
                 view.setPadding(AndroidUtilities.dp(LocaleController.isRTL ? 28 : 72), AndroidUtilities.dp(8), AndroidUtilities.dp(LocaleController.isRTL ? 72 : 28), AndroidUtilities.dp(8));
                 break;
-            case 4:
+            case EMPTY_CELL:
                 FrameLayout frameLayout = new FrameLayout(mContext) {
                     @Override
                     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                        int height;
-                        height = MeasureSpec.getSize(heightMeasureSpec);
+                        if (isEmptyWithMainTabs && hasPhonebook) {
+                            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                            return;
+                        }
+
+                        int height = MeasureSpec.getSize(heightMeasureSpec);
                         if (height == 0) {
                             height = parent.getMeasuredHeight();
                         }
@@ -381,12 +508,13 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                         }
                         int cellHeight = AndroidUtilities.dp(50);
                         int totalHeight = onlyUsers != 0 ? 0 : cellHeight + AndroidUtilities.dp(30);
-                        if (hasGps) {
-                            totalHeight += cellHeight;
-                        }
                         if (!isAdmin && !needPhonebook) {
                             totalHeight += cellHeight;
                         }
+
+                        height -= parent.getPaddingTop();
+                        height -= parent.getPaddingBottom();
+
                         if (totalHeight < height) {
                             height = height - totalHeight;
                         } else {
@@ -396,41 +524,54 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                     }
                 };
                 ContactsEmptyView emptyView = new ContactsEmptyView(mContext);
-                frameLayout.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+                frameLayout.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+                frameLayout.setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                frameLayout.setTag(RecyclerListView.TAG_NOT_SECTION);
                 view = frameLayout;
                 break;
-            case 5:
+            case SHADOW_CELL:
             default:
                 view = new ShadowSectionCell(mContext);
-                Drawable drawable = Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
-                CombinedDrawable combinedDrawable = new CombinedDrawable(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundGray)), drawable);
-                combinedDrawable.setFullsize(true);
-                view.setBackgroundDrawable(combinedDrawable);
                 break;
+
         }
         return new RecyclerListView.Holder(view);
     }
 
     @Override
     public void onBindViewHolder(int section, int position, RecyclerView.ViewHolder holder) {
+        if (section == 0 && includeSearch) {
+            if (position == 0) return;
+            position--;
+        }
         switch (holder.getItemViewType()) {
-            case 0:
+            case EMPTY_CELL:
+                holder.itemView.setPadding(0, dp(!hasPhonebook ? 96 : 25), 0, dp(18));
+                break;
+            case INVITE_CELL:
+                InviteUserCell inviteUserCell = (InviteUserCell) holder.itemView;
+                final int index = position - 2;
+                if (index >= 0 && index < ContactsController.getInstance(currentAccount).phoneBookContacts.size()) {
+                    ContactsController.Contact contact = ContactsController.getInstance(currentAccount).phoneBookContacts.get(index);
+                    inviteUserCell.setUser(contact, null);
+                }
+                break;
+            case USER_CELL:
                 UserCell userCell = (UserCell) holder.itemView;
-                userCell.setAvatarPadding(sortType == SORT_TYPE_BY_TIME || disableSections ? 6 : 58);
-                ArrayList<TLRPC.TL_contact> arr;
+                userCell.storyParams.drawSegments = false;
+                userCell.setAvatarPadding(sortType == SORT_TYPE_BY_TIME || disableSections ? 7 : 58, 1);
+                ArrayList<TLGen_Contact> arr;
                 if (sortType == SORT_TYPE_BY_TIME) {
                     arr = onlineContacts;
                 } else {
-                    HashMap<String, ArrayList<TLRPC.TL_contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
+                    HashMap<String, ArrayList<TLGen_Contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
                     ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
                     arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section - (onlyUsers != 0 && !isAdmin ? 0 : 1)));
                 }
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(arr.get(position).user_id);
-                userCell.setNeedMutualContact(user.mutual_contact && user.id != UserConfig.getInstance(currentAccount).getClientUserId());
+                TLGen_User user = MessagesController.getInstance(currentAccount).getUser(arr.get(position).user_id);
+                userCell.setMutual(user.mutual_contact);
                 userCell.setData(user, null, null, 0);
-                if (checkedMap != null) {
-                    userCell.setChecked(checkedMap.indexOfKey(user.id) >= 0, !scrolling);
-                }
+                userCell.setChecked(selectedContacts.indexOfKey(user.id) >= 0, false);
                 if (ignoreUsers != null) {
                     if (ignoreUsers.indexOfKey(user.id) >= 0) {
                         userCell.setAlpha(0.5f);
@@ -439,28 +580,31 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                     }
                 }
                 break;
-            case 1:
+            case TEXT_CELL:
                 TextCell textCell = (TextCell) holder.itemView;
+                if (needPhonebook || !isAdmin) {
+                    textCell.setColors(Theme.key_windowBackgroundWhiteBlackText, Theme.key_windowBackgroundWhiteBlackText);
+                } else {
+                    textCell.setColors(Theme.key_telegram_color_text, Theme.key_telegram_color_text);
+                }
                 if (section == 0) {
                     if (needPhonebook) {
                         if (position == 0) {
-                            textCell.setTextAndIcon(LocaleController.getString("InviteFriends", R.string.InviteFriends), R.drawable.msg_invite, false);
+                            textCell.setTextAndValueAndColorfulIcon(getString(R.string.InviteFriends), "", false, R.drawable.settings_invite, 0xFF1CA5ED, 0xFF1488E1, false);
                         } else if (position == 1) {
-                            textCell.setTextAndIcon(LocaleController.getString("AddPeopleNearby", R.string.AddPeopleNearby), R.drawable.msg_location, false);
+                            textCell.setTextAndValueAndColorfulIcon(getString(R.string.RecentCalls), "", false, R.drawable.settings_calls, 0xFF55CA47, 0xFF27B434, false);
                         }
                     } else if (isAdmin) {
                         if (isChannel) {
-                            textCell.setTextAndIcon(LocaleController.getString("ChannelInviteViaLink", R.string.ChannelInviteViaLink), R.drawable.msg_link2, false);
+                            textCell.setTextAndIcon(getString(R.string.ChannelInviteViaLink), R.drawable.msg_link2, false);
                         } else {
-                            textCell.setTextAndIcon(LocaleController.getString("InviteToGroupByLink", R.string.InviteToGroupByLink), R.drawable.msg_link2, false);
+                            textCell.setTextAndIcon(getString(R.string.InviteToGroupByLink), R.drawable.msg_link2, false);
                         }
                     } else {
                         if (position == 0) {
-                            textCell.setTextAndIcon(LocaleController.getString("NewGroup", R.string.NewGroup), R.drawable.msg_groups, false);
+                            textCell.setTextAndValueAndColorfulIcon(getString(R.string.NewGroup), "", false, R.drawable.settings_group, 0xFF1CA5ED, 0xFF1488E1, false);
                         } else if (position == 1) {
-                            textCell.setTextAndIcon(LocaleController.getString("NewSecretChat", R.string.NewSecretChat), R.drawable.msg_secret, false);
-                        } else if (position == 2) {
-                            textCell.setTextAndIcon(LocaleController.getString("NewChannel", R.string.NewChannel), R.drawable.msg_channel, false);
+                            textCell.setTextAndValueAndColorfulIcon(getString(R.string.NewChannel), "", false, R.drawable.settings_channel, 0xFF55CA47, 0xFF27B434, false);
                         }
                     }
                 } else {
@@ -474,14 +618,24 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                     }
                 }
                 break;
-            case 2:
+            case HEADER_CELL:
+                HeaderCell cell = (HeaderCell) holder.itemView;
+                if (isEmptyWithMainTabs && position == 1 && section == 1) {
+                    cell.setText(getString(R.string.InviteFriends));
+                } else if (sortType == SORT_TYPE_BY_NAME) {
+                    cell.setText(getString(R.string.SortedByName));
+                } else {
+                    cell.setText(getString(R.string.SortedByLastSeen));
+                }
+                break;
+            case GRAY_CELL:
                 GraySectionCell sectionCell = (GraySectionCell) holder.itemView;
                 if (sortType == SORT_TYPE_NONE) {
-                    sectionCell.setText(LocaleController.getString("Contacts", R.string.Contacts));
+                    sectionCell.setText(getString(R.string.Contacts));
                 } else if (sortType == SORT_TYPE_BY_NAME) {
-                    sectionCell.setText(LocaleController.getString("SortedByName", R.string.SortedByName));
+                    sectionCell.setText(getString(R.string.SortedByName));
                 } else {
-                    sectionCell.setText(LocaleController.getString("SortedByLastSeen", R.string.SortedByLastSeen));
+                    sectionCell.setText(getString(R.string.SortedByLastSeen));
                 }
                 break;
         }
@@ -489,48 +643,85 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public int getItemViewType(int section, int position) {
-        HashMap<String, ArrayList<TLRPC.TL_contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
+        if (section == 0 && includeSearch) {
+            if (position == 0) return SEARCH_CELL;
+            position--;
+        }
+        if (isEmptyWithMainTabs) {
+            if (section == 0) {
+                return EMPTY_CELL;
+            }
+            if (section == 1) {
+                if (position == 0) {
+                    return SHADOW_CELL;
+                } else if (position == 1) {
+                    return HEADER_CELL;
+                }
+            }
+            return INVITE_CELL;
+        }
+
+
+        HashMap<String, ArrayList<TLGen_Contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
         ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
         if (onlyUsers != 0 && !isAdmin) {
             if (isEmpty) {
-                return 4;
+                return EMPTY_CELL;
             }
-            ArrayList<TLRPC.TL_contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section));
-            return position < arr.size() ? 0 : 3;
+            ArrayList<TLGen_Contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section));
+            return position < arr.size() ? USER_CELL : DIVIDER_CELL;
         } else {
             if (section == 0) {
                 if (isAdmin) {
                     if (position == 1) {
-                        return 2;
+                        return SHADOW_CELL;
+                    }
+                    if (position == 2) {
+                        return (sortType == SORT_TYPE_BY_NAME || sortType == SORT_TYPE_BY_TIME ? HEADER_CELL : GRAY_CELL);
                     }
                 } else if (needPhonebook) {
-                    if (hasGps && position == 2 || !hasGps && position == 1) {
-                        return isEmpty ? 5 : 2;
+                    if (position < 2) {
+                        return TEXT_CELL;
                     }
-                } else if (position == 3) {
-                    return isEmpty ? 5 : 2;
+                    if (position == 2) {
+                        return SHADOW_CELL;
+                    }
+                    if (position == 3) {
+                        return isEmpty ? SHADOW_CELL : (sortType == SORT_TYPE_BY_NAME || sortType == SORT_TYPE_BY_TIME ? HEADER_CELL : GRAY_CELL);
+                    }
+                } else {
+                    if (position == 2) {
+                        return SHADOW_CELL;
+                    }
+                    if (position == 3) {
+                        return isEmpty ? SHADOW_CELL : (sortType == SORT_TYPE_BY_NAME || sortType == SORT_TYPE_BY_TIME ? HEADER_CELL : GRAY_CELL);
+                    }
                 }
             } else {
                 if (isEmpty) {
-                    return 4;
+                    return EMPTY_CELL;
                 }
                 if (sortType == SORT_TYPE_BY_TIME) {
                     if (section == 1) {
-                        return position < onlineContacts.size() ? 0 : 3;
+                        return position < onlineContacts.size() ? USER_CELL : DIVIDER_CELL;
                     }
                 } else {
                     if (section - 1 < sortedUsersSectionsArray.size()) {
-                        ArrayList<TLRPC.TL_contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section - 1));
-                        return position < arr.size() ? 0 : 3;
+                        ArrayList<TLGen_Contact> arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section - 1));
+                        return position < arr.size() ? USER_CELL : DIVIDER_CELL;
                     }
                 }
             }
         }
-        return 1;
+        return TEXT_CELL;
     }
 
     @Override
     public String getLetter(int position) {
+        if (includeSearch) {
+            if (position == 0) return null;
+            position--;
+        }
         if (sortType == SORT_TYPE_BY_TIME || isEmpty) {
             return null;
         }

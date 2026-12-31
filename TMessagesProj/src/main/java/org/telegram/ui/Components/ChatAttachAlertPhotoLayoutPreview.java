@@ -1,5 +1,6 @@
 package org.telegram.ui.Components;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.MessageObject.POSITION_FLAG_BOTTOM;
 import static org.telegram.messenger.MessageObject.POSITION_FLAG_LEFT;
 import static org.telegram.messenger.MessageObject.POSITION_FLAG_RIGHT;
@@ -12,9 +13,9 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PointF;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Region;
@@ -36,13 +37,11 @@ import android.view.animation.Interpolator;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.core.graphics.ColorUtils;
+import androidx.annotation.Nullable;
 import androidx.core.math.MathUtils;
 import androidx.exifinterface.media.ExifInterface;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
-
-import com.exteragram.messenger.ExteraConfig;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ImageLocation;
@@ -55,14 +54,20 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.utils.glass.GlassCaptureSignature;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.MessageDrawable;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.ChatActivity;
-import org.telegram.ui.Components.spoilers.SpoilerEffect;
+import org.telegram.ui.Components.spoilers.SpoilerEffect2;
+import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PhotoViewer;
+import org.telegram.ui.Stars.StarsIntroActivity;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -74,12 +79,17 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
 
     private final long durationMultiplier = 1;
 
-    public float getPreviewScale() {
-        // preview is 80% of real message size
-        return AndroidUtilities.displaySize.y > AndroidUtilities.displaySize.x ? .8f : .45f;
+    @Override
+    public RecyclerView getKeyboardList() {
+        return listView;
     }
 
-    private ChatActivity.ThemeDelegate themeDelegate;
+    public float getPreviewScale() {
+        // preview is 80% of real message size
+        return !parentAlert.isWindowLandscape() ? .8f : .45f;
+    }
+
+    private Theme.ResourcesProvider themeDelegate;
 
     public RecyclerListView listView;
     private LinearLayoutManager layoutManager;
@@ -98,22 +108,16 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
 
     private Drawable videoPlayImage;
 
-    public ChatAttachAlertPhotoLayoutPreview(ChatAttachAlert alert, Context context, ChatActivity.ThemeDelegate themeDelegate) {
+    public ChatAttachAlertPhotoLayoutPreview(ChatAttachAlert alert, Context context, Theme.ResourcesProvider themeDelegate) {
         super(alert, context, themeDelegate);
 
         this.themeDelegate = themeDelegate;
+        occupyNavigationBar = true;
+
         setWillNotDraw(false);
 
-        ActionBarMenu menu = parentAlert.actionBar.createMenu();
+        // the preview's title, shown by the header (see getHeaderSpec)
         header = new TextView(context);
-        ActionBarMenuItem dropDownContainer = new ActionBarMenuItem(context, menu, 0, 0, resourcesProvider) {
-            @Override
-            public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(info);
-                info.setText(header.getText());
-            }
-        };
-        parentAlert.actionBar.addView(dropDownContainer, 0, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT, AndroidUtilities.isTablet() ? 64 : 56, 0, 40, 0));
 
         header.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         header.setGravity(Gravity.LEFT);
@@ -121,13 +125,12 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
         header.setLines(1);
         header.setMaxLines(1);
         header.setEllipsize(TextUtils.TruncateAt.END);
-        header.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
-        header.setText(LocaleController.getString("AttachMediaPreview", R.string.AttachMediaPreview));
-        header.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+        ThemeBind.textColor(header, Theme.key_dialogTextBlack, resourcesProvider);
+        header.setText(LocaleController.getString(R.string.AttachMediaPreview));
+        header.setTypeface(AndroidUtilities.bold());
         header.setCompoundDrawablePadding(AndroidUtilities.dp(4));
         header.setPadding(0, 0, AndroidUtilities.dp(10), 0);
         header.setAlpha(0);
-        dropDownContainer.addView(header, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 16, 0, 0, 0));
 
         listView = new RecyclerListView(context, resourcesProvider) {
 
@@ -177,12 +180,13 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
         listView.setClipToPadding(false);
         listView.setOverScrollMode(RecyclerListView.OVER_SCROLL_NEVER);
         listView.setVerticalScrollBarEnabled(false);
-        listView.setPadding(0, 0, 0, AndroidUtilities.dp(46));
 
         groupsView = new PreviewGroupsView(context);
         groupsView.setClipToPadding(true);
         groupsView.setClipChildren(true);
         addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        // the groups under the sheet's glass (not the undo view)
+        setBlur3Capture(listView);
 
         this.photoLayout = parentAlert.getPhotoLayout();
         groupsView.deletedPhotos.clear();
@@ -212,7 +216,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
     private boolean shown = false;
 
     @Override
-    void onShow(ChatAttachAlert.AttachAlertLayout previousLayout) {
+    public void onShow(ChatAttachAlert.AttachAlertLayout previousLayout) {
         shown = true;
         if (previousLayout instanceof ChatAttachAlertPhotoLayout) {
             this.photoLayout = (ChatAttachAlertPhotoLayout) previousLayout;
@@ -220,19 +224,14 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             groupsView.fromPhotoLayout(photoLayout);
             groupsView.requestLayout();
 
-            layoutManager.scrollToPositionWithOffset(0, 0);
-            Runnable setScrollY = () -> {
-                int currentItemTop = previousLayout.getCurrentItemTop(),
-                        paddingTop = previousLayout.getListTopPadding();
-                listView.scrollBy(0, (currentItemTop > AndroidUtilities.dp(7) ? paddingTop - currentItemTop : paddingTop));
-            };
-            listView.post(setScrollY);
+            setAnchor(previousLayout.getCurrentItemTop());
 
             postDelayed(() -> {
-                if (shown) {
+                if (shown && parentAlert.getCurrentAttachLayout() == this) {
                     if (parentAlert.getPhotoLayout() != null) {
                         parentAlert.getPhotoLayout().previewItem.setIcon(R.drawable.ic_ab_back);
                         parentAlert.getPhotoLayout().previewItem.setText(LocaleController.getString(R.string.Back));
+                        parentAlert.getPhotoLayout().previewItem.setRightIcon(0);
                     }
                 }
             }, 250);
@@ -248,10 +247,20 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
 
         headerAnimator = header.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT);
         headerAnimator.start();
+        parentAlert.invalidateHeaderSpec();
+    }
+
+    @NonNull
+    @Override
+    public ChatAttachAlert.HeaderSpec getHeaderSpec() {
+        final ChatAttachAlert.HeaderSpec spec = super.getHeaderSpec();
+        spec.title = header != null ? header.getText() : null;
+        parentAlert.fillPhotoHeaderSpec(spec, true);
+        return spec;
     }
 
     @Override
-    void onHide() {
+    public void onHide() {
         shown = false;
         if (headerAnimator != null) {
             headerAnimator.cancel();
@@ -260,22 +269,44 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
         headerAnimator.start();
 
         if (getSelectedItemsCount() > 1) {
-            if (parentAlert.getPhotoLayout() != null) {
-                parentAlert.getPhotoLayout().previewItem.setIcon(R.drawable.msg_view_file);
-                parentAlert.getPhotoLayout().previewItem.setText(LocaleController.getString(R.string.AttachMediaPreviewButton));
-            }
+            restorePreviewItem();
         }
 
         groupsView.toPhotoLayout(photoLayout, true);
     }
 
-    @Override
-    int getSelectedItemsCount() {
-        return groupsView.getPhotosCount();
+    /** The gallery's "Preview" row, which reads "Back" while the preview is shown. */
+    private void restorePreviewItem() {
+        if (parentAlert.getPhotoLayout() != null) {
+            parentAlert.getPhotoLayout().previewItem.setIcon(R.drawable.msg_view_file);
+            parentAlert.getPhotoLayout().previewItem.setText(LocaleController.getString(R.string.AttachMediaPreviewButton));
+            parentAlert.getPhotoLayout().previewItem.setRightIcon(R.drawable.msg_arrowright);
+        }
     }
 
     @Override
-    void onHidden() {
+    public int getSelectedItemsCount() {
+        return groupsView.getPhotosCount();
+    }
+
+    /**
+     * The sheet is opened again after a dismiss in the preview: its groups and deleted photos are emptied, so nothing of
+     * the old selection can be written back into the gallery.
+     */
+    public void resetForOpen() {
+        shown = false;
+        if (headerAnimator != null) {
+            headerAnimator.cancel();
+            headerAnimator = null;
+        }
+        header.setAlpha(0f);
+        draggingCell = null;
+        groupsView.resetForOpen();
+        restorePreviewItem();
+    }
+
+    @Override
+    public void onHidden() {
         draggingCell = null;
         if (undoView != null) {
             undoView.hide(false, 0);
@@ -290,17 +321,17 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
     }
 
     @Override
-    int getFirstOffset() {
+    public int getFirstOffset() {
         return getListTopPadding() + AndroidUtilities.dp(56);
     }
 
     @Override
-    boolean shouldHideBottomButtons() {
+    public boolean shouldHideBottomButtons() {
         return true;
     }
 
     @Override
-    void applyCaption(CharSequence text) {
+    public void applyCaption(CharSequence text) {
         if (photoLayout != null) {
             photoLayout.applyCaption(text);
         }
@@ -436,8 +467,8 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             String proportions = new String(proportionsArray);
 
             int minHeight = AndroidUtilities.dp(120);
-            int minWidth = (int) (AndroidUtilities.dp(120) / (Math.min(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y) / (float) maxSizeWidth));
-            int paddingsWidth = (int) (AndroidUtilities.dp(40) / (Math.min(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y) / (float) maxSizeWidth));
+            int minWidth = (int) (AndroidUtilities.dp(120) / (getColumnWidth() / (float) maxSizeWidth));
+            int paddingsWidth = (int) (AndroidUtilities.dp(40) / (getColumnWidth() / (float) maxSizeWidth));
 
             float maxAspectRatio = maxSizeWidth / maxSizeHeight;
             averageAspectRatio = averageAspectRatio / count;
@@ -446,8 +477,8 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
 
             if (count == 1) {
                 MessageObject.GroupedMessagePosition position1 = posArray.get(0);
-                int widthPx = AndroidUtilities.displaySize.x - parentAlert.getBackgroundPaddingLeft() * 2;
-                float maxHeight = Math.max(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y) * .5f;
+                int widthPx = getColumnWidth();
+                float maxHeight = getGroupHeightUnit();
                 position1.set(0, 0, 0, 0, 800, (widthPx * .8f) / position1.aspectRatio / maxHeight, POSITION_FLAG_LEFT | POSITION_FLAG_RIGHT | POSITION_FLAG_TOP | POSITION_FLAG_BOTTOM);
             } else if (!forceCalc && (count == 2 || count == 3 || count == 4)) {
                 if (count == 2) {
@@ -774,12 +805,12 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
     }
 
     @Override
-    int getListTopPadding() {
+    public int getListTopPadding() {
         return listView.getPaddingTop()/* + AndroidUtilities.dp(9)*/;
     }
 
     @Override
-    int getCurrentItemTop() {
+    public int getCurrentItemTop() {
         if (listView.getChildCount() <= 0) {
             listView.setTopGlowOffset(listView.getPaddingTop());
             return Integer.MAX_VALUE;
@@ -797,14 +828,45 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
 
     private int paddingTop;
 
+    /** The sheet's column, where the groups are drawn (not the display: on large screens the column is narrower). */
+    private int getColumnWidth() {
+        final AttachSheetMetrics m = parentAlert.getSheetMetrics();
+        final int width = m.columnRight - m.columnLeft;
+        return Math.max(1, width > 0 ? width : parentAlert.getWindowWidth() - parentAlert.getBackgroundPaddingLeft() * 2);
+    }
+
+    /** The height of a group of relative height 1: half of the sheet's window's longer side. */
+    private float getGroupHeightUnit() {
+        return Math.max(1, Math.max(parentAlert.getWindowWidth(), parentAlert.getWindowHeight())) * 0.5f;
+    }
+
+    private static final int NO_ANCHOR = Integer.MIN_VALUE, ANCHOR_PINNED = Integer.MIN_VALUE + 1;
+    /** The gallery's item top (in the sheet, without the lift) the preview opens at; applied in the next measure. */
+    private int pendingAnchor = NO_ANCHOR;
+
+    /**
+     * The preview is opened from the gallery: its first group goes where the gallery's first row is, so the sheet's
+     * edge (the item top plus the layout's top margin) is the same for both and does not move during the slide. A
+     * gallery scrolled to its clamp (the pinned sheet) opens the preview at its own clamp.
+     */
+    private void setAnchor(int galleryItemTop) {
+        if (galleryItemTop == Integer.MAX_VALUE) {
+            pendingAnchor = NO_ANCHOR;
+            layoutManager.scrollToPositionWithOffset(0, 0);
+            return;
+        }
+        pendingAnchor = galleryItemTop <= AndroidUtilities.dp(7) ? ANCHOR_PINNED : galleryItemTop;
+        requestLayout();
+    }
+
     @Override
     public void onPreMeasure(int availableWidth, int availableHeight) {
         ignoreLayout = true;
 
         LayoutParams layoutParams = (LayoutParams) getLayoutParams();
-        layoutParams.topMargin = ActionBar.getCurrentActionBarHeight();
+        layoutParams.topMargin = parentAlert.getHeaderRowHeight();
 
-        if (!AndroidUtilities.isTablet() && AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
+        if (parentAlert.isLandscapeSheet()) {
             paddingTop = (int) (availableHeight / 3.5f);
         } else {
             paddingTop = (availableHeight / 5 * 2);
@@ -814,28 +876,38 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             paddingTop = 0;
         }
 //        paddingTop -= AndroidUtilities.dp(9);
-        if (listView.getPaddingTop() != paddingTop) {
-            listView.setPadding(listView.getPaddingLeft(), paddingTop, listView.getPaddingRight(), listView.getPaddingBottom());
+        if (listView.getPaddingTop() != paddingTop || listView.getPaddingBottom() != listPaddingBottom) {
+            listView.setPaddingWithoutRequestLayout(listView.getPaddingLeft(), paddingTop, listView.getPaddingRight(), listPaddingBottom);
             invalidate();
         }
+        if (pendingAnchor != NO_ANCHOR) {
+            // with this measure's padding, before the list's layout: the first drawn frame is already at the anchor
+            layoutManager.scrollToPositionWithOffset(0, pendingAnchor == ANCHOR_PINNED ? -paddingTop : Math.min(0, pendingAnchor - layoutParams.topMargin - paddingTop));
+        }
 
-        header.setTextSize(!AndroidUtilities.isTablet() && AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y ? 18 : 20);
+        header.setTextSize(parentAlert.isLandscapeSheet() ? 18 : 20);
         ignoreLayout = false;
     }
 
     @Override
-    void scrollToTop() {
+    public void scrollToTop() {
 //        scrollView.smoothScrollTo(0, 0);
         listView.smoothScrollToPosition(0);
     }
 
     @Override
-    int needsActionBar() {
+    public int needsActionBar() {
         return 1;
     }
 
+    /** The preview shows its message whole: no bottom fade over it. */
     @Override
-    boolean onBackPressed() {
+    public boolean disableBottomFade() {
+        return true;
+    }
+
+    @Override
+    public boolean onBackPressed() {
         parentAlert.updatePhotoPreview(false);
         return true;
     }
@@ -850,7 +922,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
     }
 
     @Override
-    void onMenuItemClick(int id) {
+    public void onMenuItemClick(int id) {
         try {
             parentAlert.getPhotoLayout().onMenuItemClick(id);
         } catch (Exception ignore) {}
@@ -858,41 +930,80 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
 
     @Override
     protected void dispatchDraw(Canvas canvas) {
-        boolean restore = false;
-        if (parentAlert.parentThemeDelegate != null) {
-            Drawable chatBackgroundDrawable = parentAlert.parentThemeDelegate.getWallpaperDrawable();
-            if (chatBackgroundDrawable != null) {
-                int paddingTop = getCurrentItemTop();
-                int finalMove;
-                if (AndroidUtilities.isTablet()) {
-                    finalMove = 16;
-                } else if (AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
-                    finalMove = 6;
-                } else {
-                    finalMove = 12;
-                }
-                if (paddingTop < ActionBar.getCurrentActionBarHeight()) {
-                    paddingTop -= AndroidUtilities.dp((1f - paddingTop / (float) ActionBar.getCurrentActionBarHeight()) * finalMove);
-                }
-                paddingTop = Math.max(0, paddingTop);
-                canvas.save();
-                canvas.clipRect(0, paddingTop, getWidth(), getHeight());
-                chatBackgroundDrawable.setBounds(0, paddingTop, getWidth(), paddingTop + AndroidUtilities.displaySize.y);
-                chatBackgroundDrawable.draw(canvas);
-                restore = true;
-            }
-        }
+        final boolean restore = drawWallpaper(canvas);
         super.dispatchDraw(canvas);
         if (restore) {
             canvas.restore();
         }
     }
 
-    private boolean isPortrait = AndroidUtilities.displaySize.y > AndroidUtilities.displaySize.x;
+    @Override
+    protected void captureContent(Canvas canvas, RectF position) {
+        // as on the screen: the wallpaper, and the groups clipped to it
+        final boolean restore = drawWallpaper(canvas);
+        super.captureContent(canvas, position);
+        if (restore) {
+            canvas.restore();
+        }
+    }
+
+    @Override
+    protected void writeCaptureSignature(GlassCaptureSignature out) {
+        // the wallpaper's edge is drawn by hand (it follows the content's top also without a scroll)
+        out.add(getWallpaperTop());
+    }
+
+    @Nullable
+    private Drawable getWallpaper() {
+        return parentAlert.parentThemeDelegate != null ? parentAlert.parentThemeDelegate.getWallpaperDrawable() : null;
+    }
+
+    /** Where the wallpaper starts (the content's top, a little higher under the header), -1: no wallpaper. */
+    private int getWallpaperTop() {
+        if (getWallpaper() == null) {
+            return -1;
+        }
+        int paddingTop = getCurrentItemTop();
+        int finalMove;
+        if (parentAlert.isLargeScreen()) {
+            finalMove = 16;
+        } else if (parentAlert.isWindowLandscape()) {
+            finalMove = 6;
+        } else {
+            finalMove = 12;
+        }
+        if (paddingTop < parentAlert.getHeaderRowHeight()) {
+            paddingTop -= AndroidUtilities.dp((1f - paddingTop / (float) parentAlert.getHeaderRowHeight()) * finalMove);
+        }
+        return Math.max(0, paddingTop);
+    }
+
+    /** Draws the chat's wallpaper from the content's top down; true: the canvas is saved and clipped to it, restore after the content. */
+    private boolean drawWallpaper(Canvas canvas) {
+        boolean restore = false;
+        if (parentAlert.parentThemeDelegate != null) {
+            Drawable chatBackgroundDrawable = getWallpaper();
+            if (chatBackgroundDrawable != null) {
+                final int paddingTop = getWallpaperTop();
+                canvas.save();
+                canvas.clipRect(0, paddingTop, getWidth(), getHeight());
+                chatBackgroundDrawable.setBounds(0, paddingTop, getWidth(), paddingTop + parentAlert.getWindowHeight());
+                chatBackgroundDrawable.draw(canvas);
+                restore = true;
+            }
+        }
+        return restore;
+    }
+
+    private boolean isPortrait = !parentAlert.isWindowLandscape();
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
-        boolean isPortrait = AndroidUtilities.displaySize.y > AndroidUtilities.displaySize.x;
+        if (pendingAnchor != NO_ANCHOR && listView.getChildCount() > 0) {
+            // laid out at the anchor: from now on the list scrolls on its own
+            pendingAnchor = NO_ANCHOR;
+        }
+        boolean isPortrait = !parentAlert.isWindowLandscape();
         if (this.isPortrait != isPortrait) {
             this.isPortrait = isPortrait;
             final int groupCellsCount = groupsView.groupCells.size();
@@ -906,7 +1017,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
     }
 
     @Override
-    void onSelectedItemsCountChanged(int count) {
+    public void onSelectedItemsCountChanged(int count) {
         if (count > 1) {
             parentAlert.selectedMenuItem.showSubItem(ChatAttachAlertPhotoLayout.group);
         } else {
@@ -923,7 +1034,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             setWillNotDraw(false);
 
             hintView = new ChatActionCell(context, true, themeDelegate);
-            hintView.setCustomText(LocaleController.getString("AttachMediaDragHint", R.string.AttachMediaDragHint));
+            hintView.setCustomText(LocaleController.getString(R.string.AttachMediaDragHint));
             addView(hintView);
         }
 
@@ -956,6 +1067,17 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             }
         }
 
+        void resetForOpen() {
+            for (int i = 0; i < groupCells.size(); ++i) {
+                groupCells.get(i).detach();
+            }
+            groupCells.clear();
+            deletedPhotos.clear();
+            photosOrder = new ArrayList<>();
+            photosMap = new HashMap<>();
+            requestLayout();
+        }
+
         public void fromPhotoLayout(ChatAttachAlertPhotoLayout photoLayout) {
             photosOrder = photoLayout.getSelectedPhotosOrder();
             photosMap = photoLayout.getSelectedPhotos();
@@ -963,6 +1085,9 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
         }
 
         public void fromPhotoArrays() {
+            for (int i = 0; i < groupCells.size(); ++i) {
+                groupCells.get(i).detach();
+            }
             groupCells.clear();
             ArrayList<MediaController.PhotoEntry> photos = new ArrayList<>();
             final int photosOrderSize = photosOrder.size(),
@@ -1085,7 +1210,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             }
             if (hintView.getMeasuredHeight() <= 0) {
                 hintView.measure(
-                    MeasureSpec.makeMeasureSpec(AndroidUtilities.displaySize.x, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(parentAlert.getWindowWidth(), MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(9999, MeasureSpec.AT_MOST)
                 );
             }
@@ -1093,7 +1218,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             return height;
         }
         private int measureHeight() {
-            return Math.max(measurePureHeight(), AndroidUtilities.displaySize.y - ActionBar.getCurrentActionBarHeight() - AndroidUtilities.dp(8 + 46 - 9));
+            return Math.max(measurePureHeight(), parentAlert.getWindowHeight() - parentAlert.getHeaderRowHeight() - AndroidUtilities.dp(8 + 46 - 9));
         }
 
         @Override
@@ -1203,13 +1328,14 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             hintView.setVisiblePart(y, hintView.getMeasuredHeight());
             if (hintView.hasGradientService()) {
                 hintView.drawBackground(canvas, true);
+                hintView.drawReactions(canvas, true, null);
             }
             hintView.draw(canvas);
             canvas.restore();
 
             if (draggingCell != null) {
                 canvas.save();
-                Point point = dragTranslate();
+                PointF point = dragTranslate();
                 canvas.translate(point.x, point.y);
                 if (draggingCell.draw(canvas, true)) {
                     invalidate();
@@ -1226,8 +1352,8 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
 
         private float draggingT = 0;
         private float savedDragFromX, savedDragFromY, savedDraggingT;
-        private final Point tmpPoint = new Point();
-        Point dragTranslate() {
+        private final PointF tmpPoint = new PointF();
+        PointF dragTranslate() {
             if (draggingCell == null) {
                 tmpPoint.x = 0;
                 tmpPoint.y = 0;
@@ -1269,7 +1395,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
                 draggingAnimator.cancel();
             }
 
-            Point dragTranslate = dragTranslate();
+            PointF dragTranslate = dragTranslate();
             savedDraggingT = draggingT;
             savedDragFromX = dragTranslate.x;
             savedDragFromY = dragTranslate.y;
@@ -1472,7 +1598,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             }
 
             @Override
-            public PhotoViewer.PlaceProviderObject getPlaceForPhoto(MessageObject messageObject, TLRPC.FileLocation fileLocation, int index, boolean needPreview) {
+            public PhotoViewer.PlaceProviderObject getPlaceForPhoto(MessageObject messageObject, TLRPC.FileLocation fileLocation, int index, boolean needPreview, boolean closing) {
                 if (index < 0 || index >= photos.size() || !isPhotoChecked(index)) {
                     return null;
                 }
@@ -1502,9 +1628,6 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
                         PhotoViewer.PlaceProviderObject object = new PhotoViewer.PlaceProviderObject();
                         int[] coords = new int[2];
                         getLocationInWindow(coords);
-                        if (Build.VERSION.SDK_INT < 26) {
-                            coords[0] -= parentAlert.getLeftInset();
-                        }
                         object.viewX = coords[0];
                         object.viewY = coords[1] + (int) group.y;
                         object.scale = 1;
@@ -1606,7 +1729,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             if (draggingCell != null) {
                 groupY = 0;
                 RectF drawingRect = draggingCell.rect();
-                Point dragPoint = dragTranslate();
+                PointF dragPoint = dragTranslate();
                 RectF draggingCellXY = new RectF();
                 float cx = dragPoint.x, cy = dragPoint.y;
                 draggingCellXY.set(
@@ -1817,18 +1940,22 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
                             chatActivity = null;
                             type = 4;
                         }
-                        if (!parentAlert.delegate.needEnterComment()) {
-                            AndroidUtilities.hideKeyboard(parentAlert.baseFragment.getFragmentView().findFocus());
-                            AndroidUtilities.hideKeyboard(parentAlert.getContainer().findFocus());
+                        BaseFragment fragment = parentAlert.baseFragment;
+                        if (fragment == null) {
+                            fragment = LaunchActivity.getLastFragment();
                         }
-                        PhotoViewer.getInstance().setParentActivity(parentAlert.baseFragment, resourcesProvider);
+                        if (!parentAlert.delegate.needEnterComment()) {
+                            AndroidUtilities.hideKeyboard(fragment.getFragmentView().findFocus());
+                            parentAlert.hideSoftInput(parentAlert.getContainer().findFocus());
+                        }
+                        PhotoViewer.getInstance().setParentActivity(fragment, resourcesProvider);
                         PhotoViewer.getInstance().setParentAlert(parentAlert);
                         PhotoViewer.getInstance().setMaxSelectedPhotos(parentAlert.maxSelectedPhotos, parentAlert.allowOrder);
                         photoViewerProvider.init(arrayList);
                         ArrayList<Object> objectArrayList = new ArrayList<>(arrayList);
                         PhotoViewer.getInstance().openPhotoForSelect(objectArrayList, position, type, false, photoViewerProvider, chatActivity);
                         if (photoLayout.captionForAllMedia()) {
-                            PhotoViewer.getInstance().setCaption(parentAlert.getCommentTextView().getText());
+                            PhotoViewer.getInstance().setCaption(parentAlert.getCommentView().getText());
                         }
                     }
                     tapMediaCell = null;
@@ -1905,6 +2032,13 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             private float groupWidth = 0, groupHeight = 0;
             private float previousGroupWidth = 0, previousGroupHeight = 0;
             public ArrayList<MediaCell> media = new ArrayList<>();
+            public long stars;
+
+            public void detach() {
+                for (int i = 0; i < media.size(); ++i) {
+                    media.get(i).detach();
+                }
+            }
 
             private class MediaCell {
                 public PreviewGroupCell groupCell = PreviewGroupCell.this;
@@ -1931,7 +2065,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
 
                 private String videoDurationText = null;
 
-                private SpoilerEffect spoilerEffect = new SpoilerEffect();
+                private SpoilerEffect2 spoilerEffect;
                 private Path path = new Path();
                 private float[] radii = new float[8];
 
@@ -1956,6 +2090,13 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
                     spoilerCrossfadeBitmap = bitmap;
                     spoilerCrossfadeProgress = 0f;
                     invalidate();
+                }
+
+                public void detach() {
+                    if (spoilerEffect != null) {
+                        spoilerEffect.detach(PreviewGroupsView.this);
+                        spoilerEffect = null;
+                    }
                 }
 
                 private void setImage(MediaController.PhotoEntry photoEntry) {
@@ -2180,7 +2321,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
 
                         if (textPaint == null) {
                             textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-                            textPaint.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+                            textPaint.setTypeface(AndroidUtilities.bold());
                         }
                         textPaint.setColor(getThemedColor(Theme.key_chat_attachCheckBoxCheck));
                         final float textSize;
@@ -2223,7 +2364,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
                         if (videoDurationBitmap == null || videoDurationBitmapText == null || !videoDurationBitmapText.equals(durationText)) {
                             if (videoDurationTextPaint == null) {
                                 videoDurationTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-                                videoDurationTextPaint.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+                                videoDurationTextPaint.setTypeface(AndroidUtilities.bold());
                                 videoDurationTextPaint.setColor(0xffffffff);
                             }
                             final float textSize = AndroidUtilities.dp(12);
@@ -2352,10 +2493,10 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
                         blurredImage.setAlpha(scale);
                         blurredImage.draw(canvas);
 
-                        int sColor = Color.WHITE;
-                        spoilerEffect.setColor(ColorUtils.setAlphaComponent(sColor, (int) (Color.alpha(sColor) * 0.325f * scale)));
-                        spoilerEffect.setBounds(0, 0, getWidth(), getHeight());
-                        spoilerEffect.draw(canvas);
+                        if (spoilerEffect == null) {
+                            spoilerEffect = SpoilerEffect2.getInstance(PreviewGroupsView.this);
+                        }
+                        spoilerEffect.draw(canvas, PreviewGroupsView.this, getWidth(), getHeight());
                         canvas.restore();
 
                         invalidate();
@@ -2434,11 +2575,13 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
                 groupWidth = group.width / 1000f;
                 groupHeight = group.height;
                 lastMediaUpdate = animated ? now : 0;
+                stars = 0;
                 List<MediaController.PhotoEntry> photoEntries = new ArrayList<>(group.positions.keySet());
                 final int photoEntriesCount = photoEntries.size();
                 for (int j = 0; j < photoEntriesCount; ++j) {
                     MediaController.PhotoEntry photoEntry = photoEntries.get(j);
                     MessageObject.GroupedMessagePosition pos = group.positions.get(photoEntry);
+                    stars = Math.max(stars, photoEntry.starsAmount);
                     MediaCell properCell = null;
                     final int mediaCount = media.size();
                     for (int i = 0; i < mediaCount; ++i) {
@@ -2465,6 +2608,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
                     if (!group.positions.containsKey(cell.photoEntry)) {
                         // old cell, remove it
                         if (cell.scale <= 0 && cell.lastUpdate + cell.updateDuration <= now) {
+                            cell.detach();
                             media.remove(i);
                             i--;
                             mediaCount--;
@@ -2488,16 +2632,21 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
             }
 
             public float measure() {
-                final float maxHeight = Math.max(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y) * 0.5f;
+                final float maxHeight = getGroupHeightUnit();
                 return AndroidUtilities.lerp(previousGroupHeight, this.groupHeight, getT()) * maxHeight * getPreviewScale(); // height
             }
             public float maxHeight() {
-                final float maxHeight = Math.max(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y) * 0.5f;
+                final float maxHeight = getGroupHeightUnit();
                 return getT() >= 0.95f ? this.groupHeight * maxHeight * getPreviewScale() : measure();
             }
 
-            private Theme.MessageDrawable messageBackground = (Theme.MessageDrawable) getThemedDrawable(Theme.key_drawable_msgOutMedia);
-            private Theme.MessageDrawable.PathDrawParams backgroundCacheParams = new Theme.MessageDrawable.PathDrawParams();
+            private final RectF buttonTextRect = new RectF();
+            private Text buttonText;
+            private long buttonTextPrice;
+            private final Paint buttonTextBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            private final MessageDrawable messageBackground = (MessageDrawable) getThemedDrawable(Theme.key_drawable_msgOutMedia);
+            private final MessageDrawable.PathDrawParams backgroundCacheParams = new MessageDrawable.PathDrawParams();
             public boolean draw(Canvas canvas) {
                 boolean update = false;
                 final float t = interpolator.getInterpolation(Math.min(1, (SystemClock.elapsedRealtime() - lastMediaUpdate) / (float) updateDuration));
@@ -2505,7 +2654,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
                     update = true;
                 }
 
-                final float maxHeight = Math.max(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y) * 0.5f;
+                final float maxHeight = getGroupHeightUnit();
                 float groupWidth = AndroidUtilities.lerp(previousGroupWidth, this.groupWidth, t) * getWidth() * getPreviewScale(),
                       groupHeight = AndroidUtilities.lerp(previousGroupHeight, this.groupHeight, t) * maxHeight * getPreviewScale();
 
@@ -2532,6 +2681,7 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
 
                 width = right - left;
                 height = bottom - top;
+
                 final int count = media.size();
                 for (int i = 0; i < count; ++i) {
                     MediaCell cell = media.get(i);
@@ -2545,13 +2695,35 @@ public class ChatAttachAlertPhotoLayoutPreview extends ChatAttachAlert.AttachAle
                         update = true;
                     }
                 }
+
+                drawStarsButton(canvas);
+
                 return update;
+            }
+
+            public void drawStarsButton(Canvas canvas) {
+                if (stars <= 0) return;
+
+                if (buttonText == null || buttonTextPrice != stars) {
+                    buttonText = new Text(StarsIntroActivity.replaceStarsWithPlain(LocaleController.formatPluralStringComma("UnlockPaidContent", (int) (buttonTextPrice = stars)), .7f), 14, AndroidUtilities.bold());
+                }
+                final float buttonWidth = dp(14 + 14) + buttonText.getCurrentWidth();
+                final float buttonHeight = dp(32);
+                buttonTextRect.set(
+                        left + (width - buttonWidth) / 2f,
+                        top + (height - buttonHeight) / 2f,
+                        left + (width + buttonWidth) / 2f,
+                        top + (height + buttonHeight) / 2f
+                );
+                buttonTextBgPaint.setColor(0x60000000);
+                canvas.drawRoundRect(buttonTextRect, buttonHeight / 2f, buttonHeight / 2f, buttonTextBgPaint);
+                buttonText.draw(canvas, left + width / 2f - buttonWidth / 2f + dp(14), top + height / 2f, 0xFFFFFFFF, 1f);
             }
         }
     }
 
     public Drawable getThemedDrawable(String drawableKey) {
-        Drawable drawable = themeDelegate.getDrawable(drawableKey);
+        Drawable drawable = themeDelegate != null ? themeDelegate.getDrawable(drawableKey) : null;
         return drawable != null ? drawable : Theme.getThemeDrawable(drawableKey);
     }
 }

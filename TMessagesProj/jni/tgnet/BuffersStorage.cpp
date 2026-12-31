@@ -95,6 +95,7 @@ void BuffersStorage::reuseFreeBuffer(NativeByteBuffer *buffer) {
         maxCount = 80;
     } else if (capacity == 1024 + 200) {
         arrayToReuse = &freeBuffers1024;
+        maxCount = 80;
     } else if (capacity == 4096 + 200) {
         arrayToReuse = &freeBuffers4096;
     } else if (capacity == 16384 + 200) {
@@ -104,6 +105,8 @@ void BuffersStorage::reuseFreeBuffer(NativeByteBuffer *buffer) {
     } else if (capacity == 160000) {
         arrayToReuse = &freeBuffersBig;
     }
+    bool shouldDelete = false;
+
     if (arrayToReuse != nullptr) {
         if (isThreadSafe) {
             pthread_mutex_lock(&mutex);
@@ -112,12 +115,16 @@ void BuffersStorage::reuseFreeBuffer(NativeByteBuffer *buffer) {
             arrayToReuse->push_back(buffer);
         } else {
             if (LOGS_ENABLED) DEBUG_D("too much %d buffers", capacity);
-            delete buffer;
+            shouldDelete = true;
         }
         if (isThreadSafe) {
             pthread_mutex_unlock(&mutex);
         }
     } else {
+        shouldDelete = true;
+    }
+
+    if (shouldDelete) {
         delete buffer;
     }
 }

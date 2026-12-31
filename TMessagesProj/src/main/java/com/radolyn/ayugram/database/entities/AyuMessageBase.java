@@ -4,7 +4,10 @@
  * We do not and cannot prevent the use of our code,
  * but be respectful and credit the original author.
  *
- * Copyright @Radolyn, 2023
+ * Copyright @Radolyn, 2026
+ *
+ * Licensed under the GNU GPL v. 3 or later, with the additional terms
+ * in ADDITIONAL_TERMS.md at the root of the repository.
  */
 
 package com.radolyn.ayugram.database.entities;
@@ -18,33 +21,31 @@ public abstract class AyuMessageBase {
     public long topicId;
     public int messageId;
     public int date;
-
     public int flags;
-
     public int editDate;
     public int views;
-
     public int fwdFlags;
     public long fwdFromId;
     public String fwdName;
     public int fwdDate;
     public String fwdPostAuthor;
-
+    public String postAuthor;
     public int replyFlags;
     public int replyMessageId;
     public long replyPeerId;
     public int replyTopId;
     public boolean replyForumTopic;
-
+    public byte[] replySerialized;
+    public byte[] replyMarkupSerialized;
     public int entityCreateDate;
-
-    public String text; // plain text
-    public byte[] textEntities; // TL serialized
-    public String mediaPath; // full path
-    public String hqThumbPath; // full path
-    public int documentType; // see DOCUMENT_TYPE_*
-    public byte[] documentSerialized; // for sticker; TL serialized
-    public byte[] thumbsSerialized; // for video/etc.; TL serialized
-    public byte[] documentAttributesSerialized; // for video/voice/etc.; TL serialized
+    public String text;
+    public byte[] textEntities;
+    public String mediaPath;
+    public String hqThumbPath;
+    public int documentType;
+    public byte[] documentSerialized;
+    public byte[] thumbsSerialized;
+    public byte[] documentAttributesSerialized;
     public String mimeType;
+    public byte[] richMessageSerialized;
 }

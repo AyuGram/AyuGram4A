@@ -31,10 +31,10 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.MotionBackgroundDrawable;
+import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 import org.telegram.ui.GroupCallActivity;
 import org.webrtc.RendererCommon;
-import org.webrtc.TextureViewRenderer;
+import org.telegram.messenger.voip.render.TextureViewRenderer;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -52,6 +52,7 @@ public class VoIPTextureView extends FrameLayout {
     public TextureView blurRenderer;
     public final ImageView imageView;
     public View backgroundView;
+    private View placeholderView;
     private FrameLayout screencastView;
     private ImageView screencastImage;
     private TextView screencastText;
@@ -167,12 +168,12 @@ public class VoIPTextureView extends FrameLayout {
         screencastView.addView(screencastImage, LayoutHelper.createFrame(82, 82, Gravity.CENTER, 0, 0, 0, 60));
 
         screencastText = new TextView(getContext());
-        screencastText.setText(LocaleController.getString("VoipVideoScreenSharing", R.string.VoipVideoScreenSharing));
+        screencastText.setText(LocaleController.getString(R.string.VoipVideoScreenSharing));
         screencastText.setGravity(Gravity.CENTER);
         screencastText.setLineSpacing(AndroidUtilities.dp(2), 1.0f);
         screencastText.setTextColor(0xffffffff);
         screencastText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        screencastText.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+        screencastText.setTypeface(AndroidUtilities.bold());
         screencastView.addView(screencastText, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 21, 28, 21, 0));
 
         if (applyRoundRadius) {
@@ -210,6 +211,23 @@ public class VoIPTextureView extends FrameLayout {
             Display display = ((WindowManager) getContext().getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay();
             renderer.setScreenRotation(display.getRotation());
         }
+    }
+
+    @Override
+    protected boolean drawChild(@NonNull Canvas canvas, View child, long drawingTime) {
+        if (AndroidUtilities.makingGlobalBlurBitmap && (child == renderer || child == blurRenderer)) {
+            return false;
+        }
+        return super.drawChild(canvas, child, drawingTime);
+    }
+
+    public View getPlaceholderView() {
+        if (placeholderView == null) {
+            placeholderView = new View(getContext());
+            addView(placeholderView, LayoutHelper.createFrameMatchParent());
+        }
+
+        return placeholderView;
     }
 
     public void setScreenshareMiniProgress(float progress, boolean value) {
@@ -261,6 +279,30 @@ public class VoIPTextureView extends FrameLayout {
     protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
 
+        if (AndroidUtilities.makingGlobalBlurBitmap) {
+            if (blurRenderer != null) {
+                canvas.save();
+                canvas.translate(blurRenderer.getX(), blurRenderer.getY());
+                Bitmap bitmap = blurRenderer.getBitmap();
+                if (bitmap != null) {
+                    canvas.scale((float) blurRenderer.getWidth() / bitmap.getWidth(), (float) blurRenderer.getHeight() / bitmap.getHeight());
+                    canvas.drawBitmap(bitmap, 0, 0, null);
+                }
+                canvas.restore();
+            }
+
+            if (renderer != null) {
+                canvas.save();
+                canvas.translate(renderer.getX(), renderer.getY());
+                Bitmap bitmap = renderer.getBitmap();
+                if (bitmap != null) {
+                    canvas.scale((float) renderer.getWidth() / bitmap.getWidth(), (float) renderer.getHeight() / bitmap.getHeight());
+                    canvas.drawBitmap(bitmap, 0, 0, null);
+                }
+                canvas.restore();
+            }
+        }
+
         if (imageView.getVisibility() == View.VISIBLE && renderer.isFirstFrameRendered()) {
             stubVisibleProgress -= 16f / 150f;
             if (stubVisibleProgress <= 0) {
@@ -283,7 +325,7 @@ public class VoIPTextureView extends FrameLayout {
     public void saveCameraLastBitmap() {
         Bitmap bitmap = renderer.getBitmap(150, 150);
         if (bitmap != null && bitmap.getPixel(0, 0) != 0) {
-            Utilities.blurBitmap(bitmap, 3, 1, bitmap.getWidth(), bitmap.getHeight(), bitmap.getRowBytes());
+            Utilities.blurBitmap(bitmap, 3);
             try {
                 File file = new File(ApplicationLoader.getFilesDirFixed(), "voip_icthumb.jpg");
                 FileOutputStream stream = new FileOutputStream(file);

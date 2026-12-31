@@ -3,7 +3,7 @@ package org.telegram.messenger;
 import android.text.TextUtils;
 import android.util.LongSparseArray;
 
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 
 import java.io.File;
 import java.nio.ByteBuffer;
@@ -17,22 +17,22 @@ public class CacheByChatsController {
     public static int KEEP_MEDIA_ONE_DAY = 3;
     public static int KEEP_MEDIA_ONE_WEEK = 0;
     public static int KEEP_MEDIA_ONE_MONTH = 1;
+    public static int KEEP_MEDIA_TWO_DAY = 6;
     //TEST VALUE
     public static int KEEP_MEDIA_ONE_MINUTE = 5;
 
     public static final int KEEP_MEDIA_TYPE_USER = 0;
     public static final int KEEP_MEDIA_TYPE_GROUP = 1;
     public static final int KEEP_MEDIA_TYPE_CHANNEL = 2;
+    public static final int KEEP_MEDIA_TYPE_STORIES = 3;
 
     private final int currentAccount;
 
-    int[] keepMediaByTypes = {-1, -1, -1};
+    private boolean gotKeepMediaByTypes = false;
+    private final int[] keepMediaByTypes = { -1, -1, -1, -1 };
 
     public CacheByChatsController(int currentAccount) {
         this.currentAccount = currentAccount;
-        for (int i = 0; i < 3; i++) {
-            keepMediaByTypes[i] = SharedConfig.getPreferences().getInt("keep_media_type_" + i, getDefault(i));
-        }
     }
 
     public static int getDefault(int type) {
@@ -42,6 +42,8 @@ public class CacheByChatsController {
             return KEEP_MEDIA_ONE_MONTH;
         } else if (type == KEEP_MEDIA_TYPE_CHANNEL) {
             return KEEP_MEDIA_ONE_WEEK;
+        } else if (type == KEEP_MEDIA_TYPE_STORIES) {
+            return KEEP_MEDIA_TWO_DAY;
         }
         return SharedConfig.keepMedia;
     }
@@ -51,12 +53,14 @@ public class CacheByChatsController {
             return LocaleController.formatPluralString("Minutes", 1);
         } else if (keepMedia == KEEP_MEDIA_ONE_DAY) {
             return LocaleController.formatPluralString("Days", 1);
+        } else if (keepMedia == KEEP_MEDIA_TWO_DAY) {
+            return LocaleController.formatPluralString("Days", 2);
         } else if (keepMedia == KEEP_MEDIA_ONE_WEEK) {
             return LocaleController.formatPluralString("Weeks", 1);
         } else if (keepMedia == KEEP_MEDIA_ONE_MONTH) {
             return LocaleController.formatPluralString("Months", 1);
         }
-        return LocaleController.getString("AutoDeleteMediaNever", R.string.AutoDeleteMediaNever);
+        return LocaleController.getString(R.string.AutoDeleteMediaNever);
     }
 
     public static long getDaysInSeconds(int keepMedia) {
@@ -67,7 +71,9 @@ public class CacheByChatsController {
             seconds = 60L * 60L * 24L * 30L;
         } else if (keepMedia == CacheByChatsController.KEEP_MEDIA_ONE_DAY) {
             seconds = 60L * 60L * 24L;
-        } else if (keepMedia == CacheByChatsController.KEEP_MEDIA_ONE_MINUTE && BuildVars.DEBUG_PRIVATE_VERSION) { //one min
+        } else if (keepMedia == CacheByChatsController.KEEP_MEDIA_TWO_DAY) {
+            seconds = 60L * 60L * 24L * 2;
+        }else if (keepMedia == CacheByChatsController.KEEP_MEDIA_ONE_MINUTE && BuildVars.DEBUG_PRIVATE_VERSION) { //one min
             seconds = 60L;
         } else {
             seconds = Long.MAX_VALUE;
@@ -114,6 +120,12 @@ public class CacheByChatsController {
     }
 
     public int getKeepMedia(int type) {
+        if (!gotKeepMediaByTypes) {
+            gotKeepMediaByTypes = true;
+            for (int i = 0; i < 4; i++) {
+                keepMediaByTypes[i] = SharedConfig.getPreferences().getInt("keep_media_type_" + i, getDefault(i));
+            }
+        }
         if (keepMediaByTypes[type] == -1) {
             return SharedConfig.keepMedia;
         }
@@ -121,6 +133,12 @@ public class CacheByChatsController {
     }
 
     public void setKeepMedia(int type, int keepMedia) {
+        if (!gotKeepMediaByTypes) {
+            gotKeepMediaByTypes = true;
+            for (int i = 0; i < 4; i++) {
+                keepMediaByTypes[i] = SharedConfig.getPreferences().getInt("keep_media_type_" + i, getDefault(i));
+            }
+        }
         keepMediaByTypes[type] = keepMedia;
         SharedConfig.getPreferences().edit().putInt("keep_media_type_" + type, keepMedia).apply();
     }
@@ -135,7 +153,7 @@ public class CacheByChatsController {
             if (dialogId >= 0) {
                 type = KEEP_MEDIA_TYPE_USER;
             } else {
-                TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+                TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
                 if (chat == null) {
                     chat = MessagesStorage.getInstance(currentAccount).getChatSync(-dialogId);
                 }
@@ -187,6 +205,7 @@ public class CacheByChatsController {
         final File file;
         int keepMedia = -1;
         int dialogType = KEEP_MEDIA_TYPE_CHANNEL;
+        boolean isStory;
 
         public KeepMediaFile(File file) {
             this.file = file;

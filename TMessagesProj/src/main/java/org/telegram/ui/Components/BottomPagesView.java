@@ -11,6 +11,7 @@ import androidx.viewpager.widget.ViewPager;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeColors;
 
 public class BottomPagesView extends View {
 
@@ -53,7 +54,10 @@ public class BottomPagesView extends View {
     protected void onDraw(Canvas canvas) {
         float d = AndroidUtilities.dp(5);
         if (colorKey >= 0) {
-            paint.setColor((Theme.getColor(colorKey) & 0x00ffffff) | 0xb4000000);
+            int color = colorKey == Theme.key_chats_unreadCounterMuted && Theme.isCurrentThemeMonet()
+                    ? Theme.getColor(Theme.key_checkboxSquareUnchecked)
+                    : Theme.getColor(colorKey);
+            paint.setColor((color & 0x00ffffff) | 0xb4000000);
         } else {
             paint.setColor(Theme.getCurrentTheme().isDark() ? 0xff555555 : 0xffbbbbbb);
         }
@@ -70,7 +74,7 @@ public class BottomPagesView extends View {
         if (selectedColorKey >= 0) {
             paint.setColor(Theme.getColor(selectedColorKey));
         } else {
-            paint.setColor(0xff2ca5e0);
+            paint.setColor(ThemeColors.TELEGRAM_COLOR);
         }
         x = currentPage * AndroidUtilities.dp(11);
         if (progress != 0) {

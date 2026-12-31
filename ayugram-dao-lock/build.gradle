@@ -1,0 +1,14 @@
+apply plugin: 'org.jetbrains.kotlin.jvm'
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'com.google.devtools.ksp:symbol-processing-api:2.3.6'
+}
+
+kotlin {
+    jvmToolchain(17)
+}

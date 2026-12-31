@@ -8,6 +8,7 @@
 
 package org.telegram.messenger;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
@@ -27,8 +28,11 @@ import androidx.collection.LongSparseArray;
 import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.SQLite.SQLitePreparedStatement;
 import org.telegram.tgnet.NativeByteBuffer;
-import org.telegram.tgnet.TLObject;
+import org.telegram.tgnet.TLMethod;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
+import org.telegram.ui.Components.PermissionRequest;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -56,9 +60,6 @@ public class LocationController extends BaseController implements NotificationCe
     private SparseIntArray requests = new SparseIntArray();
     private LongSparseArray<Boolean> cacheRequests = new LongSparseArray<>();
     private long locationEndWatchTime;
-    private boolean shareMyCurrentLocation;
-
-    private boolean lookingForPeopleNearby;
 
     public ArrayList<SharingLocationInfo> sharingLocationsUI = new ArrayList<>();
     private LongSparseArray<SharingLocationInfo> sharingLocationsMapUI = new LongSparseArray<>();
@@ -73,9 +74,6 @@ public class LocationController extends BaseController implements NotificationCe
     private final static int FOREGROUND_UPDATE_TIME = 20 * 1000;
     private final static int WATCH_LOCATION_TIMEOUT = 65 * 1000;
     private final static int SEND_NEW_LOCATION_TIME = 2 * 1000;
-
-    private ArrayList<TLRPC.TL_peerLocated> cachedNearbyUsers = new ArrayList<>();
-    private ArrayList<TLRPC.TL_peerLocated> cachedNearbyChats = new ArrayList<>();
 
     private ILocationServiceProvider.ILocationRequest locationRequest;
 
@@ -202,7 +200,7 @@ public class LocationController extends BaseController implements NotificationCe
                     if (!replaced) {
                         messages.add(messageObject.messageOwner);
                     }
-                } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGeoProximityReached) {
+                } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGeoProximityReached) {
                     long dialogId = messageObject.getDialogId();
                     if (DialogObject.isUserDialog(dialogId)) {
                         setProximityLocation(dialogId, 0, false);
@@ -282,7 +280,7 @@ public class LocationController extends BaseController implements NotificationCe
                         break;
                     case ILocationServiceProvider.STATUS_RESOLUTION_REQUIRED:
                         Utilities.stageQueue.postRunnable(() -> {
-                            if (lookingForPeopleNearby || !sharingLocations.isEmpty()) {
+                            if (!sharingLocations.isEmpty()) {
                                 AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.needShowPlayServicesAlert, status));
                             }
                         });
@@ -308,7 +306,7 @@ public class LocationController extends BaseController implements NotificationCe
             if (!permissionsGranted) {
                 servicesAvailable = false;
             }
-            if (shareMyCurrentLocation || lookingForPeopleNearby || !sharingLocations.isEmpty()) {
+            if (!sharingLocations.isEmpty()) {
                 if (permissionsGranted) {
                     try {
                         ApplicationLoader.getLocationServiceProvider().getLastLocation(this::setLastKnownLocation);
@@ -366,7 +364,7 @@ public class LocationController extends BaseController implements NotificationCe
                 final SharingLocationInfo info = sharingLocations.get(a);
                 if (info.messageObject.messageOwner.media != null && info.messageObject.messageOwner.media.geo != null && info.lastSentProximityMeters == info.proximityMeters) {
                     int messageDate = info.messageObject.messageOwner.edit_date != 0 ? info.messageObject.messageOwner.edit_date : info.messageObject.messageOwner.date;
-                    TLRPC.GeoPoint point = info.messageObject.messageOwner.media.geo;
+                    TLGen_GeoPoint point = info.messageObject.messageOwner.media.geo;
                     if (Math.abs(date - messageDate) < 10) {
                         Location.distanceBetween(point.lat, point._long, lastKnownLocation.getLatitude(), lastKnownLocation.getLongitude(), result);
                         if (result[0] < 1.0f) {
@@ -374,13 +372,12 @@ public class LocationController extends BaseController implements NotificationCe
                         }
                     }
                 }
-                TLRPC.TL_messages_editMessage req = new TLRPC.TL_messages_editMessage();
+                TLMethod_messages_editMessage req = new TLMethod_messages_editMessage();
                 req.peer = getMessagesController().getInputPeer(info.did);
                 req.id = info.mid;
-                req.flags |= 16384;
                 req.media = new TLRPC.TL_inputMediaGeoLive();
                 req.media.stopped = false;
-                req.media.geo_point = new TLRPC.TL_inputGeoPoint();
+                req.media.geo_point = new TLGen_InputGeoPoint_inputGeoPoint();
                 req.media.geo_point.lat = AndroidUtilities.fixLocationCoord(lastKnownLocation.getLatitude());
                 req.media.geo_point._long = AndroidUtilities.fixLocationCoord(lastKnownLocation.getLongitude());
                 req.media.geo_point.accuracy_radius = (int) lastKnownLocation.getAccuracy();
@@ -415,16 +412,16 @@ public class LocationController extends BaseController implements NotificationCe
                     if ((req.flags & 8) != 0) {
                         info.lastSentProximityMeters = req.media.proximity_notification_radius;
                     }
-                    TLRPC.Updates updates = (TLRPC.Updates) response;
+                    TLGen_Updates updates = (TLGen_Updates) response;
                     boolean updated = false;
                     for (int a1 = 0; a1 < updates.updates.size(); a1++) {
-                        TLRPC.Update update = updates.updates.get(a1);
-                        if (update instanceof TLRPC.TL_updateEditMessage) {
+                        TLGen_Update update = updates.updates.get(a1);
+                        if (update instanceof TLGen_Update_updateEditMessage) {
                             updated = true;
-                            info.messageObject.messageOwner = ((TLRPC.TL_updateEditMessage) update).message;
-                        } else if (update instanceof TLRPC.TL_updateEditChannelMessage) {
+                            info.messageObject.messageOwner = ((TLGen_Update_updateEditMessage) update).message;
+                        } else if (update instanceof TLGen_Update_updateEditChannelMessage) {
                             updated = true;
-                            info.messageObject.messageOwner = ((TLRPC.TL_updateEditChannelMessage) update).message;
+                            info.messageObject.messageOwner = ((TLGen_Update_updateEditChannelMessage) update).message;
                         }
                     }
                     if (updated) {
@@ -435,23 +432,8 @@ public class LocationController extends BaseController implements NotificationCe
                 requests.put(reqId[0], 0);
             }
         }
-        if (shareMyCurrentLocation) {
-            UserConfig userConfig = getUserConfig();
-            userConfig.lastMyLocationShareTime = (int) (System.currentTimeMillis() / 1000);
-            userConfig.saveConfig(false);
-
-            TLRPC.TL_contacts_getLocated req = new TLRPC.TL_contacts_getLocated();
-            req.geo_point = new TLRPC.TL_inputGeoPoint();
-            req.geo_point.lat = lastKnownLocation.getLatitude();
-            req.geo_point._long = lastKnownLocation.getLongitude();
-            req.background = true;
-            getConnectionsManager().sendRequest(req, (response, error) -> {
-
-            });
-        }
         getConnectionsManager().resumeNetworkMaybe();
-        if (shouldStopGps() || shareMyCurrentLocation) {
-            shareMyCurrentLocation = false;
+        if (shouldStopGps()) {
             stop(false);
         }
     }
@@ -470,11 +452,8 @@ public class LocationController extends BaseController implements NotificationCe
 
     protected void update() {
         UserConfig userConfig = getUserConfig();
-        if (ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePaused && !shareMyCurrentLocation &&
-                userConfig.isClientActivated() && userConfig.isConfigLoaded() && userConfig.sharingMyLocationUntil != 0 && Math.abs(System.currentTimeMillis() / 1000 - userConfig.lastMyLocationShareTime) >= 60 * 60) {
-            shareMyCurrentLocation = true;
-        }
         if (!sharingLocations.isEmpty()) {
+            boolean expired = false;
             for (int a = 0; a < sharingLocations.size(); a++) {
                 final SharingLocationInfo info = sharingLocations.get(a);
                 int currentTime = getConnectionsManager().getCurrentTime();
@@ -491,7 +470,11 @@ public class LocationController extends BaseController implements NotificationCe
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.liveLocationsChanged);
                     });
                     a--;
+                    expired = true;
                 }
+            }
+            if (expired && sharingLocations.isEmpty()) {
+                stop(true);
             }
         }
         if (started) {
@@ -504,8 +487,8 @@ public class LocationController extends BaseController implements NotificationCe
                 lastLocationSendTime = SystemClock.elapsedRealtime();
                 broadcastLastKnownLocation(cancelAll);
             }
-        } else if (!sharingLocations.isEmpty() || shareMyCurrentLocation) {
-            if (shareMyCurrentLocation || Math.abs(lastLocationSendTime - SystemClock.elapsedRealtime()) > BACKGROUD_UPDATE_TIME) {
+        } else if (!sharingLocations.isEmpty()) {
+            if (Math.abs(lastLocationSendTime - SystemClock.elapsedRealtime()) > BACKGROUD_UPDATE_TIME) {
                 lastLocationStartTime = SystemClock.elapsedRealtime();
                 start();
             }
@@ -516,7 +499,11 @@ public class LocationController extends BaseController implements NotificationCe
         if (!shouldStopGps()) {
             return false;
         }
-        return Math.abs(lastLocationSendTime - SystemClock.elapsedRealtime()) >= SEND_NEW_LOCATION_TIME;
+        if (Math.abs(lastLocationSendTime - SystemClock.elapsedRealtime()) < SEND_NEW_LOCATION_TIME) {
+            return false;
+        }
+        // wait for a fix taken after the provider was started, update() sends anyway after LOCATION_ACQUIRE_TIME
+        return lastKnownLocation != null && lastKnownLocation.getElapsedRealtimeNanos() / 1000000 >= lastLocationStartTime;
     }
 
     public void cleanup() {
@@ -524,8 +511,6 @@ public class LocationController extends BaseController implements NotificationCe
         sharingLocationsMapUI.clear();
         locationsCache.clear();
         cacheRequests.clear();
-        cachedNearbyUsers.clear();
-        cachedNearbyChats.clear();
         lastReadLocationTime.clear();
         stopService();
         Utilities.stageQueue.postRunnable(() -> {
@@ -548,19 +533,6 @@ public class LocationController extends BaseController implements NotificationCe
         }
     }
 
-    public void setCachedNearbyUsersAndChats(ArrayList<TLRPC.TL_peerLocated> u, ArrayList<TLRPC.TL_peerLocated> c) {
-        cachedNearbyUsers = new ArrayList<>(u);
-        cachedNearbyChats = new ArrayList<>(c);
-    }
-
-    public ArrayList<TLRPC.TL_peerLocated> getCachedNearbyUsers() {
-        return cachedNearbyUsers;
-    }
-
-    public ArrayList<TLRPC.TL_peerLocated> getCachedNearbyChats() {
-        return cachedNearbyChats;
-    }
-
     protected void addSharingLocation(TLRPC.Message message) {
         final SharingLocationInfo info = new SharingLocationInfo();
         info.did = message.dialog_id;
@@ -569,7 +541,11 @@ public class LocationController extends BaseController implements NotificationCe
         info.lastSentProximityMeters = info.proximityMeters = message.media.proximity_notification_radius;
         info.account = currentAccount;
         info.messageObject = new MessageObject(currentAccount, message, false, false);
-        info.stopTime = getConnectionsManager().getCurrentTime() + info.period;
+        if (info.period == 0x7FFFFFFF) {
+            info.stopTime = Integer.MAX_VALUE;
+        } else {
+            info.stopTime = getConnectionsManager().getCurrentTime() + info.period;
+        }
         final SharingLocationInfo old = sharingLocationsMap.get(info.did);
         sharingLocationsMap.put(info.did, info);
         if (old != null) {
@@ -635,8 +611,8 @@ public class LocationController extends BaseController implements NotificationCe
     private void loadSharingLocations() {
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
             final ArrayList<SharingLocationInfo> result = new ArrayList<>();
-            final ArrayList<TLRPC.User> users = new ArrayList<>();
-            final ArrayList<TLRPC.Chat> chats = new ArrayList<>();
+            final ArrayList<TLGen_User> users = new ArrayList<>();
+            final ArrayList<TLGen_Chat> chats = new ArrayList<>();
             try {
                 ArrayList<Long> usersToLoad = new ArrayList<>();
                 ArrayList<Long> chatsToLoad = new ArrayList<>();
@@ -670,9 +646,7 @@ public class LocationController extends BaseController implements NotificationCe
                 if (!chatsToLoad.isEmpty()) {
                     getMessagesStorage().getChatsInternal(TextUtils.join(",", chatsToLoad), chats);
                 }
-                if (!usersToLoad.isEmpty()) {
-                    getMessagesStorage().getUsersInternal(TextUtils.join(",", usersToLoad), users);
-                }
+                getMessagesStorage().getUsersInternal(usersToLoad, users);
             } catch (Exception e) {
                 FileLog.e(e);
             }
@@ -743,18 +717,17 @@ public class LocationController extends BaseController implements NotificationCe
             final SharingLocationInfo info = sharingLocationsMap.get(did);
             sharingLocationsMap.remove(did);
             if (info != null) {
-                TLRPC.TL_messages_editMessage req = new TLRPC.TL_messages_editMessage();
+                TLMethod_messages_editMessage req = new TLMethod_messages_editMessage();
                 req.peer = getMessagesController().getInputPeer(info.did);
                 req.id = info.mid;
-                req.flags |= 16384;
                 req.media = new TLRPC.TL_inputMediaGeoLive();
                 req.media.stopped = true;
-                req.media.geo_point = new TLRPC.TL_inputGeoPointEmpty();
+                req.media.geo_point = new TLGen_InputGeoPoint_inputGeoPointEmpty();
                 getConnectionsManager().sendRequest(req, (response, error) -> {
                     if (error != null) {
                         return;
                     }
-                    getMessagesController().processUpdates((TLRPC.Updates) response, false);
+                    getMessagesController().processUpdates((TLGen_Updates) response, false);
                 });
                 sharingLocations.remove(info);
                 saveSharingLocation(info, 1);
@@ -775,36 +748,57 @@ public class LocationController extends BaseController implements NotificationCe
 
     private void startService() {
         try {
-            /*if (Build.VERSION.SDK_INT >= 26) {
-                ApplicationLoader.applicationContext.startForegroundService(new Intent(ApplicationLoader.applicationContext, LocationSharingService.class));
-            } else {*/
+            if (PermissionRequest.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) || PermissionRequest.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
                 ApplicationLoader.applicationContext.startService(new Intent(ApplicationLoader.applicationContext, LocationSharingService.class));
-            //}
+            } else {
+                LocationSharingService.showPausedNotification();
+            }
         } catch (Throwable e) {
+            // not allowed from background, onAppResumed restarts it once the app is visible
             FileLog.e(e);
+            LocationSharingService.showPausedNotification();
         }
     }
 
     private void stopService() {
+        if (getLocationsCount() > 0) {
+            // other accounts are still sharing
+            return;
+        }
+        LocationSharingService.hidePausedNotification();
         ApplicationLoader.applicationContext.stopService(new Intent(ApplicationLoader.applicationContext, LocationSharingService.class));
+    }
+
+    // startService fails silently in background (after a process restart or a service timeout), so the sharing
+    // would stay in UI without updates and expiration checks; restart the service once the app is visible
+    public static void onAppResumed() {
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (!UserConfig.getInstance(a).isClientActivated()) {
+                continue;
+            }
+            final LocationController controller = getInstance(a);
+            if (!controller.sharingLocationsUI.isEmpty()) {
+                controller.startService();
+                return;
+            }
+        }
     }
 
     public void removeAllLocationSharings() {
         Utilities.stageQueue.postRunnable(() -> {
             for (int a = 0; a < sharingLocations.size(); a++) {
                 SharingLocationInfo info = sharingLocations.get(a);
-                TLRPC.TL_messages_editMessage req = new TLRPC.TL_messages_editMessage();
+                TLMethod_messages_editMessage req = new TLMethod_messages_editMessage();
                 req.peer = getMessagesController().getInputPeer(info.did);
                 req.id = info.mid;
-                req.flags |= 16384;
                 req.media = new TLRPC.TL_inputMediaGeoLive();
                 req.media.stopped = true;
-                req.media.geo_point = new TLRPC.TL_inputGeoPointEmpty();
+                req.media.geo_point = new TLGen_InputGeoPoint_inputGeoPointEmpty();
                 getConnectionsManager().sendRequest(req, (response, error) -> {
                     if (error != null) {
                         return;
                     }
-                    getMessagesController().processUpdates((TLRPC.Updates) response, false);
+                    getMessagesController().processUpdates((TLGen_Updates) response, false);
                 });
             }
             sharingLocations.clear();
@@ -880,9 +874,6 @@ public class LocationController extends BaseController implements NotificationCe
     }
 
     private void stop(boolean empty) {
-        if (lookingForPeopleNearby || shareMyCurrentLocation) {
-            return;
-        }
         started = false;
         if (checkServices()) {
             try {
@@ -899,17 +890,6 @@ public class LocationController extends BaseController implements NotificationCe
         }
     }
 
-    public void startLocationLookupForPeopleNearby(boolean stop) {
-        Utilities.stageQueue.postRunnable(() -> {
-            lookingForPeopleNearby = !stop;
-            if (lookingForPeopleNearby) {
-                start();
-            } else if (sharingLocations.isEmpty()) {
-                stop(true);
-            }
-        });
-    }
-
     public Location getLastKnownLocation() {
         return lastKnownLocation;
     }
@@ -919,7 +899,7 @@ public class LocationController extends BaseController implements NotificationCe
             return;
         }
         cacheRequests.put(did, true);
-        TLRPC.TL_messages_getRecentLocations req = new TLRPC.TL_messages_getRecentLocations();
+        TLMethod_messages_getRecentLocations req = new TLMethod_messages_getRecentLocations();
         req.peer = getMessagesController().getInputPeer(did);
         req.limit = 100;
         getConnectionsManager().sendRequest(req, (response, error) -> {
@@ -928,7 +908,7 @@ public class LocationController extends BaseController implements NotificationCe
             }
             AndroidUtilities.runOnUIThread(() -> {
                 cacheRequests.delete(did);
-                TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
+                TLGen_messages_Messages res = (TLGen_messages_Messages) response;
                 for (int a = 0; a < res.messages.size(); a++) {
                     if (!(res.messages.get(a).media instanceof TLRPC.TL_messageMediaGeoLive)) {
                         res.messages.remove(a);
@@ -958,24 +938,25 @@ public class LocationController extends BaseController implements NotificationCe
             return;
         }
         lastReadLocationTime.put(dialogId, currentDate);
-        TLObject request;
+        TLMethod<?> request;
         if (DialogObject.isChatDialog(dialogId) && ChatObject.isChannel(-dialogId, currentAccount)) {
-            TLRPC.TL_channels_readMessageContents req = new TLRPC.TL_channels_readMessageContents();
+            TLMethod_channels_readMessageContents req = new TLMethod_channels_readMessageContents();
             for (int a = 0, N = messages.size(); a < N; a++) {
                 req.id.add(messages.get(a).id);
             }
             req.channel = getMessagesController().getInputChannel(-dialogId);
             request = req;
         } else {
-            TLRPC.TL_messages_readMessageContents req = new TLRPC.TL_messages_readMessageContents();
+            TLMethod_messages_readMessageContents req = new TLMethod_messages_readMessageContents();
+            req.ayuDialogId = dialogId;
             for (int a = 0, N = messages.size(); a < N; a++) {
                 req.id.add(messages.get(a).id);
             }
             request = req;
         }
         getConnectionsManager().sendRequest(request, (response, error) -> {
-            if (response instanceof TLRPC.TL_messages_affectedMessages) {
-                TLRPC.TL_messages_affectedMessages res = (TLRPC.TL_messages_affectedMessages) response;
+            if (response instanceof TLGen_messages_AffectedMessages) {
+                TLGen_messages_AffectedMessages res = (TLGen_messages_AffectedMessages) response;
                 getMessagesController().processNewDifferenceParams(-1, res.pts, -1, res.pts_count);
             }
         });
@@ -990,11 +971,40 @@ public class LocationController extends BaseController implements NotificationCe
     }
 
     public interface LocationFetchCallback {
-        void onLocationAddressAvailable(String address, String displayAddress, Location location);
+        void onLocationAddressAvailable(String address, String displayAddress, TLRPC.TL_messageMediaVenue city, TLRPC.TL_messageMediaVenue street, Location location);
     }
+
+    public static final int TYPE_BIZ = 1;
+    public static final int TYPE_STORY = 2;
+
+    // google geocoder thinks that "unnamed road" is a street name
+    public static String[] unnamedRoads = {
+        "Unnamed Road",
+        "Вulicya bez nazvi",
+        "Нeizvestnaya doroga",
+        "İsimsiz Yol",
+        "Ceļš bez nosaukuma",
+        "Kelias be pavadinimo",
+        "Droga bez nazwy",
+        "Cesta bez názvu",
+        "Silnice bez názvu",
+        "Drum fără nume",
+        "Route sans nom",
+        "Vía sin nombre",
+        "Estrada sem nome",
+        "Οdos xoris onomasia",
+        "Rrugë pa emër",
+        "Пat bez ime",
+        "Нeimenovani put",
+        "Strada senza nome",
+        "Straße ohne Straßennamen"
+    };
 
     private static HashMap<LocationFetchCallback, Runnable> callbacks = new HashMap<>();
     public static void fetchLocationAddress(Location location, LocationFetchCallback callback) {
+        fetchLocationAddress(location, 0, callback);
+    }
+    public static void fetchLocationAddress(Location location, int type, LocationFetchCallback callback) {
         if (callback == null) {
             return;
         }
@@ -1004,114 +1014,429 @@ public class LocationController extends BaseController implements NotificationCe
             callbacks.remove(callback);
         }
         if (location == null) {
-            callback.onLocationAddressAvailable(null, null, null);
+            callback.onLocationAddressAvailable(null, null, null, null, null);
             return;
         }
 
+        Locale locale;
+        Locale englishLocale;
+        try {
+            locale = LocaleController.getInstance().getCurrentLocale();
+        } catch (Exception ignore) {
+            locale = LocaleController.getInstance().getSystemDefaultLocale();
+        }
+        if (locale.getLanguage().contains("en")) {
+            englishLocale = locale;
+        } else {
+            englishLocale = Locale.US;
+        }
+        final Locale finalLocale = locale;
         Utilities.globalQueue.postRunnable(fetchLocationRunnable = () -> {
-            String name;
-            String displayName;
+            String name, displayName, city, street, countryCode = null, locality = null, feature = null, engFeature = null;
+            String engState = null, engCity = null;
+            StringBuilder engStreet = new StringBuilder();
+            boolean onlyCountry = true;
+            TLRPC.TL_messageMediaVenue cityLocation = null;
+            TL_stories.TL_geoPointAddress cityAddress = new TL_stories.TL_geoPointAddress();
+            TLRPC.TL_messageMediaVenue streetLocation = null;
+            TL_stories.TL_geoPointAddress streetAddress = new TL_stories.TL_geoPointAddress();
             try {
-                Geocoder gcd = new Geocoder(ApplicationLoader.applicationContext, LocaleController.getInstance().getSystemDefaultLocale());
+                Geocoder gcd = new Geocoder(ApplicationLoader.applicationContext, finalLocale);
                 List<Address> addresses = gcd.getFromLocation(location.getLatitude(), location.getLongitude(), 1);
+                List<Address> engAddresses = null;
+                if (type == TYPE_STORY) {
+                    if (englishLocale == finalLocale) {
+                        engAddresses = addresses;
+                    } else {
+                        Geocoder gcd2 = new Geocoder(ApplicationLoader.applicationContext, englishLocale);
+                        engAddresses = gcd2.getFromLocation(location.getLatitude(), location.getLongitude(), 1);
+                    }
+                }
                 if (addresses.size() > 0) {
                     Address address = addresses.get(0);
-                    boolean hasAny = false;
-                    String arg;
+                    Address engAddress = engAddresses != null && engAddresses.size() >= 1 ? engAddresses.get(0) : null;
+                    if (type == TYPE_BIZ) {
+                        ArrayList<String> parts = new ArrayList<>();
 
-                    StringBuilder nameBuilder = new StringBuilder();
-                    StringBuilder displayNameBuilder = new StringBuilder();
-
-                    arg = address.getSubThoroughfare();
-                    if (!TextUtils.isEmpty(arg)) {
-                        nameBuilder.append(arg);
-                        hasAny = true;
-                    }
-                    arg = address.getThoroughfare();
-                    if (!TextUtils.isEmpty(arg)) {
-                        if (nameBuilder.length() > 0) {
-                            nameBuilder.append(" ");
+                        String arg = null;
+                        try {
+                            arg = address.getAddressLine(0);
+                        } catch (Exception ignore) {}
+                        if (TextUtils.isEmpty(arg)) {
+                            try {
+                                parts.add(address.getSubThoroughfare());
+                            } catch (Exception ignore) {}
+                            try {
+                                parts.add(address.getThoroughfare());
+                            } catch (Exception ignore) {}
+                            try {
+                                parts.add(address.getAdminArea());
+                            } catch (Exception ignore) {}
+                            try {
+                                parts.add(address.getCountryName());
+                            } catch (Exception ignore) {}
+                        } else {
+                            parts.add(arg);
                         }
-                        nameBuilder.append(arg);
-                        hasAny = true;
-                    }
-                    if (!hasAny) {
-                        arg = address.getAdminArea();
+
+                        for (int i = 0; i < parts.size(); ++i) {
+                            if (parts.get(i) != null) {
+                                String[] partsInside = parts.get(i).split(", ");
+                                if (partsInside.length > 1) {
+                                    parts.remove(i);
+                                    for (int j = 0; j < partsInside.length; ++j) {
+                                        parts.add(i, partsInside[j]);
+                                        i++;
+                                    }
+                                }
+                            }
+                        }
+                        for (int i = 0; i < parts.size(); ++i) {
+                            if (TextUtils.isEmpty(parts.get(i)) || parts.indexOf(parts.get(i)) != i || parts.get(i).matches("^\\s*\\d{4,}\\s*$")) {
+                                parts.remove(i);
+                                i--;
+                            }
+                        }
+
+                        name = displayName = parts.isEmpty() ? null : TextUtils.join(", ", parts);
+                        city = null;
+                        street = null;
+                        countryCode = null;
+                    } else {
+
+                        boolean hasAny = false;
+                        String arg;
+
+                        StringBuilder nameBuilder = new StringBuilder();
+                        StringBuilder displayNameBuilder = new StringBuilder();
+                        StringBuilder cityBuilder = new StringBuilder();
+                        StringBuilder streetBuilder = new StringBuilder();
+
+//                    String addressLine = null;
+//                    try {
+//                        addressLine = address.getAddressLine(0);
+//                    } catch (Exception ignore) {}
+//                    if (addressLine != null) {
+//                        String postalCode = address.getPostalCode();
+//                        if (postalCode != null) {
+//                            addressLine = addressLine.replace(" " + postalCode, "");
+//                            addressLine = addressLine.replace(postalCode, "");
+//                        }
+//                        String[] parts = addressLine.split(", ");
+//                        if (parts.length > 2) {
+//                            String _country = parts[parts.length - 1].replace(",", "").trim();
+//                            String _city = parts[parts.length - 2].replace(",", "").trim();
+////                            if (_city.length() > 3) {
+////                                locality = _city;
+////                            }
+////                            feature = parts[0].replace(",", "").trim();
+//                        }
+//                    }
+
+                        if (TextUtils.isEmpty(locality)) {
+                            locality = address.getLocality();
+                        }
+                        if (TextUtils.isEmpty(locality)) {
+                            locality = address.getAdminArea();
+                        }
+                        if (TextUtils.isEmpty(locality)) {
+                            locality = address.getSubAdminArea();
+                        }
+                        if (engAddress != null) {
+                            if (TextUtils.isEmpty(engCity)) {
+                                engCity = engAddress.getLocality();
+                            }
+                            if (TextUtils.isEmpty(engCity)) {
+                                engCity = engAddress.getAdminArea();
+                            }
+                            if (TextUtils.isEmpty(engCity)) {
+                                engCity = engAddress.getSubAdminArea();
+                            }
+
+                            engState = engAddress.getAdminArea();
+                        }
+
+                        if (TextUtils.isEmpty(feature) && !TextUtils.equals(address.getThoroughfare(), locality) && !TextUtils.equals(address.getThoroughfare(), address.getCountryName())) {
+                            feature = address.getThoroughfare();
+                        }
+                        if (TextUtils.isEmpty(feature) && !TextUtils.equals(address.getSubLocality(), locality) && !TextUtils.equals(address.getSubLocality(), address.getCountryName())) {
+                            feature = address.getSubLocality();
+                        }
+                        if (TextUtils.isEmpty(feature) && !TextUtils.equals(address.getLocality(), locality) && !TextUtils.equals(address.getLocality(), address.getCountryName())) {
+                            feature = address.getLocality();
+                        }
+                        if (!TextUtils.isEmpty(feature) && !TextUtils.equals(feature, locality) && !TextUtils.equals(feature, address.getCountryName())) {
+                            if (streetBuilder.length() > 0) {
+                                streetBuilder.append(", ");
+                            }
+                            streetBuilder.append(feature);
+                        } else {
+                            streetBuilder = null;
+                        }
+
+                        if (engAddress != null) {
+                            if (TextUtils.isEmpty(engFeature) && !TextUtils.equals(engAddress.getThoroughfare(), locality) && !TextUtils.equals(engAddress.getThoroughfare(), engAddress.getCountryName())) {
+                                engFeature = engAddress.getThoroughfare();
+                            }
+                            if (TextUtils.isEmpty(engFeature) && !TextUtils.equals(engAddress.getSubLocality(), locality) && !TextUtils.equals(engAddress.getSubLocality(), engAddress.getCountryName())) {
+                                engFeature = engAddress.getSubLocality();
+                            }
+                            if (TextUtils.isEmpty(engFeature) && !TextUtils.equals(engAddress.getLocality(), locality) && !TextUtils.equals(engAddress.getLocality(), engAddress.getCountryName())) {
+                                engFeature = engAddress.getLocality();
+                            }
+                            if (!TextUtils.isEmpty(engFeature) && !TextUtils.equals(engFeature, engState) && !TextUtils.equals(engFeature, engAddress.getCountryName())) {
+                                if (engStreet.length() > 0) {
+                                    engStreet.append(", ");
+                                }
+                                engStreet.append(engFeature);
+                            } else {
+                                engStreet = null;
+                            }
+
+                            if (!TextUtils.isEmpty(engStreet)) {
+                                boolean isUnnamed = false;
+                                for (int i = 0; i < unnamedRoads.length; ++i) {
+                                    if (unnamedRoads[i].equalsIgnoreCase(engStreet.toString())) {
+                                        isUnnamed = true;
+                                        break;
+                                    }
+                                }
+                                if (isUnnamed) {
+                                    engStreet = null;
+                                    streetBuilder = null;
+                                }
+                            }
+                        }
+
+                        if (!TextUtils.isEmpty(locality)) {
+                            if (cityBuilder.length() > 0) {
+                                cityBuilder.append(", ");
+                            }
+                            cityBuilder.append(locality);
+                            onlyCountry = false;
+                            if (streetBuilder != null) {
+                                if (streetBuilder.length() > 0) {
+                                    streetBuilder.append(", ");
+                                }
+                                streetBuilder.append(locality);
+                            }
+                        }
+
+                        arg = address.getSubThoroughfare();
+                        if (!TextUtils.isEmpty(arg)) {
+                            nameBuilder.append(arg);
+                            hasAny = true;
+                        }
+                        arg = address.getThoroughfare();
+                        if (!TextUtils.isEmpty(arg)) {
+                            if (nameBuilder.length() > 0) {
+                                nameBuilder.append(" ");
+                            }
+                            nameBuilder.append(arg);
+                            hasAny = true;
+                        }
+                        if (!hasAny) {
+                            arg = address.getAdminArea();
+                            if (!TextUtils.isEmpty(arg)) {
+                                if (nameBuilder.length() > 0) {
+                                    nameBuilder.append(", ");
+                                }
+                                nameBuilder.append(arg);
+                            }
+                            arg = address.getSubAdminArea();
+                            if (!TextUtils.isEmpty(arg)) {
+                                if (nameBuilder.length() > 0) {
+                                    nameBuilder.append(", ");
+                                }
+                                nameBuilder.append(arg);
+                            }
+                        }
+                        arg = address.getLocality();
                         if (!TextUtils.isEmpty(arg)) {
                             if (nameBuilder.length() > 0) {
                                 nameBuilder.append(", ");
                             }
                             nameBuilder.append(arg);
                         }
-                        arg = address.getSubAdminArea();
+                        countryCode = address.getCountryCode();
+                        arg = address.getCountryName();
                         if (!TextUtils.isEmpty(arg)) {
                             if (nameBuilder.length() > 0) {
                                 nameBuilder.append(", ");
                             }
                             nameBuilder.append(arg);
+                            String shortCountry = arg;
+                            final String lng = finalLocale.getLanguage();
+                            if (("US".equals(address.getCountryCode()) || "AE".equals(address.getCountryCode())) && ("en".equals(lng) || "uk".equals(lng) || "ru".equals(lng)) || "GB".equals(address.getCountryCode()) && "en".equals(lng)) {
+                                shortCountry = "";
+                                String[] words = arg.split(" ");
+                                for (String word : words) {
+                                    if (word.length() > 0)
+                                        shortCountry += word.charAt(0);
+                                }
+                            } else if ("US".equals(address.getCountryCode())) {
+                                shortCountry = "USA";
+                            }
+                            if (cityBuilder.length() > 0) {
+                                cityBuilder.append(", ");
+                            }
+                            cityBuilder.append(shortCountry);
                         }
-                    }
-                    arg = address.getLocality();
-                    if (!TextUtils.isEmpty(arg)) {
-                        if (nameBuilder.length() > 0) {
-                            nameBuilder.append(", ");
-                        }
-                        nameBuilder.append(arg);
-                    }
-                    arg = address.getCountryName();
-                    if (!TextUtils.isEmpty(arg)) {
-                        if (nameBuilder.length() > 0) {
-                            nameBuilder.append(", ");
-                        }
-                        nameBuilder.append(arg);
-                    }
 
-                    arg = address.getCountryName();
-                    if (!TextUtils.isEmpty(arg)) {
-                        if (displayNameBuilder.length() > 0) {
-                            displayNameBuilder.append(", ");
-                        }
-                        displayNameBuilder.append(arg);
-                    }
-                    arg = address.getLocality();
-                    if (!TextUtils.isEmpty(arg)) {
-                        if (displayNameBuilder.length() > 0) {
-                            displayNameBuilder.append(", ");
-                        }
-                        displayNameBuilder.append(arg);
-                    }
-                    if (!hasAny) {
-                        arg = address.getAdminArea();
+                        arg = address.getCountryName();
                         if (!TextUtils.isEmpty(arg)) {
                             if (displayNameBuilder.length() > 0) {
                                 displayNameBuilder.append(", ");
                             }
                             displayNameBuilder.append(arg);
                         }
-                        arg = address.getSubAdminArea();
+                        arg = address.getLocality();
                         if (!TextUtils.isEmpty(arg)) {
                             if (displayNameBuilder.length() > 0) {
                                 displayNameBuilder.append(", ");
                             }
                             displayNameBuilder.append(arg);
                         }
-                    }
+                        if (!hasAny) {
+                            arg = address.getAdminArea();
+                            if (!TextUtils.isEmpty(arg)) {
+                                if (displayNameBuilder.length() > 0) {
+                                    displayNameBuilder.append(", ");
+                                }
+                                displayNameBuilder.append(arg);
+                            }
+                            arg = address.getSubAdminArea();
+                            if (!TextUtils.isEmpty(arg)) {
+                                if (displayNameBuilder.length() > 0) {
+                                    displayNameBuilder.append(", ");
+                                }
+                                displayNameBuilder.append(arg);
+                            }
+                        }
 
-                    name = nameBuilder.toString();
-                    displayName = displayNameBuilder.toString();
+                        name = nameBuilder.toString();
+                        displayName = displayNameBuilder.toString();
+                        city = cityBuilder.toString();
+                        street = streetBuilder == null ? null : streetBuilder.toString();
+                    }
                 } else {
-                    name = displayName = String.format(Locale.US, "Unknown address (%f,%f)", location.getLatitude(), location.getLongitude());
+                    if (type == TYPE_BIZ) {
+                        name = displayName = null;
+                    } else {
+                        name = displayName = String.format(Locale.US, "Unknown address (%f,%f)", location.getLatitude(), location.getLongitude());
+                    }
+                    city = null;
+                    street = null;
+                }
+                if (!TextUtils.isEmpty(city)) {
+                    cityLocation = new TLRPC.TL_messageMediaVenue();
+                    cityLocation.geo = new TLGen_GeoPoint_geoPoint();
+                    cityLocation.geo.lat = location.getLatitude();
+                    cityLocation.geo._long = location.getLongitude();
+                    cityLocation.query_id = -1;
+                    cityLocation.title = city;
+                    cityLocation.icon = onlyCountry ? "country" : "city";
+                    cityLocation.emoji = countryCodeToEmoji(countryCode);
+                    cityLocation.address = onlyCountry ? LocaleController.getString(R.string.Country) : LocaleController.getString(R.string.PassportCity);
+
+                    cityLocation.geoAddress = cityAddress;
+                    cityAddress.country_iso2 = countryCode;
+                    if (!onlyCountry) {
+                        if (!TextUtils.isEmpty(engState)) {
+                            cityAddress.flags |= 1;
+                            cityAddress.state = engState;
+                        }
+                        if (!TextUtils.isEmpty(engCity)) {
+                            cityAddress.flags |= 2;
+                            cityAddress.city = engCity;
+                        }
+                    }
+                }
+                if (!TextUtils.isEmpty(street)) {
+                    streetLocation = new TLRPC.TL_messageMediaVenue();
+                    streetLocation.geo = new TLGen_GeoPoint_geoPoint();
+                    streetLocation.geo.lat = location.getLatitude();
+                    streetLocation.geo._long = location.getLongitude();
+                    streetLocation.query_id = -1;
+                    streetLocation.title = street;
+                    streetLocation.icon = "pin";
+                    streetLocation.address = LocaleController.getString(R.string.PassportStreet1);
+
+                    streetLocation.geoAddress = streetAddress;
+                    streetAddress.country_iso2 = countryCode;
+                    if (!TextUtils.isEmpty(engState)) {
+                        streetAddress.flags |= 1;
+                        streetAddress.state = engState;
+                    }
+                    if (!TextUtils.isEmpty(engCity)) {
+                        streetAddress.flags |= 2;
+                        streetAddress.city = engCity;
+                    }
+                    if (!TextUtils.isEmpty(engStreet)) {
+                        streetAddress.flags |= 4;
+                        streetAddress.street = engStreet.toString();
+                    }
+                }
+                if (cityLocation == null && streetLocation == null && location != null) {
+                    String ocean = detectOcean(location.getLongitude(), location.getLatitude());
+                    if (ocean != null) {
+                        cityLocation = new TLRPC.TL_messageMediaVenue();
+                        cityLocation.geo = new TLGen_GeoPoint_geoPoint();
+                        cityLocation.geo.lat = location.getLatitude();
+                        cityLocation.geo._long = location.getLongitude();
+                        cityLocation.query_id = -1;
+                        cityLocation.title = ocean;
+                        cityLocation.icon = "pin";
+                        cityLocation.emoji = "🌊";
+                        cityLocation.address = "Ocean";
+                    }
                 }
             } catch (Exception ignore) {
                 name = displayName = String.format(Locale.US, "Unknown address (%f,%f)", location.getLatitude(), location.getLongitude());
+                city = null;
+                street = null;
             }
             final String nameFinal = name;
             final String displayNameFinal = displayName;
+            final TLRPC.TL_messageMediaVenue finalCityLocation = cityLocation;
+            final TLRPC.TL_messageMediaVenue finalStreetLocation = streetLocation;
             AndroidUtilities.runOnUIThread(() -> {
                 callbacks.remove(callback);
-                callback.onLocationAddressAvailable(nameFinal, displayNameFinal, location);
+                callback.onLocationAddressAvailable(nameFinal, displayNameFinal, finalCityLocation, finalStreetLocation, location);
             });
         }, 300);
         callbacks.put(callback, fetchLocationRunnable);
+    }
+
+    public static String countryCodeToEmoji(String code) {
+        if (code == null) {
+            return null;
+        }
+        code = code.toUpperCase();
+        final int count = code.codePointCount(0, code.length());
+        if (count > 2) {
+            return null;
+        }
+        StringBuilder flag = new StringBuilder();
+        for (int j = 0; j < count; ++j) {
+            flag.append(Character.toChars(Character.codePointAt(code, j) - 0x41 + 0x1F1E6));
+        }
+        return flag.toString();
+    }
+
+    public static String detectOcean(double x, double y) {
+        if (y > 65) {
+            return "Arctic Ocean";
+        }
+        if (x > -88 && x < 40 && y > 0 || x > -60 && x < 20 && y <= 0) {
+            return "Atlantic Ocean";
+        }
+        if (y <= 30 && x >= 20 && x < 150) {
+            return "Indian Ocean";
+        }
+        if ((x > 106 || x < -60) && y > 0 || (x > 150 || x < -60) && y <= 0) {
+            return "Pacific Ocean";
+        }
+        return null;
     }
 }

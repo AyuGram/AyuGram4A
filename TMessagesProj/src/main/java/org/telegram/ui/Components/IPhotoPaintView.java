@@ -6,7 +6,7 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import org.telegram.messenger.VideoEditedInfo;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.Components.Paint.RenderView;
 import org.telegram.ui.PhotoViewer;
 
@@ -40,7 +40,7 @@ public interface IPhotoPaintView {
     boolean onTouch(MotionEvent ev);
     void setTransform(float scale, float trX, float trY, float imageWidth, float imageHeight);
     void setOnDoneButtonClickedListener(Runnable callback);
-    void onBackPressed();
+    boolean onBackPressed();
     int getEmojiPadding(boolean panned);
     RenderView getRenderView();
 
@@ -56,7 +56,7 @@ public interface IPhotoPaintView {
         return 0;
     }
 
-    default List<TLRPC.InputDocument> getMasks() {
+    default List<TLGen_InputDocument> getMasks() {
         return Collections.emptyList();
     }
 

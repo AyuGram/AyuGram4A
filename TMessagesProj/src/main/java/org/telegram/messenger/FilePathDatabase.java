@@ -12,19 +12,28 @@ import org.telegram.ui.Storage.CacheModel;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.Consumer;
 
 public class FilePathDatabase {
 
-    private DispatchQueue dispatchQueue;
+    public final static int FLAG_LOCALLY_CREATED = 1; //file is locally created, skip file size check in FileLoader
+
+    private DispatchQueue2 dispatchQueue;
     private final int currentAccount;
 
     private SQLiteDatabase database;
     private File cacheFile;
     private File shmCacheFile;
 
-    private final static int LAST_DB_VERSION = 4;
+    private final String NULL_PATH = "~null~";
+    private final ConcurrentHashMap<String, String> cache = new ConcurrentHashMap<>();
+
+    private final static int LAST_DB_VERSION = 7;
 
     private final static String DATABASE_NAME = "file_to_path";
     private final static String DATABASE_BACKUP_NAME = "file_to_path_backup";
@@ -33,6 +42,69 @@ public class FilePathDatabase {
 
     private final FileMeta metaTmp = new FileMeta();
     boolean databaseCreated;
+
+    private static final class DirCacheEntry {
+        final long lastModified;
+        final HashSet<String> entries;
+
+        DirCacheEntry(long lastModified, HashSet<String> entries) {
+            this.lastModified = lastModified;
+            this.entries = entries;
+        }
+    }
+
+    private static final HashSet<String> EMPTY_DIR = new HashSet<>(0);
+    private static final ConcurrentHashMap<String, DirCacheEntry> dirListingCache = new ConcurrentHashMap<>();
+    private static final ThreadLocal<HashSet<String>> batchValidatedDirs = new ThreadLocal<>();
+
+    public static void invalidateDirCache(String filePath) {
+        if (filePath != null) {
+            File parent = new File(filePath).getParentFile();
+            if (parent != null) {
+                dirListingCache.remove(parent.getAbsolutePath());
+            }
+        }
+    }
+
+    public static boolean fileExists(File file) {
+        if (file == null) {
+            return false;
+        }
+        HashSet<String> validated = batchValidatedDirs.get();
+        if (validated != null) {
+            File parent = file.getParentFile();
+            if (parent != null) {
+                String parentPath = parent.getAbsolutePath();
+                DirCacheEntry cached = dirListingCache.get(parentPath);
+                if (!validated.contains(parentPath)) {
+                    validated.add(parentPath);
+                    long lastModified = parent.lastModified();
+                    if (cached == null || lastModified == 0 || cached.lastModified != lastModified) {
+                        String[] list = parent.list();
+                        if (list != null) {
+                            HashSet<String> entries = new HashSet<>(Math.max(16, (int) (list.length / 0.75f) + 1));
+                            Collections.addAll(entries, list);
+                            if (dirListingCache.size() > 32) {
+                                dirListingCache.clear();
+                            }
+                            cached = new DirCacheEntry(lastModified, entries);
+                            dirListingCache.put(parentPath, cached);
+                        } else if (lastModified == 0 && !parent.exists()) {
+                            cached = new DirCacheEntry(0, EMPTY_DIR);
+                            dirListingCache.put(parentPath, cached);
+                        } else {
+                            dirListingCache.remove(parentPath);
+                            cached = null;
+                        }
+                    }
+                }
+                if (cached != null && !cached.entries.contains(file.getName())) {
+                    return false;
+                }
+            }
+        }
+        return file.exists();
+    }
 
     public FilePathDatabase(int currentAccount) {
         this.currentAccount = currentAccount;
@@ -58,7 +130,7 @@ public class FilePathDatabase {
             database.executeFast("PRAGMA temp_store = MEMORY").stepThis().dispose();
 
             if (createTable) {
-                database.executeFast("CREATE TABLE paths(document_id INTEGER, dc_id INTEGER, type INTEGER, path TEXT, PRIMARY KEY(document_id, dc_id, type));").stepThis().dispose();
+                database.executeFast("CREATE TABLE paths(document_id INTEGER, dc_id INTEGER, type INTEGER, path TEXT, flags INTEGER, PRIMARY KEY(document_id, dc_id, type));").stepThis().dispose();
                 database.executeFast("CREATE INDEX IF NOT EXISTS path_in_paths ON paths(path);").stepThis().dispose();
 
                 database.executeFast("CREATE TABLE paths_by_dialog_id(path TEXT PRIMARY KEY, dialog_id INTEGER, message_id INTEGER, message_type INTEGER);").stepThis().dispose();
@@ -111,6 +183,15 @@ public class FilePathDatabase {
             database.executeFast("ALTER TABLE paths_by_dialog_id ADD COLUMN message_id INTEGER default 0").stepThis().dispose();
             database.executeFast("ALTER TABLE paths_by_dialog_id ADD COLUMN message_type INTEGER default 0").stepThis().dispose();
             database.executeFast("PRAGMA user_version = " + 4).stepThis().dispose();
+            version = 4;
+        }
+        if (version == 4 || version == 5 || version == 6) {
+            try {
+                database.executeFast("ALTER TABLE paths ADD COLUMN flags INTEGER default 0").stepThis().dispose();
+            } catch (Throwable ignore) {
+                FileLog.e(ignore);
+            }
+            database.executeFast("PRAGMA user_version = " + 7).stepThis().dispose();
         }
     }
 
@@ -148,17 +229,31 @@ public class FilePathDatabase {
     }
 
     public String getPath(long documentId, int dc, int type, boolean useQueue) {
-        if (useQueue) {
-            if (BuildVars.DEBUG_PRIVATE_VERSION) {
-                if (dispatchQueue != null && dispatchQueue.getHandler() != null && Thread.currentThread() == dispatchQueue.getHandler().getLooper().getThread()) {
-                    throw new RuntimeException("Error, lead to infinity loop");
-                }
+        final long start = System.currentTimeMillis();
+        final String key = documentId + "_" + dc + "_" + type;
+        String path = cache.get(key);
+        if (path == NULL_PATH) {
+            if (BuildVars.DEBUG_VERSION) {
+                FileLog.d("get file path cached null id=" + documentId + " dc=" + dc + " type=" + type + " path=" + null + " in " + (System.currentTimeMillis() - start) + "ms");
             }
+            return null;
+        } else if (path != null) {
+            if (BuildVars.DEBUG_VERSION) {
+                FileLog.d("get file path cached id=" + documentId + " dc=" + dc + " type=" + type + " path=" + path + " in " + (System.currentTimeMillis() - start) + "ms");
+            }
+            return path;
+        }
+        if (dispatchQueue != null && Thread.currentThread() == dispatchQueue) {
+            useQueue = false;
+        }
+        if (useQueue) {
 
             CountDownLatch syncLatch = new CountDownLatch(1);
             String[] res = new String[1];
 
-            postRunnable(() -> {
+            // push operations faster on the main thread
+            Consumer<Runnable> runner = Thread.currentThread() == ApplicationLoader.applicationHandler.getLooper().getThread() ? this::postToFrontRunnable : this::postRunnable;
+            runner.accept(() -> {
                 ensureDatabaseCreated();
                 if (database != null) {
                     SQLiteCursor cursor = null;
@@ -167,7 +262,7 @@ public class FilePathDatabase {
                         if (cursor.next()) {
                             res[0] = cursor.stringValue(0);
                             if (BuildVars.DEBUG_VERSION) {
-                                FileLog.d("get file path id=" + documentId + " dc=" + dc + " type=" + type + " path=" + res[0]);
+                                FileLog.d("get file path id=" + documentId + " dc=" + dc + " type=" + type + " path=" + res[0] + " in " + (System.currentTimeMillis() - start) + "ms");
                             }
                         }
                     } catch (Throwable e) {
@@ -184,6 +279,11 @@ public class FilePathDatabase {
                 syncLatch.await();
             } catch (Exception ignore) {
             }
+            if (res[0] != null) {
+                cache.put(key, res[0]);
+            } else {
+                cache.put(key, NULL_PATH);
+            }
             return res[0];
         } else {
             if (database == null) {
@@ -196,7 +296,7 @@ public class FilePathDatabase {
                 if (cursor.next()) {
                     res = cursor.stringValue(0);
                     if (BuildVars.DEBUG_VERSION) {
-                        FileLog.d("get file path id=" + documentId + " dc=" + dc + " type=" + type + " path=" + res);
+                        FileLog.d("get file path id=" + documentId + " dc=" + dc + " type=" + type + " path=" + res + " in " + (System.currentTimeMillis() - start) + "ms");
                     }
                 }
             } catch (SQLiteException e) {
@@ -205,6 +305,11 @@ public class FilePathDatabase {
                 if (cursor != null) {
                     cursor.dispose();
                 }
+            }
+            if (res != null) {
+                cache.put(key, res);
+            } else {
+                cache.put(key, NULL_PATH);
             }
             return res;
         }
@@ -231,7 +336,7 @@ public class FilePathDatabase {
         }
     }
 
-    public void putPath(long id, int dc, int type, String path) {
+    public void putPath(long id, int dc, int type, int flags, String path) {
         postRunnable(() -> {
             if (BuildVars.DEBUG_VERSION) {
                 FileLog.d("put file path id=" + id + " dc=" + dc + " type=" + type + " path=" + path);
@@ -248,16 +353,23 @@ public class FilePathDatabase {
                     deleteState.bindString(1, path);
                     deleteState.step();
 
-                    state = database.executeFast("REPLACE INTO paths VALUES(?, ?, ?, ?)");
+                    state = database.executeFast("REPLACE INTO paths VALUES(?, ?, ?, ?, ?)");
                     state.requery();
                     state.bindLong(1, id);
                     state.bindInteger(2, dc);
                     state.bindInteger(3, type);
                     state.bindString(4, path);
+                    state.bindInteger(5, flags);
                     state.step();
                     state.dispose();
+                    cache.put(id + "_" + dc + "_" + type, path);
+                    invalidateDirCache(path);
                 } else {
                     database.executeFast("DELETE FROM paths WHERE document_id = " + id + " AND dc_id = " + dc + " AND type = " + type).stepThis().dispose();
+                    String prev = cache.put(id + "_" + dc + "_" + type, NULL_PATH);
+                    if (prev != null && prev != NULL_PATH) {
+                        invalidateDirCache(prev);
+                    }
                 }
             } catch (SQLiteException e) {
                 FileLog.e(e);
@@ -280,18 +392,29 @@ public class FilePathDatabase {
 
         CountDownLatch syncLatch = new CountDownLatch(1);
         long time = System.currentTimeMillis();
-        postRunnable(() -> {
+        long[] threadTime = new long[1];
+        postToFrontRunnable(() -> {
+            long threadTimeLocal = System.currentTimeMillis();
             ensureDatabaseCreated();
+            boolean useBatchCache = arrayListFinal.size() > 1;
+            if (useBatchCache) {
+                batchValidatedDirs.set(new HashSet<>());
+            }
             try {
                 for (int i = 0; i < arrayListFinal.size(); i++) {
                     MessageObject messageObject = arrayListFinal.get(i);
                     messageObject.checkMediaExistance(false);
                 }
+                threadTime[0] = System.currentTimeMillis() - threadTimeLocal;
             } catch (Throwable e) {
                 FileLog.e(e);
             } finally {
+                if (useBatchCache) {
+                    batchValidatedDirs.remove();
+                }
                 syncLatch.countDown();
             }
+
         });
 
         try {
@@ -300,7 +423,7 @@ public class FilePathDatabase {
             FileLog.e(e);
         }
 
-        FileLog.d("checkMediaExistance size=" + messageObjects.size() + " time=" + (System.currentTimeMillis() - time));
+        FileLog.d("checkMediaExistance size=" + messageObjects.size() + " time=" + (System.currentTimeMillis() - time) + " thread_time=" + threadTime[0]);
 
         if (BuildVars.DEBUG_VERSION) {
             if (Thread.currentThread() == Looper.getMainLooper().getThread()) {
@@ -310,6 +433,8 @@ public class FilePathDatabase {
     }
 
     public void clear() {
+        cache.clear();
+        dirListingCache.clear();
         postRunnable(() -> {
             ensureDatabaseCreated();
             try {
@@ -326,14 +451,18 @@ public class FilePathDatabase {
         boolean[] res = new boolean[]{false};
         postRunnable(() -> {
             ensureDatabaseCreated();
+            SQLiteCursor cursor = null;
             try {
-                SQLiteCursor cursor = database.queryFinalized("SELECT document_id FROM paths WHERE path = '" + path + "'");
+                cursor = database.queryFinalized("SELECT document_id FROM paths WHERE path = ?", path);
                 if (cursor.next()) {
                     res[0] = true;
                 }
             } catch (Exception e) {
                 FileLog.e(e);
             } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
                 syncLatch.countDown();
             }
         });
@@ -383,7 +512,7 @@ public class FilePathDatabase {
         int messageType = 0;
         SQLiteCursor cursor = null;
         try {
-            cursor = database.queryFinalized("SELECT dialog_id, message_id, message_type FROM paths_by_dialog_id WHERE path = '" + shield(file.getPath()) + "'");
+            cursor = database.queryFinalized("SELECT dialog_id, message_id, message_type FROM paths_by_dialog_id WHERE path = ?", shield(file.getPath()));
             if (cursor.next()) {
                 dialogId = cursor.longValue(0);
                 messageId = cursor.intValue(1);
@@ -406,22 +535,29 @@ public class FilePathDatabase {
         return path.replace("'","").replace("\"","");
     }
 
-    public DispatchQueue getQueue() {
+    public DispatchQueue2 getQueue() {
         ensureQueueExist();
         return dispatchQueue;
     }
 
     public void removeFiles(List<CacheModel.FileInfo> filesToRemove) {
         postRunnable(() -> {
+            SQLitePreparedStatement state = null;
             try {
                 ensureDatabaseCreated();
                 database.beginTransaction();
+                state = database.executeFast("DELETE FROM paths_by_dialog_id WHERE path = ?");
                 for (int i = 0; i < filesToRemove.size(); i++) {
-                    database.executeFast("DELETE FROM paths_by_dialog_id WHERE path = '" + shield(filesToRemove.get(i).file.getPath()) + "'").stepThis().dispose();
+                    state.requery();
+                    state.bindString(1, shield(filesToRemove.get(i).file.getPath()));
+                    state.step();
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
             } finally {
+                if (state != null) {
+                    state.dispose();
+                }
                 database.commitTransaction();
             }
         });
@@ -442,6 +578,7 @@ public class FilePathDatabase {
                             list = new ArrayList<>();
                             filesByDialogId.put(fileMeta.dialogId, list);
                         }
+                        keepMediaFiles.get(i).isStory = fileMeta.messageType == MessageObject.TYPE_STORY;
                         list.add(keepMediaFiles.get(i));
                     }
                 }
@@ -464,14 +601,52 @@ public class FilePathDatabase {
         dispatchQueue.postRunnable(runnable);
     }
 
+    private void postToFrontRunnable(Runnable runnable) {
+        ensureQueueExist();
+        dispatchQueue.postToFrontRunnable(runnable);
+    }
+
     private void ensureQueueExist() {
         if (dispatchQueue == null) {
             synchronized (this) {
                 if (dispatchQueue == null) {
-                    dispatchQueue = new DispatchQueue("files_database_queue_" + currentAccount);
+                    dispatchQueue = new DispatchQueue2("files_database_queue_" + currentAccount);
+                    dispatchQueue.setPriority(Thread.MAX_PRIORITY);
                 }
             }
         }
+    }
+
+    public boolean isLocallyCreated(String path) {
+        CountDownLatch syncLatch = new CountDownLatch(1);
+        boolean[] res = new boolean[]{false};
+        postRunnable(() -> {
+            ensureDatabaseCreated();
+            SQLiteCursor cursor = null;
+            try {
+                cursor = database.queryFinalized("SELECT flags FROM paths WHERE path = ?", path);
+                if (cursor.next()) {
+                    res[0] = (cursor.intValue(0) & FLAG_LOCALLY_CREATED) != 0;
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
+                syncLatch.countDown();
+                if (cursor != null) {
+                    cursor.dispose();
+                }
+            }
+        });
+
+        try {
+            syncLatch.await();
+        } catch (InterruptedException e) {
+            FileLog.e(e);
+        }
+        return res[0];
     }
 
     public static class PathData {

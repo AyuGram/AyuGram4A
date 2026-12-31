@@ -25,8 +25,10 @@ import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.RequestDelegate;
+import org.telegram.tgnet.TLMethod;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ChatUsersActivity;
 import org.telegram.ui.Components.ShareAlert;
 
@@ -51,11 +53,11 @@ public class SearchAdapterHelper {
 
         }
 
-        default LongSparseArray<TLRPC.User> getExcludeUsers() {
+        default LongSparseArray<TLGen_User> getExcludeUsers() {
             return null;
         }
 
-        default LongSparseArray<TLRPC.TL_groupCallParticipant> getExcludeCallParticipants() {
+        default LongSparseArray<TLGen_GroupCallParticipant> getExcludeCallParticipants() {
             return null;
         }
 
@@ -66,15 +68,15 @@ public class SearchAdapterHelper {
 
     private SearchAdapterHelperDelegate delegate;
 
-    private ArrayList<Integer> pendingRequestIds = new ArrayList<>();
+    private final ArrayList<Integer> pendingRequestIds = new ArrayList<>();
     private String lastFoundUsername = null;
-    private ArrayList<TLObject> localServerSearch = new ArrayList<>();
-    private ArrayList<TLObject> globalSearch = new ArrayList<>();
-    private LongSparseArray<TLObject> globalSearchMap = new LongSparseArray<>();
-    private ArrayList<TLObject> groupSearch = new ArrayList<>();
-    private LongSparseArray<TLObject> groupSearchMap = new LongSparseArray<>();
-    private LongSparseArray<TLObject> phoneSearchMap = new LongSparseArray<>();
-    private ArrayList<Object> phonesSearch = new ArrayList<>();
+    private final ArrayList<TLObject> localServerSearch = new ArrayList<>();
+    private final ArrayList<TLObject> globalSearch = new ArrayList<>();
+    private final LongSparseArray<TLObject> globalSearchMap = new LongSparseArray<>();
+    private final ArrayList<TLObject> groupSearch = new ArrayList<>();
+    private final LongSparseArray<TLObject> groupSearchMap = new LongSparseArray<>();
+    private final LongSparseArray<TLObject> phoneSearchMap = new LongSparseArray<>();
+    private final ArrayList<Object> phonesSearch = new ArrayList<>();
     private ArrayList<Object> localSearchResults;
     private ArrayList<DialogsSearchAdapter.RecentSearchObject> localRecentResults;
 
@@ -97,6 +99,25 @@ public class SearchAdapterHelper {
 
     public SearchAdapterHelper(boolean allAsGlobal) {
         allResultsAreGlobal = allAsGlobal;
+    }
+
+    static boolean addUniqueObject(ArrayList<TLObject> targetResults, LongSparseArray<TLObject> targetMap, TLObject object, long id) {
+        return addUniqueObject(targetResults, null, targetMap, object, id);
+    }
+
+    static boolean addUniqueObject(ArrayList<TLObject> targetResults, ArrayList<TLObject> otherResults, LongSparseArray<TLObject> targetMap, TLObject object, long id) {
+        TLObject existing = targetMap.get(id);
+        if (existing != null) {
+            if (otherResults != null && otherResults.remove(existing)) {
+                targetResults.add(object);
+                targetMap.put(id, object);
+                return true;
+            }
+            return false;
+        }
+        targetResults.add(object);
+        targetMap.put(id, object);
+        return true;
     }
 
     public void setAllowGlobalResults(boolean value) {
@@ -130,18 +151,18 @@ public class SearchAdapterHelper {
         }
 
         boolean hasChanged = false;
-        ArrayList<Pair<TLObject, RequestDelegate>> requests = new ArrayList<>();
+        ArrayList<Pair<TLMethod<?>, RequestDelegate>> requests = new ArrayList<>();
         if (query.length() > 0) {
             if (channelId != 0) {
-                TLRPC.TL_channels_getParticipants req = new TLRPC.TL_channels_getParticipants();
+                TLMethod_channels_getParticipants req = new TLMethod_channels_getParticipants();
                 if (type == ChatUsersActivity.TYPE_ADMIN) {
-                    req.filter = new TLRPC.TL_channelParticipantsAdmins();
+                    req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsAdmins();
                 } else if (type == ChatUsersActivity.TYPE_KICKED) {
-                    req.filter = new TLRPC.TL_channelParticipantsBanned();
+                    req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsBanned();
                 } else if (type == ChatUsersActivity.TYPE_BANNED) {
-                    req.filter = new TLRPC.TL_channelParticipantsKicked();
+                    req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsKicked();
                 } else {
-                    req.filter = new TLRPC.TL_channelParticipantsSearch();
+                    req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsSearch();
                 }
                 req.filter.q = query;
                 req.limit = 50;
@@ -149,7 +170,7 @@ public class SearchAdapterHelper {
                 req.channel = MessagesController.getInstance(currentAccount).getInputChannel(channelId);
                 requests.add(new Pair<>(req, (response, error) -> {
                     if (error == null) {
-                        TLRPC.TL_channels_channelParticipants res = (TLRPC.TL_channels_channelParticipants) response;
+                        TLGen_channels_ChannelParticipants_channelParticipants res = (TLGen_channels_ChannelParticipants_channelParticipants) response;
                         lastFoundChannel = query.toLowerCase();
                         MessagesController.getInstance(currentAccount).putUsers(res.users, false);
                         MessagesController.getInstance(currentAccount).putChats(res.chats, false);
@@ -178,31 +199,31 @@ public class SearchAdapterHelper {
         }
         if (allowUsername) {
             if (query.length() > 0) {
-                TLRPC.TL_contacts_search req = new TLRPC.TL_contacts_search();
+                TLMethod_contacts_search req = new TLMethod_contacts_search();
                 req.q = query;
                 req.limit = 20;
                 requests.add(new Pair<>(req, (response, error) -> {
                     if (delegate.canApplySearchResults(searchId)) {
                         if (error == null) {
-                            TLRPC.TL_contacts_found res = (TLRPC.TL_contacts_found) response;
+                            TLGen_contacts_Found res = (TLGen_contacts_Found) response;
                             globalSearch.clear();
                             globalSearchMap.clear();
                             localServerSearch.clear();
                             MessagesController.getInstance(currentAccount).putChats(res.chats, false);
                             MessagesController.getInstance(currentAccount).putUsers(res.users, false);
                             MessagesStorage.getInstance(currentAccount).putUsersAndChats(res.users, res.chats, true, true);
-                            LongSparseArray<TLRPC.Chat> chatsMap = new LongSparseArray<>();
-                            LongSparseArray<TLRPC.User> usersMap = new LongSparseArray<>();
+                            LongSparseArray<TLGen_Chat> chatsMap = new LongSparseArray<>();
+                            LongSparseArray<TLGen_User> usersMap = new LongSparseArray<>();
                             for (int a = 0; a < res.chats.size(); a++) {
-                                TLRPC.Chat chat = res.chats.get(a);
+                                TLGen_Chat chat = res.chats.get(a);
                                 chatsMap.put(chat.id, chat);
                             }
                             for (int a = 0; a < res.users.size(); a++) {
-                                TLRPC.User user = res.users.get(a);
+                                TLGen_User user = res.users.get(a);
                                 usersMap.put(user.id, user);
                             }
                             for (int b = 0; b < 2; b++) {
-                                ArrayList<TLRPC.Peer> arrayList;
+                                ArrayList<TLGen_Peer> arrayList;
                                 if (b == 0) {
                                     if (!allResultsAreGlobal) {
                                         continue;
@@ -212,9 +233,9 @@ public class SearchAdapterHelper {
                                     arrayList = res.results;
                                 }
                                 for (int a = 0; a < arrayList.size(); a++) {
-                                    TLRPC.Peer peer = arrayList.get(a);
-                                    TLRPC.User user = null;
-                                    TLRPC.Chat chat = null;
+                                    TLGen_Peer peer = arrayList.get(a);
+                                    TLGen_User user = null;
+                                    TLGen_Chat chat = null;
                                     if (peer.user_id != 0) {
                                         user = usersMap.get(peer.user_id);
                                     } else if (peer.chat_id != 0) {
@@ -223,25 +244,23 @@ public class SearchAdapterHelper {
                                         chat = chatsMap.get(peer.channel_id);
                                     }
                                     if (chat != null) {
-                                        if (!allowChats || canAddGroupsOnly && !ChatObject.canAddBotsToChat(chat) || !allowGlobalResults && ChatObject.isNotInChat(chat)) {
+                                        if (!allowChats || canAddGroupsOnly && !ChatObject.canAddBotsToChat(chat) || !allowGlobalResults && ChatObject.isNotInChat(chat) || !filter(chat)) {
                                             continue;
                                         }
-                                        globalSearch.add(chat);
-                                        globalSearchMap.put(-chat.id, chat);
+                                        addUniqueObject(globalSearch, globalSearchMap, chat, -chat.id);
                                     } else if (user != null) {
-                                        if (canAddGroupsOnly || !allowBots && user.bot || !allowSelf && user.self || !allowGlobalResults && b == 1 && !user.contact) {
+                                        if (canAddGroupsOnly || !allowBots && user.bot || !allowSelf && user.self || !allowGlobalResults && b == 1 && !user.contact || !filter(user)) {
                                             continue;
                                         }
-                                        globalSearch.add(user);
-                                        globalSearchMap.put(user.id, user);
+                                        addUniqueObject(globalSearch, globalSearchMap, user, user.id);
                                     }
                                 }
                             }
                             if (!allResultsAreGlobal) {
                                 for (int a = 0; a < res.my_results.size(); a++) {
-                                    TLRPC.Peer peer = res.my_results.get(a);
-                                    TLRPC.User user = null;
-                                    TLRPC.Chat chat = null;
+                                    TLGen_Peer peer = res.my_results.get(a);
+                                    TLGen_User user = null;
+                                    TLGen_Chat chat = null;
                                     if (peer.user_id != 0) {
                                         user = usersMap.get(peer.user_id);
                                     } else if (peer.chat_id != 0) {
@@ -250,17 +269,15 @@ public class SearchAdapterHelper {
                                         chat = chatsMap.get(peer.channel_id);
                                     }
                                     if (chat != null) {
-                                        if (!allowChats || canAddGroupsOnly && !ChatObject.canAddBotsToChat(chat) || -chat.id == exceptDialogId) {
+                                        if (!allowChats || canAddGroupsOnly && !ChatObject.canAddBotsToChat(chat) || -chat.id == exceptDialogId || !filter(chat)) {
                                             continue;
                                         }
-                                        localServerSearch.add(chat);
-                                        globalSearchMap.put(-chat.id, chat);
+                                        addUniqueObject(localServerSearch, globalSearch, globalSearchMap, chat, -chat.id);
                                     } else if (user != null) {
-                                        if (canAddGroupsOnly || !allowBots && user.bot || !allowSelf && user.self || user.id == exceptDialogId) {
+                                        if (canAddGroupsOnly || !allowBots && user.bot || !allowSelf && user.self || user.id == exceptDialogId || !filter(user)) {
                                             continue;
                                         }
-                                        localServerSearch.add(user);
-                                        globalSearchMap.put(user.id, user);
+                                        addUniqueObject(localServerSearch, globalSearch, globalSearchMap, user, user.id);
                                     }
                                 }
                             }
@@ -279,11 +296,11 @@ public class SearchAdapterHelper {
             phonesSearch.clear();
             phoneSearchMap.clear();
             String phone = PhoneFormat.stripExceptNumbers(query);
-            ArrayList<TLRPC.TL_contact> arrayList = ContactsController.getInstance(currentAccount).contacts;
+            ArrayList<TLGen_Contact> arrayList = ContactsController.getInstance(currentAccount).contacts;
             boolean hasFullMatch = false;
             for (int a = 0, N = arrayList.size(); a < N; a++) {
-                TLRPC.TL_contact contact = arrayList.get(a);
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(contact.user_id);
+                TLGen_Contact contact = arrayList.get(a);
+                TLGen_User user = MessagesController.getInstance(currentAccount).getUser(contact.user_id);
                 if (user == null) {
                     continue;
                 }
@@ -302,16 +319,12 @@ public class SearchAdapterHelper {
             hasChanged = false;
         }
 
-        if (hasChanged) {
-            delegate.onDataSetChanged(searchId);
-        }
-
         final AtomicInteger gotResponses = new AtomicInteger(0);
         final ArrayList<Pair<TLObject, TLRPC.TL_error>> responses = new ArrayList<>();
         for (int i = 0; i < requests.size(); ++i) {
             final int index = i;
-            Pair<TLObject, RequestDelegate> r = requests.get(i);
-            TLObject req = r.first;
+            Pair<TLMethod<?>, RequestDelegate> r = requests.get(i);
+            TLMethod<?> req = r.first;
             responses.add(null);
             AtomicInteger reqId = new AtomicInteger();
             reqId.set(ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -342,6 +355,10 @@ public class SearchAdapterHelper {
             })));
             pendingRequestIds.add(reqId.get());
         }
+
+        if (hasChanged) {
+            delegate.onDataSetChanged(searchId);
+        }
     }
 
     private void removeGroupSearchFromGlobal() {
@@ -350,7 +367,7 @@ public class SearchAdapterHelper {
         }
         for (int a = 0, N = groupSearchMap.size(); a < N; a++) {
             long uid = groupSearchMap.keyAt(a);
-            TLRPC.User u = (TLRPC.User) globalSearchMap.get(uid);
+            TLGen_User u = (TLGen_User) globalSearchMap.get(uid);
             if (u != null) {
                 globalSearch.remove(u);
                 localServerSearch.remove(u);
@@ -439,9 +456,9 @@ public class SearchAdapterHelper {
                 ShareAlert.DialogSearchResult searchResult = (ShareAlert.DialogSearchResult) obj;
                 obj = searchResult.object;
             }
-            if (obj instanceof TLRPC.User) {
-                TLRPC.User user = (TLRPC.User) obj;
-                TLRPC.User u = (TLRPC.User) globalSearchMap.get(user.id);
+            if (obj instanceof TLGen_User) {
+                TLGen_User user = (TLGen_User) obj;
+                TLGen_User u = (TLGen_User) globalSearchMap.get(user.id);
                 if (u != null) {
                     globalSearch.remove(u);
                     localServerSearch.remove(u);
@@ -457,9 +474,9 @@ public class SearchAdapterHelper {
                     phonesSearch.remove(object);
                     phoneSearchMap.remove(user.id);
                 }
-            } else if (obj instanceof TLRPC.Chat) {
-                TLRPC.Chat chat = (TLRPC.Chat) obj;
-                TLRPC.Chat c = (TLRPC.Chat) globalSearchMap.get(-chat.id);
+            } else if (obj instanceof TLGen_Chat) {
+                TLGen_Chat chat = (TLGen_Chat) obj;
+                TLGen_Chat c = (TLGen_Chat) globalSearchMap.get(-chat.id);
                 if (c != null) {
                     globalSearch.remove(c);
                     localServerSearch.remove(c);
@@ -473,10 +490,10 @@ public class SearchAdapterHelper {
         if (delegate == null) {
             return;
         }
-        LongSparseArray<TLRPC.User> ignoreUsers = delegate.getExcludeUsers();
+        LongSparseArray<TLGen_User> ignoreUsers = delegate.getExcludeUsers();
         if (ignoreUsers != null) {
             for (int a = 0, size = ignoreUsers.size(); a < size; a++) {
-                TLRPC.User u = (TLRPC.User) globalSearchMap.get(ignoreUsers.keyAt(a));
+                TLGen_User u = (TLGen_User) globalSearchMap.get(ignoreUsers.keyAt(a));
                 if (u != null) {
                     globalSearch.remove(u);
                     localServerSearch.remove(u);
@@ -484,10 +501,10 @@ public class SearchAdapterHelper {
                 }
             }
         }
-        LongSparseArray<TLRPC.TL_groupCallParticipant> ignoreParticipants = delegate.getExcludeCallParticipants();
+        LongSparseArray<TLGen_GroupCallParticipant> ignoreParticipants = delegate.getExcludeCallParticipants();
         if (ignoreParticipants != null) {
             for (int a = 0, size = ignoreParticipants.size(); a < size; a++) {
-                TLRPC.User u = (TLRPC.User) globalSearchMap.get(ignoreParticipants.keyAt(a));
+                TLGen_User u = (TLGen_User) globalSearchMap.get(ignoreParticipants.keyAt(a));
                 if (u != null) {
                     globalSearch.remove(u);
                     localServerSearch.remove(u);
@@ -624,5 +641,9 @@ public class SearchAdapterHelper {
         hashtagsByText = hashMap;
         hashtagsLoadedFromDb = true;
         delegate.onSetHashtags(arrayList, hashMap);
+    }
+
+    protected boolean filter(TLObject obj) {
+        return true;
     }
 }

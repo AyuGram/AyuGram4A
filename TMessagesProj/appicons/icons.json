@@ -1,0 +1,283 @@
+{
+  "defaultMonochrome": "@drawable/ic_monochrome",
+  "icons": [
+    {
+      "id": "default",
+      "resource": "ic_launcher",
+      "component": "DefaultIcon",
+      "titleRes": "AppIconDefault",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "round": true,
+      "author": "AyuGram"
+    },
+    {
+      "id": "monet",
+      "titleRes": "AppIconMonet",
+      "background": "@color/ic_background_monet",
+      "foreground": "@drawable/ic_foreground_monet_ayu",
+      "monochrome": "none",
+      "availability": "monet",
+      "legacy": false,
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_alt",
+      "resource": "ic_launcher_ayualt",
+      "component": "AyuGramAlt",
+      "titleRes": "IconAlternative",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_discord",
+      "resource": "ic_launcher_ayudiscord",
+      "component": "AyuGramDiscord",
+      "titleRes": "IconDiscord",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_spotify",
+      "resource": "ic_launcher_ayuspotify",
+      "component": "AyuGramSpotify",
+      "titleRes": "IconSpotify",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_extera",
+      "resource": "ic_launcher_ayuextera",
+      "component": "AyuGramExtera",
+      "titleRes": "IconFamilyExteraGram",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_nothing",
+      "resource": "ic_launcher_ayunothing",
+      "component": "AyuGramNothing",
+      "titleRes": "IconNothing",
+      "background": "@color/white",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_bard",
+      "resource": "ic_launcher_ayubard",
+      "component": "AyuGramBard",
+      "titleRes": "IconBard",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_yaplus",
+      "resource": "ic_launcher_ayuyaplus",
+      "component": "AyuGramYaPlus",
+      "titleRes": "IconYaPlus",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayutyan",
+      "component": "AyuTyan",
+      "titleRes": "IconAyuTyan",
+      "background": "#E3D7FF",
+      "monochrome": "none",
+      "author": "AyuGram"
+    },
+    {
+      "id": "extera",
+      "component": "ExteraIcon",
+      "titleRes": "IconFamilyExteraGram",
+      "background": "@color/ic_background"
+    },
+    {
+      "id": "monet_extera",
+      "component": "MonetIconExtera",
+      "titleRes": "AppIconMonet",
+      "background": "@color/ic_background_monet",
+      "foreground": "@drawable/ic_foreground_monet",
+      "monochrome": "none",
+      "availability": "monet",
+      "legacy": false
+    },
+    {
+      "id": "beta",
+      "resource": "ic_launcher_beta",
+      "monochrome": "@drawable/ic_monochrome_beta",
+      "assetsOnly": true
+    },
+    {
+      "id": "winter",
+      "titleRes": "AppIconWinter",
+      "descriptionRes": "AppIconWinterInfo",
+      "foreground": "@mipmap/ic_launcher_extera_foreground",
+      "availability": "winter",
+      "author": "exteraGram"
+    },
+    {
+      "id": "orbit",
+      "titleRes": "AppIconOrbit",
+      "descriptionRes": "AppIconOrbitInfo",
+      "background": "@color/ic_background",
+      "monochrome": "@drawable/ic_monochrome_orbit",
+      "author": "exteraGram"
+    },
+    {
+      "id": "editor",
+      "titleRes": "AppIconEditor",
+      "descriptionRes": "AppIconEditorInfo",
+      "author": "exteraGram"
+    },
+    {
+      "id": "mole",
+      "title": "Mole",
+      "author": "whatwherewhywhen"
+    },
+    {
+      "id": "echpochmak",
+      "title": "Echpochmak",
+      "author": "whatwherewhywhen"
+    },
+    {
+      "id": "avatar",
+      "title": "Avatar",
+      "author": "cIick_cIack"
+    },
+    {
+      "id": "candy",
+      "title": "Candy",
+      "author": "impulz3"
+    },
+    {
+      "id": "guitar",
+      "title": "Guitar",
+      "author": "nekto_nkt"
+    },
+    {
+      "id": "sus",
+      "titleRes": "AppIconSus",
+      "background": "@color/ic_background_sus",
+      "author": "MilesBlooper"
+    },
+    {
+      "id": "frog",
+      "title": "Frog",
+      "author": "cIick_cIack"
+    },
+    {
+      "id": "hamster",
+      "title": "Hamster",
+      "author": "whatwherewhywhen"
+    },
+    {
+      "id": "sponge",
+      "title": "Sponge",
+      "author": "nneeuurr"
+    },
+    {
+      "id": "invincible",
+      "titleRes": "AppIconInvincible",
+      "descriptionRes": "AppIconInvincibleInfo",
+      "author": "exteraGram"
+    },
+    {
+      "id": "flappy",
+      "title": "Flappy",
+      "author": "nneeuurr"
+    },
+    {
+      "id": "nyan_cat",
+      "title": "Nyan Cat",
+      "author": "n1ksly"
+    },
+    {
+      "id": "ice_age",
+      "titleRes": "AppIconIceAge",
+      "descriptionRes": "AppIconIceAgeInfo",
+      "author": "exteraGram"
+    },
+    {
+      "id": "fish",
+      "title": "Fish",
+      "author": "whatwherewhywhen"
+    },
+    {
+      "id": "psychosis",
+      "title": "Psychosis",
+      "author": "cIick_cIack"
+    },
+    {
+      "id": "xp",
+      "title": "XP",
+      "author": "weizoqq"
+    },
+    {
+      "id": "nasa",
+      "title": "NASA",
+      "author": "cIick_cIack"
+    },
+    {
+      "id": "cyberpunk",
+      "titleRes": "AppIconCyberpunk",
+      "descriptionRes": "AppIconCyberpunkInfo",
+      "background": "@color/ic_background_cyberpunk",
+      "monochrome": "@drawable/ic_monochrome_cyberpunk",
+      "author": "exteraGram"
+    },
+    {
+      "id": "space",
+      "titleRes": "AppIconSpace",
+      "descriptionRes": "AppIconSpaceInfo",
+      "monochrome": "@drawable/ic_monochrome_space",
+      "author": "exteraGram"
+    },
+    {
+      "id": "jellyfish",
+      "title": "Jellyfish",
+      "author": "whatwherewhywhen"
+    },
+    {
+      "id": "human",
+      "title": "Human",
+      "author": "cIick_cIack"
+    },
+    {
+      "id": "sunset",
+      "titleRes": "AppIconSunset",
+      "descriptionRes": "AppIconSunsetInfo",
+      "author": "exteraGram"
+    },
+    {
+      "id": "amethyst",
+      "titleRes": "AppIconAmethyst",
+      "descriptionRes": "AppIconAmethystInfo",
+      "author": "exteraGram"
+    },
+    {
+      "id": "aurora",
+      "titleRes": "AppIconAurora",
+      "descriptionRes": "AppIconAuroraInfo",
+      "author": "exteraGram"
+    },
+    {
+      "id": "osu",
+      "title": "osu!",
+      "author": "ataeshi"
+    },
+    {
+      "id": "google",
+      "titleRes": "AppIconGoogle",
+      "descriptionRes": "AppIconGoogleInfo",
+      "background": "@color/white",
+      "monochrome": "@drawable/ic_monochrome_google",
+      "author": "exteraGram"
+    },
+    {
+      "id": "google26",
+      "title": "Google ’26",
+      "background": "@color/white",
+      "author": "Slucket"
+    }
+  ]
+}

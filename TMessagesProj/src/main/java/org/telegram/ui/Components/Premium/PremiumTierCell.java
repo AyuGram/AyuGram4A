@@ -19,18 +19,15 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.BillingController;
-import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.GenericProvider;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.CheckBox2;
 import org.telegram.ui.Components.CheckBoxBase;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.PremiumPreviewFragment;
-
-import com.exteragram.messenger.ExteraConfig;
 
 public class PremiumTierCell extends ViewGroup {
     private CheckBox2 checkBox;
@@ -73,8 +70,8 @@ public class PremiumTierCell extends ViewGroup {
 
         titleView = new TextView(context);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        titleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        titleView.setTypeface(AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_MEDIUM));
+        ThemeBind.textColor(titleView, Theme.key_windowBackgroundWhiteBlackText);
+        titleView.setTypeface(AndroidUtilities.bold());
         titleView.setSingleLine();
         addView(titleView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, 0, 8, 0, 0));
 
@@ -82,25 +79,25 @@ public class PremiumTierCell extends ViewGroup {
         discountView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         discountView.setTextColor(Color.WHITE);
         discountView.setPadding(AndroidUtilities.dp(3), 0, AndroidUtilities.dp(3), 0);
-        discountView.setTypeface(AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_MEDIUM));
+        discountView.setTypeface(AndroidUtilities.bold());
         addView(discountView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.BOTTOM, 0, 0, 0, 8));
 
         pricePerYearStrikeView = new TextView(context);
         pricePerYearStrikeView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        pricePerYearStrikeView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        ThemeBind.textColor(pricePerYearStrikeView, Theme.key_windowBackgroundWhiteGrayText);
         pricePerYearStrikeView.getPaint().setStrikeThruText(true);
         pricePerYearStrikeView.setSingleLine();
         addView(pricePerYearStrikeView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.BOTTOM, 0, 0, 0, 8));
 
         pricePerYearView = new TextView(context);
         pricePerYearView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        pricePerYearView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        ThemeBind.textColor(pricePerYearView, Theme.key_windowBackgroundWhiteGrayText);
         pricePerYearView.setSingleLine();
         addView(pricePerYearView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.BOTTOM, 0, 0, 0, 8));
 
         pricePerMonthView = new TextView(context);
         pricePerMonthView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        pricePerMonthView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        ThemeBind.textColor(pricePerMonthView, Theme.key_windowBackgroundWhiteGrayText);
         pricePerMonthView.setSingleLine();
         addView(pricePerMonthView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.END));
 
@@ -122,7 +119,7 @@ public class PremiumTierCell extends ViewGroup {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
 
-        if (hasDivider && !ExteraConfig.disableDividers) {
+        if (hasDivider) {
             if (LocaleController.isRTL) {
                 canvas.drawLine(0, getHeight() - 1, titleView.getRight(), getHeight() - 1, Theme.dividerPaint);
             } else {
@@ -252,7 +249,11 @@ public class PremiumTierCell extends ViewGroup {
 
         switch (tier.getMonths()) {
             default:
-                titleView.setText(LocaleController.formatPluralString("Months", tier.getMonths()));
+                titleView.setText(
+                    tier.getMonths() > 12 && tier.getMonths() % 12 == 0 ?
+                        LocaleController.formatPluralString("PremiumTierAnnualYears", tier.getMonths() / 12) :
+                        LocaleController.formatPluralString("Months", tier.getMonths())
+                );
                 break;
             case 12:
                 titleView.setText(LocaleController.getString(R.string.PremiumTierAnnual));
@@ -265,7 +266,7 @@ public class PremiumTierCell extends ViewGroup {
                 break;
         }
 
-        isDrawingGradient = !BuildVars.useInvoiceBilling() && (!BillingController.getInstance().isReady() || tier.getOfferDetails() == null);
+        isDrawingGradient = false;
         if (!isDrawingGradient) {
             if (tier.getDiscount() <= 0) {
                 discountView.setVisibility(GONE);

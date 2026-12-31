@@ -5,11 +5,56 @@ buildscript {
         google()
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:7.4.2'
-        classpath 'com.google.gms:google-services:4.3.15'
-        classpath 'com.google.firebase:firebase-crashlytics-gradle:2.9.5'
+        classpath 'com.android.tools.build:gradle:9.5.2'
+        classpath 'com.google.gms:google-services:4.6.0'
+        classpath 'com.google.firebase:firebase-crashlytics-gradle:3.0.8'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.21"
+        classpath "org.jetbrains.kotlin:kotlin-serialization:2.3.21"
     }
+}
+plugins {
+    id("com.chaquo.python") version "17.0.2" apply false
+    id("com.google.devtools.ksp") version '2.3.16' apply false
+    id 'androidx.baselineprofile' version '1.5.0' apply false
 }
 repositories {
     google()
+}
+
+tasks.register("assembleLiteAndFullBetaDebug") {
+    group = "build"
+    description = "Assembles both liteBetaDebug and fullBetaDebug APKs."
+    dependsOn([
+            ":TMessagesProj:assembleLiteBetaDebug",
+            ":TMessagesProj:assembleFullBetaDebug"
+    ])
+}
+
+tasks.register("assembleLiteAndFullAfatRelease") {
+    group = "build"
+    description = "Assembles both liteAfatRelease and fullAfatRelease APKs."
+    dependsOn([
+            ":TMessagesProj:assembleLiteAfatRelease",
+            ":TMessagesProj:assembleFullAfatRelease"
+    ])
+}
+
+// TL scheme code generation: ./gradlew tlgenAnalyze classifies the hand-written classes (see TMessagesProj/src/main/tlgen/README.md)
+apply plugin: 'org.telegram.tlgen'
+// Strip JLatexMath fonts we don't ship (transitive AAR assets from
+// io.noties.markwon:ext-latex -> ru.noties:jlatexmath-android, ~764 KB total under
+// assets/org/scilab/forge/jlatexmath/fonts/). Has to live in the APK modules — a
+// library's androidResources.ignoreAssetsPattern doesn't filter packaging in apps
+// that consume it. Using subprojects keeps it in one place.
+//   keep:  base/, latin/, maths/, euler/  (\mathbb, \mathcal, \mathfrak still work)
+//   drop:  latin/optional/, maths/optional/  (~290 KB; \textbf/\textit/\mathds fall back)
+//          licences/                          (~20 KB; pure license text files)
+subprojects {
+    plugins.withId('com.android.application') {
+        android {
+            androidResources {
+                ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:!optional:!licences:!*stmary*:!*eufb*'
+            }
+        }
+    }
 }

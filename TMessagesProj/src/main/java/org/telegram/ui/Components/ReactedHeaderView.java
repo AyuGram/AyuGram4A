@@ -5,7 +5,6 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
-import android.util.Pair;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -17,6 +16,8 @@ import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import androidx.core.util.Consumer;
 
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.controllers.AyuFilterController;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ImageLocation;
@@ -26,8 +27,11 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.TLObject;
+import org.telegram.tgnet.Vector;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -64,7 +68,7 @@ public class ReactedHeaderView extends FrameLayout {
         addView(flickerLoadingView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT));
 
         titleView = new TextView(context);
-        titleView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem));
+        ThemeBind.textColor(titleView, Theme.key_actionBarDefaultSubmenuItem);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         titleView.setLines(1);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
@@ -78,7 +82,7 @@ public class ReactedHeaderView extends FrameLayout {
         iconView = new ImageView(context);
         addView(iconView, LayoutHelper.createFrameRelatively(24, 24, Gravity.START | Gravity.CENTER_VERTICAL, 11, 0, 0, 0));
         Drawable drawable = ContextCompat.getDrawable(context, R.drawable.msg_reactions).mutate();
-        drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultSubmenuItemIcon), PorterDuff.Mode.MULTIPLY));
+        ThemeBind.drawableColorFilter(this, drawable, Theme.key_actionBarDefaultSubmenuItemIcon, PorterDuff.Mode.MULTIPLY);
         iconView.setImageDrawable(drawable);
         iconView.setVisibility(View.GONE);
 
@@ -96,15 +100,22 @@ public class ReactedHeaderView extends FrameLayout {
     }
 
     public static class UserSeen {
-        public TLRPC.User user;
+        public TLObject user;
+        long dialogId;
         public int date = 0;
 
-        public UserSeen(TLRPC.User user) {
+        public UserSeen(TLGen_User user) {
             this.user = user;
+            dialogId = user.id;
         }
-        public UserSeen(TLRPC.User user, int date) {
+        public UserSeen(TLObject user, int date) {
             this.user = user;
             this.date = date;
+            if (user instanceof TLGen_User) {
+                dialogId = ((TLGen_User) user).id;
+            } else if (user instanceof TLGen_Chat) {
+                dialogId = -((TLGen_Chat) user).id;
+            }
         }
     }
 
@@ -114,20 +125,20 @@ public class ReactedHeaderView extends FrameLayout {
 
         if (!isLoaded) {
             MessagesController ctrl = MessagesController.getInstance(currentAccount);
-            TLRPC.Chat chat = ctrl.getChat(message.getChatId());
-            TLRPC.ChatFull chatInfo = ctrl.getChatFull(message.getChatId());
-            boolean showSeen = chat != null && message.isOutOwner() && message.isSent() && !message.isEditing() && !message.isSending() && !message.isSendError() && !message.isContentUnread() && !message.isUnread() && (ConnectionsManager.getInstance(currentAccount).getCurrentTime() - message.messageOwner.date < 7 * 86400)  && (ChatObject.isMegagroup(chat) || !ChatObject.isChannel(chat)) && chatInfo != null && chatInfo.participants_count <= MessagesController.getInstance(currentAccount).chatReadMarkSizeThreshold && !(message.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest);
+            TLGen_Chat chat = ctrl.getChat(message.getChatId());
+            TLGen_ChatFull chatInfo = ctrl.getChatFull(message.getChatId());
+            boolean showSeen = chat != null && message.isOutOwner() && message.isSent() && !message.isEditing() && !message.isSending() && !message.isSendError() && !message.isContentUnread() && !message.isUnread() && (ConnectionsManager.getInstance(currentAccount).getCurrentTime() - message.messageOwner.date < 7 * 86400)  && (ChatObject.isMegagroup(chat) || !ChatObject.isChannel(chat)) && chatInfo != null && chatInfo.participants_count <= MessagesController.getInstance(currentAccount).config.chatReadMarkSizeThreshold.get() && !(message.messageOwner.action instanceof TLGen_MessageAction_messageActionChatJoinedByRequest);
 
             if (showSeen) {
-                TLRPC.TL_messages_getMessageReadParticipants req = new TLRPC.TL_messages_getMessageReadParticipants();
+                TLMethod_messages_getMessageReadParticipants req = new TLMethod_messages_getMessageReadParticipants();
                 req.msg_id = message.getId();
                 req.peer = MessagesController.getInstance(currentAccount).getInputPeer(message.getDialogId());
                 long fromId = message.messageOwner.from_id != null ? message.messageOwner.from_id.user_id : 0;
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
-                    if (response instanceof TLRPC.Vector) {
+                    if (response instanceof Vector) {
                         List<Long> usersToRequest = new ArrayList<>();
                         List<Integer> dates = new ArrayList<>();
-                        TLRPC.Vector v = (TLRPC.Vector) response;
+                        Vector v = (Vector) response;
                         for (Object obj : v.objects) {
                             if (obj instanceof Long) {
                                 long l = (long) obj;
@@ -135,9 +146,9 @@ public class ReactedHeaderView extends FrameLayout {
                                     usersToRequest.add(l);
                                     dates.add(0);
                                 }
-                            } else if (obj instanceof TLRPC.TL_readParticipantDate) {
-                                long userId = ((TLRPC.TL_readParticipantDate) obj).user_id;
-                                int date = ((TLRPC.TL_readParticipantDate) obj).date;
+                            } else if (obj instanceof TLGen_ReadParticipantDate) {
+                                long userId = ((TLGen_ReadParticipantDate) obj).user_id;
+                                int date = ((TLGen_ReadParticipantDate) obj).date;
                                 if (fromId != userId) {
                                     usersToRequest.add(userId);
                                     dates.add(date);
@@ -149,11 +160,19 @@ public class ReactedHeaderView extends FrameLayout {
 
                         List<UserSeen> usersRes = new ArrayList<>();
                         Runnable callback = () -> {
-                            seenUsers.addAll(usersRes);
                             for (UserSeen p : usersRes) {
+                                if (AyuFilterController.getInstance(currentAccount).isBlocked(MessageObject.getObjectPeerId(p.user))) {
+                                    continue;
+                                }
+                                seenUsers.add(p);
+
                                 boolean hasSame = false;
                                 for (int i = 0; i < users.size(); i++) {
-                                    if (users.get(i).user.id == p.user.id) {
+                                    if (AyuFilterController.getInstance(currentAccount).isBlocked(MessageObject.getObjectPeerId(users.get(i).user))) {
+                                        continue;
+                                    }
+
+                                    if (MessageObject.getObjectPeerId(users.get(i).user) == MessageObject.getObjectPeerId(p.user)) {
                                         hasSame = true;
                                         if (p.date > 0) {
                                             users.get(i).date = p.date;
@@ -170,16 +189,16 @@ public class ReactedHeaderView extends FrameLayout {
                             loadReactions();
                         };
                         if (ChatObject.isChannel(chat)) {
-                            TLRPC.TL_channels_getParticipants usersReq = new TLRPC.TL_channels_getParticipants();
-                            usersReq.limit = MessagesController.getInstance(currentAccount).chatReadMarkSizeThreshold;
+                            TLMethod_channels_getParticipants usersReq = new TLMethod_channels_getParticipants();
+                            usersReq.limit = MessagesController.getInstance(currentAccount).config.chatReadMarkSizeThreshold.get();
                             usersReq.offset = 0;
-                            usersReq.filter = new TLRPC.TL_channelParticipantsRecent();
+                            usersReq.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsRecent();
                             usersReq.channel = MessagesController.getInstance(currentAccount).getInputChannel(chat.id);
                             ConnectionsManager.getInstance(currentAccount).sendRequest(usersReq, (response1, error1) -> AndroidUtilities.runOnUIThread(() -> {
                                 if (response1 != null) {
-                                    TLRPC.TL_channels_channelParticipants users = (TLRPC.TL_channels_channelParticipants) response1;
+                                    TLGen_channels_ChannelParticipants_channelParticipants users = (TLGen_channels_ChannelParticipants_channelParticipants) response1;
                                     for (int i = 0; i < users.users.size(); i++) {
-                                        TLRPC.User user = users.users.get(i);
+                                        TLGen_User user = users.users.get(i);
                                         MessagesController.getInstance(currentAccount).putUser(user, false);
                                         int index = usersToRequest.indexOf(user.id);
                                         if (!user.self && index >= 0) {
@@ -190,13 +209,13 @@ public class ReactedHeaderView extends FrameLayout {
                                 callback.run();
                             }));
                         } else {
-                            TLRPC.TL_messages_getFullChat usersReq = new TLRPC.TL_messages_getFullChat();
+                            TLMethod_messages_getFullChat usersReq = new TLMethod_messages_getFullChat();
                             usersReq.chat_id = chat.id;
                             ConnectionsManager.getInstance(currentAccount).sendRequest(usersReq, (response1, error1) -> AndroidUtilities.runOnUIThread(() -> {
                                 if (response1 != null) {
-                                    TLRPC.TL_messages_chatFull chatFull = (TLRPC.TL_messages_chatFull) response1;
+                                    TLGen_messages_ChatFull chatFull = (TLGen_messages_ChatFull) response1;
                                     for (int i = 0; i < chatFull.users.size(); i++) {
-                                        TLRPC.User user = chatFull.users.get(i);
+                                        TLGen_User user = chatFull.users.get(i);
                                         MessagesController.getInstance(currentAccount).putUser(user, false);
                                         int index = usersToRequest.indexOf(user.id);
                                         if (!user.self && index >= 0) {
@@ -215,16 +234,27 @@ public class ReactedHeaderView extends FrameLayout {
 
     private void loadReactions() {
         MessagesController ctrl = MessagesController.getInstance(currentAccount);
-        TLRPC.TL_messages_getMessageReactionsList getList = new TLRPC.TL_messages_getMessageReactionsList();
+        TLMethod_messages_getMessageReactionsList getList = new TLMethod_messages_getMessageReactionsList();
         getList.peer = ctrl.getInputPeer(message.getDialogId());
         getList.id = message.getId();
         getList.limit = 3;
         getList.reaction = null;
         getList.offset = null;
         ConnectionsManager.getInstance(currentAccount).sendRequest(getList, (response, error) -> {
-            if (response instanceof TLRPC.TL_messages_messageReactionsList) {
-                TLRPC.TL_messages_messageReactionsList list = (TLRPC.TL_messages_messageReactionsList) response;
-                int c = list.count;
+            if (response instanceof TLGen_messages_MessageReactionsList) {
+                TLGen_messages_MessageReactionsList list = (TLGen_messages_MessageReactionsList) response;
+                int rawCount = list.count;
+                int blockedCount = 0;
+                if (AyuConfig.getFiltersEnabled() && message.messageOwner.reactions != null
+                        && message.messageOwner.reactions.recent_reactions != null) {
+                    for (TLGen_MessagePeerReaction recent : message.messageOwner.reactions.recent_reactions) {
+                        if (AyuFilterController.getInstance(currentAccount).isBlocked(
+                                MessageObject.getPeerId(recent.peer_id))) {
+                            blockedCount++;
+                        }
+                    }
+                }
+                int c = Math.max(rawCount - blockedCount, 0);
                 int ic = list.users.size();
                 post(() -> {
                     String str;
@@ -247,7 +277,7 @@ public class ReactedHeaderView extends FrameLayout {
                     titleView.setText(str);
                     boolean showIcon = true;
                     if (message.messageOwner.reactions != null && message.messageOwner.reactions.results.size() == 1 && !list.reactions.isEmpty()) {
-                        for (TLRPC.TL_availableReaction r : MediaDataController.getInstance(currentAccount).getReactionsList()) {
+                        for (TLGen_AvailableReaction r : MediaDataController.getInstance(currentAccount).getReactionsList()) {
                             if (r.reaction.equals(list.reactions.get(0).reaction)) {
                                 reactView.setImage(ImageLocation.getForDocument(r.center_icon), "40_40_lastreactframe", "webp", null, r);
                                 reactView.setVisibility(VISIBLE);
@@ -264,11 +294,32 @@ public class ReactedHeaderView extends FrameLayout {
                         iconView.setAlpha(0f);
                         iconView.animate().alpha(1f).start();
                     }
-                    for (TLRPC.User u : list.users) {
+                    for (TLGen_User u : list.users) {
+                        if (AyuFilterController.getInstance(currentAccount).isBlocked(u.id)) {
+                            continue;
+                        }
+
                         if (message.messageOwner.from_id != null && u.id != message.messageOwner.from_id.user_id) {
                             boolean hasSame = false;
                             for (int i = 0; i < users.size(); i++) {
-                                if (users.get(i).user.id == u.id) {
+                                if (users.get(i).dialogId == u.id) {
+                                    hasSame = true;
+                                    break;
+                                }
+                            }
+                            if (!hasSame) {
+                                users.add(new UserSeen(u, 0));
+                            }
+                        }
+                    }
+                    for (TLGen_Chat u : list.chats) {
+                        if (AyuFilterController.getInstance(currentAccount).isBlocked(-u.id)) {
+                            continue;
+                        }
+                        if (message.messageOwner.from_id != null && u.id != message.messageOwner.from_id.user_id) {
+                            boolean hasSame = false;
+                            for (int i = 0; i < users.size(); i++) {
+                                if (users.get(i).dialogId == -u.id) {
                                     hasSame = true;
                                     break;
                                 }

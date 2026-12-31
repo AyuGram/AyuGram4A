@@ -8,13 +8,20 @@
 
 package org.telegram.ui.Cells;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+import com.exteragram.messenger.ExteraConfig;
+import com.exteragram.messenger.utils.ui.MonetUtils;
+
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.Paint;
+import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.Drawable;
+import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -22,32 +29,47 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ImageReceiver;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.UserConfig;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.RLottieImageView;
 import org.telegram.ui.Components.Switch;
+import org.telegram.ui.FilterCreateActivity;
+import org.telegram.ui.PeerColorActivity;
+import org.telegram.ui.SettingsActivity;
+import org.telegram.ui.Stories.recorder.HintView2;
 
-import com.exteragram.messenger.ExteraConfig;
-
-public class TextCell extends FrameLayout {
+public class TextCell extends FrameLayout implements Theme.Colorable {
 
     public final SimpleTextView textView;
-    private final SimpleTextView subtitleView;
+    public final SimpleTextView subtitleView;
     public final AnimatedTextView valueTextView;
     public final SimpleTextView valueSpoilersTextView;
     public final RLottieImageView imageView;
     private Switch checkBox;
     private ImageView valueImageView;
-    private int leftPadding;
+    public int leftPadding;
     private boolean needDivider;
+    private int valueAvailableWidth;
     public int offsetFromImage = 71;
+    private boolean valueImageAlignedToValue;
     public int heightDp = 50;
     public int imageLeft = 21;
+    public int valueImageRight;
     private boolean inDialogs;
     private boolean prioritizeTitleOverValue;
     private Theme.ResourcesProvider resourcesProvider;
@@ -58,14 +80,18 @@ public class TextCell extends FrameLayout {
     private float loadingProgress;
     private float drawLoadingProgress;
 
+    private AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable emojiDrawable;
+
     private int lastWidth;
 
+    private boolean isIcon;
+
     public TextCell(Context context) {
-        this(context, 23, false, false, null);
+        this(context, 21, false, false, null);
     }
 
     public TextCell(Context context, Theme.ResourcesProvider resourcesProvider) {
-        this(context, 23, false, false, resourcesProvider);
+        this(context, 21, false, false, resourcesProvider);
     }
 
     public TextCell(Context context, int left, boolean dialog) {
@@ -77,35 +103,33 @@ public class TextCell extends FrameLayout {
 
         this.resourcesProvider = resourcesProvider;
         leftPadding = left;
+        valueImageRight = left;
 
         textView = new SimpleTextView(context);
-        textView.setTextColor(Theme.getColor(dialog ? Theme.key_dialogTextBlack : Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+        ThemeBind.textColor(textView, dialog ? Theme.key_dialogTextBlack : Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         textView.setTextSize(16);
-        textView.setTypeface(AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_REGULAR));
         textView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
         textView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT));
 
         subtitleView = new SimpleTextView(context);
-        subtitleView.setTextColor(Theme.getColor(dialog ? Theme.key_dialogTextGray : Theme.key_windowBackgroundWhiteGrayText, resourcesProvider));
+        ThemeBind.textColor(subtitleView, dialog ? Theme.key_dialogTextGray : Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
         subtitleView.setTextSize(13);
         subtitleView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
         subtitleView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(subtitleView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT));
 
-        valueTextView = new AnimatedTextView(context, false, false, true);
-        valueTextView.setTextColor(Theme.getColor(dialog ? Theme.key_dialogTextBlue2 : Theme.key_windowBackgroundWhiteValueText, resourcesProvider));
-        valueTextView.setPadding(0, AndroidUtilities.dp(18), 0, AndroidUtilities.dp(18));
-        valueTextView.setTextSize(AndroidUtilities.dp(16));
-        valueTextView.setTypeface(AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_REGULAR));
+        valueTextView = new AnimatedTextView(context, false, true, true);
+        ThemeBind.textColor(valueTextView, dialog ? Theme.key_dialogTextBlue2 : Theme.key_windowBackgroundWhiteValueText, resourcesProvider);
+        valueTextView.setPadding(0, dp(18), 0, dp(18));
+        valueTextView.setTextSize(dp(16));
         valueTextView.setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
         valueTextView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        valueTextView.setTranslationY(AndroidUtilities.dp(-2));
         addView(valueTextView);
 
         valueSpoilersTextView = new SimpleTextView(context);
         valueSpoilersTextView.setEllipsizeByGradient(18, false);
-        valueSpoilersTextView.setTextColor(Theme.getColor(dialog ? Theme.key_dialogTextBlue2 : Theme.key_windowBackgroundWhiteValueText, resourcesProvider));
+        ThemeBind.textColor(valueSpoilersTextView, dialog ? Theme.key_dialogTextBlue2 : Theme.key_windowBackgroundWhiteValueText, resourcesProvider);
         valueSpoilersTextView.setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
         valueSpoilersTextView.setTextSize(16);
         valueSpoilersTextView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -114,7 +138,7 @@ public class TextCell extends FrameLayout {
 
         imageView = new RLottieImageView(context);
         imageView.setScaleType(ImageView.ScaleType.CENTER);
-        imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(dialog ? Theme.key_dialogIcon : Theme.key_windowBackgroundWhiteGrayIcon, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+        ThemeBind.colorFilter(imageView, dialog ? Theme.key_dialogIcon : Theme.key_windowBackgroundWhiteGrayIcon, resourcesProvider, PorterDuff.Mode.SRC_IN);
         addView(imageView);
 
         valueImageView = new ImageView(context);
@@ -127,6 +151,7 @@ public class TextCell extends FrameLayout {
         addView(checkBox, LayoutHelper.createFrame(37, 20, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL, 22, 0, 22, 0));
 
         setFocusable(true);
+        setClipChildren(false);
     }
 
     public boolean isChecked() {
@@ -167,7 +192,10 @@ public class TextCell extends FrameLayout {
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int width = MeasureSpec.getSize(widthMeasureSpec);
-        int height = AndroidUtilities.dp(heightDp);
+        int height = dp(heightDp);
+        if (heightDp < 64 && imageView.getVisibility() == VISIBLE && imageView.getBackground() instanceof SettingsActivity.SettingCell.Background background && background.isCircle()) {
+            height = dp(64);
+        }
 
         if (lastWidth != 0 && lastWidth != width && valueText != null) {
             valueTextView.setText(TextUtils.ellipsize(valueText, valueTextView.getPaint(), AndroidUtilities.displaySize.x / 2.5f, TextUtils.TruncateAt.END), false);
@@ -176,100 +204,217 @@ public class TextCell extends FrameLayout {
 
         int valueWidth;
         if (prioritizeTitleOverValue) {
-            textView.measure(MeasureSpec.makeMeasureSpec(width - AndroidUtilities.dp(71 + leftPadding), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(20), MeasureSpec.EXACTLY));
-            subtitleView.measure(MeasureSpec.makeMeasureSpec(width - AndroidUtilities.dp(71 + leftPadding), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(20), MeasureSpec.EXACTLY));
-            valueTextView.measure(MeasureSpec.makeMeasureSpec(width - AndroidUtilities.dp(103 + leftPadding) - textView.getTextWidth(), LocaleController.isRTL ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(20), MeasureSpec.EXACTLY));
-            valueSpoilersTextView.measure(MeasureSpec.makeMeasureSpec(width - AndroidUtilities.dp(103 + leftPadding) - textView.getTextWidth(), LocaleController.isRTL ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(20), MeasureSpec.EXACTLY));
+            textView.measure(MeasureSpec.makeMeasureSpec(width - dp(71 + leftPadding), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
+            subtitleView.measure(MeasureSpec.makeMeasureSpec(width - dp(71 + leftPadding), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
+            valueTextView.measure(MeasureSpec.makeMeasureSpec(width - dp(103 + leftPadding) - textView.getTextWidth(), LocaleController.isRTL ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
+            valueSpoilersTextView.measure(MeasureSpec.makeMeasureSpec(width - dp(103 + leftPadding) - textView.getTextWidth(), LocaleController.isRTL ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
         } else {
-            valueTextView.measure(MeasureSpec.makeMeasureSpec(width - AndroidUtilities.dp(leftPadding), LocaleController.isRTL ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(20), MeasureSpec.EXACTLY));
-            valueSpoilersTextView.measure(MeasureSpec.makeMeasureSpec(width - AndroidUtilities.dp(leftPadding), LocaleController.isRTL ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(20), MeasureSpec.EXACTLY));
-            valueWidth = Math.max(valueTextView.width(), valueSpoilersTextView.getTextWidth());
-            textView.measure(MeasureSpec.makeMeasureSpec(Math.max(0, width - AndroidUtilities.dp(71 + leftPadding) - valueWidth), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(20), MeasureSpec.EXACTLY));
-            subtitleView.measure(MeasureSpec.makeMeasureSpec(width - AndroidUtilities.dp(71 + leftPadding) - valueWidth, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(20), MeasureSpec.EXACTLY));
+            valueTextView.measure(MeasureSpec.makeMeasureSpec(width - dp(leftPadding), LocaleController.isRTL ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
+            valueSpoilersTextView.measure(MeasureSpec.makeMeasureSpec(width - dp(leftPadding), LocaleController.isRTL ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
+            valueWidth = Math.max(
+                valueTextView.getVisibility() == VISIBLE ? valueTextView.width() : 0,
+                valueSpoilersTextView.getVisibility() == VISIBLE ? valueSpoilersTextView.getTextWidth() : 0
+            );
+            textView.measure(MeasureSpec.makeMeasureSpec(Math.max(0, width - dp(71 + leftPadding) - valueWidth), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
+            subtitleView.measure(MeasureSpec.makeMeasureSpec(width - dp(71 + leftPadding) - valueWidth, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
         }
         if (imageView.getVisibility() == VISIBLE) {
-            imageView.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST));
+            if (isIcon) {
+                imageView.measure(MeasureSpec.makeMeasureSpec(dp(24), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(31), MeasureSpec.EXACTLY));
+            } else {
+                imageView.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST));
+            }
         }
         if (valueImageView.getVisibility() == VISIBLE) {
-            valueImageView.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST));
+            if (isIcon) {
+                valueImageView.measure(MeasureSpec.makeMeasureSpec(dp(24), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(31), MeasureSpec.EXACTLY));
+            } else {
+                valueImageView.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST));
+            }
         }
-        if (checkBox.getVisibility() == VISIBLE) {
-            checkBox.measure(MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(37), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(20), MeasureSpec.EXACTLY));
+        if (checkBox != null) {
+            checkBox.measure(MeasureSpec.makeMeasureSpec(dp(37), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
         }
         setMeasuredDimension(width, height + (needDivider ? 1 : 0));
     }
 
     @Override
     public void setEnabled(boolean enabled) {
+        setEnabled(enabled, true);
+    }
+
+    public void setEnabled(boolean enabled, boolean animated) {
         super.setEnabled(enabled);
-        checkBox.setEnabled(enabled);
+        if (checkBox != null) {
+            checkBox.setEnabled(enabled);
+        }
+        if (animated) {
+            textView.animate().alpha(enabled ? 1.0f : 0.5f).start();
+            subtitleView.animate().alpha(enabled ? 1.0f : 0.5f).start();
+            valueTextView.animate().alpha(enabled ? 1.0f : 0.5f).start();
+            valueSpoilersTextView.animate().alpha(enabled ? 1.0f : 0.5f).start();
+            imageView.animate().alpha(enabled ? 1.0f : 0.5f).start();
+            valueImageView.animate().alpha(enabled ? 1.0f : 0.5f).start();
+        } else {
+            textView.setAlpha(enabled ? 1.0f : 0.5f);
+            subtitleView.setAlpha(enabled ? 1.0f : 0.5f);
+            valueTextView.setAlpha(enabled ? 1.0f : 0.5f);
+            valueSpoilersTextView.setAlpha(enabled ? 1.0f : 0.5f);
+            imageView.setAlpha(enabled ? 1.0f : 0.5f);
+            valueImageView.setAlpha(enabled ? 1.0f : 0.5f);
+        }
+    }
+
+    public void updateEmojiBounds() {
+        if (emojiDrawable == null) return;
+        emojiDrawable.setBounds(
+            getWidth() - emojiDrawable.getIntrinsicWidth() - AndroidUtilities.dp(18),
+            (getHeight() - emojiDrawable.getIntrinsicHeight()) / 2,
+            getWidth() - AndroidUtilities.dp(18),
+            (getHeight() + emojiDrawable.getIntrinsicHeight()) / 2
+        );
     }
 
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         int height = bottom - top;
         int width = right - left;
+        final boolean circleIcon = imageView.getVisibility() == VISIBLE && imageView.getBackground() instanceof SettingsActivity.SettingCell.Background background && background.isCircle();
 
-        int viewTop = (height - Math.max(valueSpoilersTextView.getTextHeight(), valueTextView.getTextHeight())) / 2;
-        int viewLeft = LocaleController.isRTL ? AndroidUtilities.dp(leftPadding) : width - valueTextView.getMeasuredWidth() - AndroidUtilities.dp(leftPadding);
+        int viewTop = (height - Math.max(valueSpoilersTextView.getTextHeight(), valueTextView.getTextHeight())) / 2 + 1;
+        int viewLeft = LocaleController.isRTL ? dp(leftPadding) : width - valueTextView.getMeasuredWidth() - dp(leftPadding);
         if (prioritizeTitleOverValue && !LocaleController.isRTL) {
-            viewLeft = width - valueTextView.getMeasuredWidth() - AndroidUtilities.dp(leftPadding);
+            viewLeft = width - valueTextView.getMeasuredWidth() - dp(leftPadding);
         }
         valueTextView.layout(viewLeft, viewTop, viewLeft + valueTextView.getMeasuredWidth(), viewTop + valueTextView.getMeasuredHeight());
-        viewLeft = LocaleController.isRTL ? AndroidUtilities.dp(leftPadding) : width - valueSpoilersTextView.getMeasuredWidth() - AndroidUtilities.dp(leftPadding);
+        viewLeft = LocaleController.isRTL ? dp(leftPadding) : width - valueSpoilersTextView.getMeasuredWidth() - dp(leftPadding);
         valueSpoilersTextView.layout(viewLeft, viewTop, viewLeft + valueSpoilersTextView.getMeasuredWidth(), viewTop + valueSpoilersTextView.getMeasuredHeight());
 
         if (LocaleController.isRTL) {
-            viewLeft = getMeasuredWidth() - textView.getMeasuredWidth() - AndroidUtilities.dp(imageView.getVisibility() == VISIBLE ? offsetFromImage : leftPadding);
+            viewLeft = getMeasuredWidth() - textView.getMeasuredWidth() - dp(imageView.getVisibility() == VISIBLE ? (circleIcon ? 62 : offsetFromImage) : leftPadding);
         } else {
-            viewLeft = AndroidUtilities.dp(imageView.getVisibility() == VISIBLE ? offsetFromImage : leftPadding);
+            viewLeft = dp(imageView.getVisibility() == VISIBLE ? (circleIcon ? 62 : offsetFromImage) : leftPadding);
         }
         if (subtitleView.getVisibility() == View.VISIBLE) {
             int margin = heightDp > 50 ? 4 : 2;
-            viewTop = (height - textView.getTextHeight() - subtitleView.getTextHeight() - AndroidUtilities.dp(margin)) / 2;
+            viewTop = (height - textView.getTextHeight() - subtitleView.getTextHeight() - dp(margin)) / 2 + 1;
             textView.layout(viewLeft, viewTop, viewLeft + textView.getMeasuredWidth(), viewTop + textView.getMeasuredHeight());
-            viewTop = viewTop + textView.getTextHeight() + AndroidUtilities.dp(margin);
+            viewTop = viewTop + textView.getTextHeight() + dp(margin);
             subtitleView.layout(viewLeft, viewTop, viewLeft + subtitleView.getMeasuredWidth(), viewTop + subtitleView.getMeasuredHeight());
         } else {
-            viewTop = (height - textView.getTextHeight()) / 2;
+            viewTop = (height - textView.getTextHeight()) / 2 + 1;
             textView.layout(viewLeft, viewTop, viewLeft + textView.getMeasuredWidth(), viewTop + textView.getMeasuredHeight());
         }
         if (imageView.getVisibility() == VISIBLE) {
-            viewTop = AndroidUtilities.dp(heightDp > 50 ? 0 : 2) + (height - imageView.getMeasuredHeight()) / 2 - imageView.getPaddingTop();
-            viewLeft = !LocaleController.isRTL ? AndroidUtilities.dp(imageLeft) : width - imageView.getMeasuredWidth() - AndroidUtilities.dp(imageLeft);
+            if (circleIcon) {
+                viewTop = (height - imageView.getMeasuredHeight()) / 2;
+            } else {
+                viewTop = dp(heightDp > 50 ? 0 : 2) + (height - imageView.getMeasuredHeight()) / 2 - imageView.getPaddingTop() + dp(1);
+            }
+            final int imageLeft = circleIcon ? 14 : this.imageLeft;
+            viewLeft = !LocaleController.isRTL ? dp(imageLeft) : width - imageView.getMeasuredWidth() - dp(imageLeft);
             imageView.layout(viewLeft, viewTop, viewLeft + imageView.getMeasuredWidth(), viewTop + imageView.getMeasuredHeight());
         }
 
         if (valueImageView.getVisibility() == VISIBLE) {
-            viewTop = (height - valueImageView.getMeasuredHeight()) / 2;
-            viewLeft = LocaleController.isRTL ? AndroidUtilities.dp(23) : width - valueImageView.getMeasuredWidth() - AndroidUtilities.dp(23);
+            viewTop = (height - valueImageView.getMeasuredHeight()) / 2 + dp(1);
+            final int valueImageInset = valueImageAlignedToValue ? dp(leftPadding - 6) : dp(valueImageRight);
+            viewLeft = LocaleController.isRTL ? valueImageInset : width - valueImageView.getMeasuredWidth() - valueImageInset;
             valueImageView.layout(viewLeft, viewTop, viewLeft + valueImageView.getMeasuredWidth(), viewTop + valueImageView.getMeasuredHeight());
         }
         if (checkBox.getVisibility() == VISIBLE) {
             viewTop = (height - checkBox.getMeasuredHeight()) / 2;
-            viewLeft = LocaleController.isRTL ? AndroidUtilities.dp(22) : width - checkBox.getMeasuredWidth() - AndroidUtilities.dp(22);
+            viewLeft = LocaleController.isRTL ? dp(22) : width - checkBox.getMeasuredWidth() - dp(22);
             checkBox.layout(viewLeft, viewTop, viewLeft + checkBox.getMeasuredWidth(), viewTop + checkBox.getMeasuredHeight());
         }
     }
 
     public void setTextColor(int color) {
+        textKeyColors = false;
         textView.setTextColor(color);
+    }
+
+    // set by setColors: theme switches re-apply the tagged keys (through processColor) until a raw color replaces them
+    private boolean textKeyColors, iconKeyColors;
+
+    protected int processColor(int color) {
+        return color;
+    }
+
+    private int lastIconKeyColor;
+    private android.graphics.ColorFilter lastIconKeyFilter;
+
+    private void applyColorKeys() {
+        int textKey = textView.getTag() instanceof Integer ? (int) textView.getTag() : Theme.key_windowBackgroundWhiteBlackText;
+        int textColor = Theme.getColor(textKey, resourcesProvider);
+        if (textKey != Theme.key_dialogTextBlack && textKey != Theme.key_windowBackgroundWhiteBlackText) {
+            textColor = processColor(textColor);
+        }
+        if (textKeyColors) {
+            textView.setTextColor(textColor);
+        }
+        if (iconKeyColors && imageView.getTag() instanceof Integer) {
+            int colorKey = (int) imageView.getTag();
+            int color = Theme.getColor(colorKey, resourcesProvider);
+            if (colorKey != Theme.key_dialogIcon && colorKey != Theme.key_windowBackgroundWhiteGrayIcon) {
+                color = processColor(color);
+            }
+            if (color != lastIconKeyColor || imageView.getColorFilter() != lastIconKeyFilter) {
+                lastIconKeyColor = color;
+                imageView.setColorFilter(lastIconKeyFilter = new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
+                valueImageView.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY));
+            }
+        }
+        subtitleView.setTextColor(processColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider)));
+        valueTextView.setTextColor(processColor(Theme.getColor(Theme.key_windowBackgroundWhiteValueText, resourcesProvider)));
+        valueSpoilersTextView.setTextColor(processColor(Theme.getColor(Theme.key_windowBackgroundWhiteValueText, resourcesProvider)));
     }
 
     public void setColors(int icon, int text) {
         textView.setTextColor(Theme.getColor(text, resourcesProvider));
         textView.setTag(text);
+        textKeyColors = true;
         if (icon >= 0) {
-            imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(icon, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+            imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(icon, resourcesProvider), PorterDuff.Mode.SRC_IN));
             imageView.setTag(icon);
+            valueImageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(icon, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+            iconKeyColors = true;
+        }
+        applyColorKeys();
+    }
+
+    /** theme switches (Theme.Colorable): only colors that came from setColors keys follow the theme */
+    @Override
+    public void updateColors() {
+        if (!textKeyColors && !iconKeyColors) {
+            // explicit callers (peer color previews) rely on processColor overrides for the subtitle / value colors
+            try {
+                final int subtitle = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
+                final int value = Theme.getColor(Theme.key_windowBackgroundWhiteValueText, resourcesProvider);
+                final int processedSubtitle = processColor(subtitle), processedValue = processColor(value);
+                if (processedSubtitle != subtitle || processedValue != value) {
+                    subtitleView.setTextColor(processedSubtitle);
+                    valueTextView.setTextColor(processedValue);
+                    valueSpoilersTextView.setTextColor(processedValue);
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            return;
+        }
+        try {
+            applyColorKeys();
+        } catch (Exception e) {
+            FileLog.e(e);
         }
     }
 
     private CharSequence valueText;
 
     public void setText(CharSequence text, boolean divider) {
-        imageLeft = 21;
+        imageLeft = getDefaultImageLeft();
         textView.setText(text);
+        textView.setRightDrawable(null);
         valueTextView.setText(valueText = null, false);
         imageView.setVisibility(GONE);
         valueTextView.setVisibility(GONE);
@@ -277,39 +422,60 @@ public class TextCell extends FrameLayout {
         valueImageView.setVisibility(GONE);
         needDivider = divider;
         setWillNotDraw(!needDivider);
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
     }
 
-    public void setTextAndIcon(String text, int resId, boolean divider) {
-        imageLeft = 21;
+    public void setLockLevel(boolean plus, int level) {
+        if (level <= 0) {
+            textView.setRightDrawable(null);
+        } else {
+            textView.setRightDrawable(new PeerColorActivity.LevelLock(getContext(), plus, level, resourcesProvider));
+            textView.setDrawablePadding(dp(6));
+        }
+    }
+
+    public void setTextAndIcon(CharSequence text, int resId, boolean divider) {
+        imageLeft = getDefaultImageLeft();
         offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
+        textView.setRightDrawable(null);
         valueTextView.setText(valueText = null, false);
         imageView.setImageResource(resId);
         imageView.setVisibility(VISIBLE);
         valueTextView.setVisibility(GONE);
         valueSpoilersTextView.setVisibility(GONE);
         valueImageView.setVisibility(GONE);
-        imageView.setPadding(0, AndroidUtilities.dp(7), 0, 0);
+        imageView.setPadding(0, dp(7), 0, 0);
         needDivider = divider;
         setWillNotDraw(!needDivider);
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
     }
 
-    public void setTextAndColorfulIcon(String text, int resId, int color, boolean divider) {
-        imageLeft = 21;
-        offsetFromImage = 71;
+    public void setTextAndColorfulIcon(CharSequence text, int resId, int color, boolean divider) {
+        imageLeft = getDefaultImageLeft();
+        offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
+        textView.setRightDrawable(null);
         valueTextView.setText(valueText = null, false);
         setColorfulIcon(color, resId);
         valueTextView.setVisibility(GONE);
         valueImageView.setVisibility(GONE);
         needDivider = divider;
         setWillNotDraw(!needDivider);
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
     }
 
-    public void setTextAndIcon(String text, Drawable drawable, boolean divider) {
-        offsetFromImage = 68;
+    public void setTextAndIcon(CharSequence text, Drawable drawable, boolean divider) {
+        offsetFromImage = getOffsetFromImage(false);
         imageLeft = 18;
         textView.setText(text);
+        textView.setRightDrawable(null);
         valueTextView.setText(valueText = null, false);
         imageView.setColorFilter(null);
         if (drawable instanceof RLottieDrawable) {
@@ -320,9 +486,36 @@ public class TextCell extends FrameLayout {
         imageView.setVisibility(VISIBLE);
         valueTextView.setVisibility(GONE);
         valueImageView.setVisibility(GONE);
-        imageView.setPadding(0, AndroidUtilities.dp(6), 0, 0);
+        imageView.setPadding(0, dp(6), 0, 0);
         needDivider = divider;
         setWillNotDraw(!needDivider);
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
+    }
+
+    public void setTextAndValueAndIcon(CharSequence text, CharSequence value, Drawable drawable, boolean divider) {
+        offsetFromImage = getOffsetFromImage(false);
+        imageLeft = 18;
+        textView.setText(text);
+        textView.setRightDrawable(null);
+        valueAvailableWidth = 0;
+        valueTextView.setText(valueText = value, false);
+        imageView.setColorFilter(null);
+        if (drawable instanceof RLottieDrawable) {
+            imageView.setAnimation((RLottieDrawable) drawable);
+        } else {
+            imageView.setImageDrawable(drawable);
+        }
+        imageView.setVisibility(VISIBLE);
+        valueTextView.setVisibility(VISIBLE);
+        valueImageView.setVisibility(GONE);
+        imageView.setPadding(0, dp(6), 0, 0);
+        needDivider = divider;
+        setWillNotDraw(!needDivider);
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
     }
 
     public void setOffsetFromImage(int value) {
@@ -333,47 +526,91 @@ public class TextCell extends FrameLayout {
         this.imageLeft = imageLeft;
     }
 
-    public void setTextAndValue(String text, String value, boolean divider) {
+    public void setTextAndValue(CharSequence text, CharSequence value, boolean divider) {
         setTextAndValue(text, value, false, divider);
     }
 
-    public void setTextAndValue(String text, String value, boolean animated, boolean divider) {
-        imageLeft = 21;
+    public void setTextAndValue(CharSequence text, CharSequence value, boolean animated, boolean divider) {
+        imageLeft = getDefaultImageLeft();
         offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
-        valueTextView.setText(TextUtils.ellipsize(valueText = value, valueTextView.getPaint(), AndroidUtilities.displaySize.x / 2.5f, TextUtils.TruncateAt.END), animated);
+        textView.setRightDrawable(null);
+        valueText = value;
+        valueAvailableWidth = 0;
+        valueTextView.setText(valueText == null ? null : TextUtils.ellipsize(valueText, valueTextView.getPaint(), AndroidUtilities.displaySize.x / 2.5f, TextUtils.TruncateAt.END), animated);
         valueTextView.setVisibility(VISIBLE);
         valueSpoilersTextView.setVisibility(GONE);
         imageView.setVisibility(GONE);
         valueImageView.setVisibility(GONE);
         needDivider = divider;
         setWillNotDraw(!needDivider);
+        if (checkBox != null) {
+            checkBox.setVisibility(GONE);
+        }
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
     }
 
-    public void setValue(String value) {
+    public void setValue(CharSequence value) {
         valueTextView.setText(value);
     }
 
-    public void setTextAndValueAndColorfulIcon(String text, CharSequence value, boolean animated, int resId, int color, boolean divider) {
-        imageLeft = 21;
+    public void setValue(CharSequence value, boolean animated) {
+        valueTextView.setText(value == null ? "" : TextUtils.ellipsize(valueText = value, valueTextView.getPaint(), valueAvailableWidth > 0 ? valueAvailableWidth : AndroidUtilities.displaySize.x / 2.5f, TextUtils.TruncateAt.END), animated);
+    }
+
+    public void setTextAndValueAndColorfulIcon(String text, CharSequence value, boolean animated, int resId, int colorTop, int colorBottom, boolean divider) {
+        imageLeft = getDefaultImageLeft();
         offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
-        valueTextView.setText(TextUtils.ellipsize(valueText = value, valueTextView.getPaint(), AndroidUtilities.displaySize.x / 2.5f, TextUtils.TruncateAt.END), animated);
+        textView.setRightDrawable(null);
+        valueAvailableWidth = 0;
+        valueTextView.setText(value == null ? "" : TextUtils.ellipsize(valueText = value, valueTextView.getPaint(), AndroidUtilities.displaySize.x / 2.5f, TextUtils.TruncateAt.END), animated);
         valueTextView.setVisibility(VISIBLE);
         valueSpoilersTextView.setVisibility(GONE);
-        setColorfulIcon(color, resId);
+        setColorfulIcon(colorTop, colorBottom, resId);
         valueImageView.setVisibility(GONE);
         needDivider = divider;
         setWillNotDraw(!needDivider);
         if (checkBox != null) {
             checkBox.setVisibility(GONE);
+        }
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
+    }
+
+    public void setTextAndCheckAndColorfulIcon(CharSequence text, boolean checked, int resId, int color, boolean divider) {
+        imageLeft = getDefaultImageLeft();
+        offsetFromImage = getOffsetFromImage(false);
+        textView.setText(text);
+        textView.setRightDrawable(null);
+        valueTextView.setVisibility(GONE);
+        valueSpoilersTextView.setVisibility(GONE);
+        valueImageView.setVisibility(GONE);
+        setColorfulIcon(color, resId);
+        if (checkBox == null) {
+            checkBox = new Switch(getContext(), resourcesProvider);
+            checkBox.setColors(Theme.key_switchTrack, Theme.key_switchTrackChecked, Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhite);
+            addView(checkBox, LayoutHelper.createFrame(37, 20, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL, 22, 0, 22, 0));
+        }
+        if (checkBox != null) {
+            checkBox.setVisibility(VISIBLE);
+            checkBox.setChecked(checked, false);
+        }
+        needDivider = divider;
+        setWillNotDraw(!needDivider);
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
         }
     }
 
     public void setTextAndSpoilersValueAndIcon(String text, CharSequence value, int resId, boolean divider) {
-        imageLeft = 21;
+        imageLeft = getDefaultImageLeft();
         offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
+        textView.setRightDrawable(null);
         valueSpoilersTextView.setVisibility(VISIBLE);
         valueSpoilersTextView.setText(value);
         valueTextView.setVisibility(GONE);
@@ -381,19 +618,23 @@ public class TextCell extends FrameLayout {
         imageView.setVisibility(VISIBLE);
         imageView.setTranslationX(0);
         imageView.setTranslationY(0);
-        imageView.setPadding(0, AndroidUtilities.dp(7), 0, 0);
+        imageView.setPadding(0, dp(7), 0, 0);
         imageView.setImageResource(resId);
         needDivider = divider;
         setWillNotDraw(!needDivider);
         if (checkBox != null) {
             checkBox.setVisibility(GONE);
         }
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
     }
 
     public void setTextAndSpoilersValueAndColorfulIcon(String text, CharSequence value, int resId, int color, boolean divider) {
-        imageLeft = 21;
+        imageLeft = getDefaultImageLeft();
         offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
+        textView.setRightDrawable(null);
         valueSpoilersTextView.setVisibility(VISIBLE);
         valueSpoilersTextView.setText(value);
         valueTextView.setVisibility(GONE);
@@ -404,43 +645,100 @@ public class TextCell extends FrameLayout {
         if (checkBox != null) {
             checkBox.setVisibility(GONE);
         }
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
     }
 
-    public void setTextAndValueAndIcon(String text, String value, int resId, boolean divider) {
+    public void setTextAndValueAndIcon(CharSequence text, CharSequence value, int resId, boolean divider) {
         setTextAndValueAndIcon(text, value, false, resId, divider);
     }
 
-    public void setTextAndValueAndIcon(String text, String value, boolean animated, int resId, boolean divider) {
-        imageLeft = 21;
+    public void setTextAndValueAndIcon(CharSequence text, CharSequence value, boolean animated, int resId, boolean divider) {
+        imageLeft = getDefaultImageLeft();
         offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
-        valueTextView.setText(TextUtils.ellipsize(valueText = value, valueTextView.getPaint(), AndroidUtilities.displaySize.x / 2.5f, TextUtils.TruncateAt.END), animated);
+        textView.setRightDrawable(null);
+        imageView.setVisibility(VISIBLE);
+        valueAvailableWidth = (int) Math.max(1, AndroidUtilities.displaySize.x - (dp(offsetFromImage) + HintView2.measureCorrectly(text, textView.getTextPaint()) + dp(16)));
+        if (value != null) {
+            valueTextView.setText(TextUtils.ellipsize(valueText = value, valueTextView.getPaint(), valueAvailableWidth, TextUtils.TruncateAt.END), animated);
+        } else {
+            valueTextView.setText("", animated);
+        }
         valueTextView.setVisibility(VISIBLE);
         valueSpoilersTextView.setVisibility(GONE);
         valueImageView.setVisibility(GONE);
-        imageView.setVisibility(VISIBLE);
         imageView.setTranslationX(0);
         imageView.setTranslationY(0);
-        imageView.setPadding(0, AndroidUtilities.dp(7), 0, 0);
+        imageView.setPadding(0, dp(7), 0, 0);
         imageView.setImageResource(resId);
         needDivider = divider;
         setWillNotDraw(!needDivider);
+        if (checkBox != null) {
+            checkBox.setVisibility(GONE);
+        }
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
+    }
+
+    public static CharSequence applyNewSpan(CharSequence str) {
+        return applyNewSpan(str, false);
+    }
+    public static CharSequence applyNewSpanTimed(CharSequence str, int since) {
+        if (ConnectionsManager.getInstance(UserConfig.selectedAccount).getCurrentTime() - since > 4 * 7 * 24 * 60 * 60)
+            return str;
+        return applyNewSpan(str);
+    }
+    public static CharSequence applyNewSpan(CharSequence str, boolean usePaintAlpha) {
+        SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder(str);
+        spannableStringBuilder.append("  d");
+        FilterCreateActivity.NewSpan span = new FilterCreateActivity.NewSpan(10);
+        span.usePaintAlpha = usePaintAlpha;
+        span.setColor(Theme.getColor(Theme.key_premiumGradient1));
+        spannableStringBuilder.setSpan(span, spannableStringBuilder.length() - 1, spannableStringBuilder.length(), 0);
+        return spannableStringBuilder;
     }
 
     public void setColorfulIcon(int color, int resId) {
+        setColorfulIcon(color, color, resId);
+    }
+
+    public void setColorfulIcon(int colorTop, int colorBottom, int resId) {
+        setColorfulIcon(colorTop, colorBottom, resId, true);
+    }
+
+    public void setColorfulIcon(int colorTop, int colorBottom, int resId, boolean filter) {
+        final boolean circle = ExteraConfig.getNewSettingsStyle();
         offsetFromImage = getOffsetFromImage(true);
         imageView.setVisibility(VISIBLE);
-        imageView.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2));
-        imageView.setTranslationX(AndroidUtilities.dp(LocaleController.isRTL ? 0 : -3));
-        imageView.setImageResource(resId);
-        imageView.setColorFilter(new PorterDuffColorFilter(Theme.getActiveTheme().isMonet() ? Theme.getColor(Theme.key_chats_actionIcon) : Color.WHITE, PorterDuff.Mode.SRC_IN));
-        imageView.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(9), Theme.getActiveTheme().isMonet() ? Theme.getColor(Theme.key_chats_actionBackground) : color));
+        if (circle) {
+            final int glyphPadding = dp((36 - SettingsActivity.SettingCell.Background.GLYPH_SIZE) / 2f);
+            imageView.setPadding(glyphPadding, glyphPadding, glyphPadding, glyphPadding);
+            imageView.setTranslationX(0);
+            imageView.setImageDrawable(SettingsActivity.SettingCell.Background.glyph(getContext(), resId));
+        } else {
+            imageView.setPadding(dp(2), dp(2), dp(2), dp(2));
+            imageView.setTranslationX(dp(LocaleController.isRTL ? 0 : -3));
+            imageView.setImageResource(resId);
+        }
+        iconKeyColors = false;
+        imageView.setColorFilter(filter ? new PorterDuffColorFilter(MonetUtils.iconForeground(colorTop, colorBottom), PorterDuff.Mode.SRC_IN) : null);
+
+        final boolean border = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
+        SettingsActivity.SettingCell.Background drawable = new SettingsActivity.SettingCell.Background();
+        drawable.setColor(colorTop, colorBottom, filter && Theme.isCurrentThemeMonet());
+        drawable.setDrawBorder(border);
+        drawable.setCircle(circle);
+        imageView.setBackground(drawable);
     }
 
     public void setTextAndCheck(CharSequence text, boolean checked, boolean divider) {
-        imageLeft = 21;
+        imageLeft = getDefaultImageLeft();
         offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
+        textView.setRightDrawable(null);
         imageView.setVisibility(GONE);
         valueImageView.setVisibility(GONE);
         needDivider = divider;
@@ -448,30 +746,37 @@ public class TextCell extends FrameLayout {
             checkBox.setVisibility(VISIBLE);
             checkBox.setChecked(checked, false);
         }
-        needDivider = divider;
         setWillNotDraw(!needDivider);
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
     }
 
     public void setTextAndCheckAndIcon(CharSequence text, boolean checked, int resId, boolean divider) {
-        imageLeft = 21;
+        imageLeft = getDefaultImageLeft();
         offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
+        textView.setRightDrawable(null);
         valueTextView.setVisibility(GONE);
         valueSpoilersTextView.setVisibility(GONE);
         valueImageView.setVisibility(GONE);
         checkBox.setVisibility(VISIBLE);
         checkBox.setChecked(checked, false);
         imageView.setVisibility(VISIBLE);
-        imageView.setPadding(0, AndroidUtilities.dp(7), 0, 0);
+        imageView.setPadding(0, dp(7), 0, 0);
         imageView.setImageResource(resId);
         needDivider = divider;
         setWillNotDraw(!needDivider);
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
     }
 
     public void setTextAndCheckAndIcon(String text, boolean checked, Drawable resDrawable, boolean divider) {
-        imageLeft = 21;
+        imageLeft = getDefaultImageLeft();
         offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
+        textView.setRightDrawable(null);
         valueTextView.setVisibility(GONE);
         valueSpoilersTextView.setVisibility(GONE);
         valueImageView.setVisibility(GONE);
@@ -480,35 +785,177 @@ public class TextCell extends FrameLayout {
             checkBox.setChecked(checked, false);
         }
         imageView.setVisibility(VISIBLE);
-        imageView.setPadding(0, AndroidUtilities.dp(7), 0, 0);
+        imageView.setPadding(0, dp(7), 0, 0);
         imageView.setImageDrawable(resDrawable);
         needDivider = divider;
         setWillNotDraw(!needDivider);
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
     }
 
-    public void setTextAndValueDrawable(String text, Drawable drawable, boolean divider) {
-        imageLeft = 21;
+    /** The value image ends where a value text would, e.g. under the value of the row above in a section. */
+    public void setValueImageAlignedToValue(boolean value) {
+        if (valueImageAlignedToValue != value) {
+            valueImageAlignedToValue = value;
+            requestLayout();
+        }
+    }
+
+    public void setTextAndValueDrawable(CharSequence text, Drawable drawable, boolean divider) {
+        imageLeft = getDefaultImageLeft();
         offsetFromImage = getOffsetFromImage(false);
         textView.setText(text);
+        textView.setRightDrawable(null);
         valueTextView.setText(valueText = null, false);
         valueImageView.setVisibility(VISIBLE);
         valueImageView.setImageDrawable(drawable);
         valueTextView.setVisibility(GONE);
         valueSpoilersTextView.setVisibility(GONE);
         imageView.setVisibility(GONE);
-        imageView.setPadding(0, AndroidUtilities.dp(7), 0, 0);
+        imageView.setPadding(0, dp(7), 0, 0);
         needDivider = divider;
         setWillNotDraw(!needDivider);
+        if (checkBox != null) {
+            checkBox.setVisibility(GONE);
+        }
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
+    }
+
+    public void setTextAndSticker(CharSequence text, TLRPC.Document document, boolean divider) {
+        imageLeft = getDefaultImageLeft();
+        offsetFromImage = getOffsetFromImage(false);
+        textView.setText(text);
+        textView.setRightDrawable(null);
+        valueTextView.setText(valueText = null, false);
+        valueImageView.setVisibility(GONE);
+        valueTextView.setVisibility(GONE);
+        valueSpoilersTextView.setVisibility(GONE);
+        imageView.setVisibility(GONE);
+        imageView.setPadding(0, dp(7), 0, 0);
+        needDivider = divider;
+        setWillNotDraw(!needDivider);
+        if (checkBox != null) {
+            checkBox.setVisibility(GONE);
+        }
+        setValueSticker(document);
+    }
+
+    public void setTextAndSticker(CharSequence text, String localPath, boolean divider) {
+        imageLeft = getDefaultImageLeft();
+        offsetFromImage = getOffsetFromImage(false);
+        textView.setText(text);
+        textView.setRightDrawable(null);
+        valueTextView.setText(valueText = null, false);
+        valueImageView.setVisibility(GONE);
+        valueTextView.setVisibility(GONE);
+        valueSpoilersTextView.setVisibility(GONE);
+        imageView.setVisibility(GONE);
+        imageView.setPadding(0, dp(7), 0, 0);
+        needDivider = divider;
+        setWillNotDraw(!needDivider);
+        if (checkBox != null) {
+            checkBox.setVisibility(GONE);
+        }
+        setValueSticker(localPath);
+    }
+
+    public void setValueSticker(TLRPC.Document document) {
+        if (emojiDrawable == null) {
+            emojiDrawable = new AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable(this, dp(30));
+            if (attached) {
+                emojiDrawable.attach();
+            }
+        }
+        emojiDrawable.set(document, AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES_LARGE, true);
+        invalidate();
+    }
+
+    public void setValueSticker(String path) {
+        if (emojiDrawable == null) {
+            emojiDrawable = new AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable(this, dp(30));
+            if (attached) {
+                emojiDrawable.attach();
+            }
+        }
+        ImageReceiver imageReceiver = new ImageReceiver(this);
+        if (isAttachedToWindow()) {
+            imageReceiver.onAttachedToWindow();
+        }
+        addOnAttachStateChangeListener(new OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(@NonNull View v) {
+                imageReceiver.onAttachedToWindow();
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(@NonNull View v) {
+                imageReceiver.onDetachedFromWindow();
+            }
+        });
+        imageReceiver.setImage(path, "30_30", null, null, 0);
+        emojiDrawable.set(new Drawable() {
+            @Override
+            public void draw(@NonNull Canvas canvas) {
+                imageReceiver.setImageCoords(getBounds());
+                imageReceiver.draw(canvas);
+            }
+
+            @Override
+            public void setAlpha(int alpha) {
+                imageReceiver.setAlpha(alpha / (float) 0xFF);
+            }
+
+            @Override
+            public void setColorFilter(@Nullable ColorFilter colorFilter) {
+                imageReceiver.setColorFilter(colorFilter);
+            }
+
+            @Override
+            public int getOpacity() {
+                return PixelFormat.TRANSPARENT;
+            }
+
+            @Override
+            public int getIntrinsicWidth() {
+                return dp(30);
+            }
+
+            @Override
+            public int getIntrinsicHeight() {
+                return dp(30);
+            }
+        }, true);
+        invalidate();
+    }
+
+    private boolean compactLayout;
+
+    public void setCompactLayout(boolean compact) {
+        compactLayout = compact;
+    }
+
+    protected int getDefaultImageLeft() {
+        return compactLayout ? 16 : 21;
     }
 
     protected int getOffsetFromImage(boolean colourful) {
+        if (compactLayout) {
+            return colourful ? 52 : 58;
+        }
         return colourful ? 65 : 71;
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (needDivider && !ExteraConfig.disableDividers) {
-            canvas.drawLine(LocaleController.isRTL ? 0 : AndroidUtilities.dp(imageView.getVisibility() == VISIBLE ? (inDialogs ? 72 : 68) : 20), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? AndroidUtilities.dp(imageView.getVisibility() == VISIBLE ? (inDialogs ? 72 : 68) : 20) : 0), getMeasuredHeight() - 1, Theme.dividerPaint);
+        if (needDivider) {
+            Paint paint = resourcesProvider != null ? resourcesProvider.getPaint(Theme.key_paint_divider) : null;
+            if (paint == null) {
+                paint = Theme.dividerPaint;
+            }
+            canvas.drawLine(LocaleController.isRTL ? 0 : dp(imageView.getVisibility() == VISIBLE ? (inDialogs ? 72 : 68) : 20), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? dp(imageView.getVisibility() == VISIBLE ? (inDialogs ? 72 : 68) : 20) : 0), getMeasuredHeight() - 1, paint);
         }
     }
 
@@ -553,53 +1000,22 @@ public class TextCell extends FrameLayout {
         checkBox.setChecked(checked, true);
     }
 
-    public void showEnabledAlpha(boolean show) {
-        float alpha = show ? 0.5f : 1f;
-        if (attached) {
-            if (imageView != null) {
-                imageView.animate().alpha(alpha).start();
-            }
-            if (textView != null) {
-                textView.animate().alpha(alpha).start();
-            }
-            if (valueTextView != null) {
-                valueTextView.animate().alpha(alpha).start();
-            }
-            if (valueSpoilersTextView != null) {
-                valueSpoilersTextView.animate().alpha(alpha).start();
-            }
-            if (valueImageView != null) {
-                valueImageView.animate().alpha(alpha).start();
-            }
-        } else {
-            if (imageView != null) {
-                imageView.setAlpha(alpha);
-            }
-            if (textView != null) {
-                textView.setAlpha(alpha);
-            }
-            if (valueTextView != null) {
-                valueTextView.setAlpha(alpha);
-            }
-            if (valueSpoilersTextView != null) {
-                valueSpoilersTextView.setAlpha(alpha);
-            }
-            if (valueImageView != null) {
-                valueImageView.setAlpha(alpha);
-            }
-        }
-    }
-
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         attached = true;
+        if (emojiDrawable != null) {
+            emojiDrawable.attach();
+        }
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         attached = false;
+        if (emojiDrawable != null) {
+            emojiDrawable.detach();
+        }
     }
 
     public void setDrawLoading(boolean drawLoading, int size, boolean animated) {
@@ -623,8 +1039,10 @@ public class TextCell extends FrameLayout {
         if (drawLoading || drawLoadingProgress != 0) {
             if (paint == null) {
                 paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                paint.setColor(Theme.getColor(Theme.key_dialogSearchBackground, resourcesProvider));
             }
+            final int loadingColor = Theme.isCurrentThemeMonet(resourcesProvider)
+                ? Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), 0.14f)
+                : Theme.getColor(Theme.key_dialogSearchBackground, resourcesProvider);
             //LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT;
             if (incrementLoadingProgress) {
                 loadingProgress += 16 / 1000f;
@@ -655,24 +1073,28 @@ public class TextCell extends FrameLayout {
             }
 
             float alpha = (0.6f + 0.4f * loadingProgress) * drawLoadingProgress;
-            paint.setAlpha((int) (255 * alpha));
+            paint.setColor(Theme.multAlpha(loadingColor, alpha));
             int cy = getMeasuredHeight() >> 1;
             AndroidUtilities.rectTmp.set(
-                getMeasuredWidth() - AndroidUtilities.dp(21) - AndroidUtilities.dp(loadingSize),
-                cy - AndroidUtilities.dp(3),
-                getMeasuredWidth() - AndroidUtilities.dp(21),
-                cy + AndroidUtilities.dp(3)
+                getMeasuredWidth() - dp(21) - dp(loadingSize),
+                cy - dp(3),
+                getMeasuredWidth() - dp(21),
+                cy + dp(3)
             );
             if (LocaleController.isRTL) {
                 AndroidUtilities.rectTmp.left = getMeasuredWidth() - AndroidUtilities.rectTmp.left;
                 AndroidUtilities.rectTmp.right = getMeasuredWidth() - AndroidUtilities.rectTmp.right;
             }
-            canvas.drawRoundRect(AndroidUtilities.rectTmp, AndroidUtilities.dp(3), AndroidUtilities.dp(3), paint);
+            canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(3), dp(3), paint);
             invalidate();
         }
-        valueTextView.setAlpha(1f - drawLoadingProgress);
-        valueSpoilersTextView.setAlpha(1f - drawLoadingProgress);
+        valueTextView.setAlpha((1f - drawLoadingProgress) * (emojiDrawable == null ? 1f : 1f - emojiDrawable.isNotEmpty()) * (isEnabled() ? 1.0f : 0.5f));
+        valueSpoilersTextView.setAlpha((1f - drawLoadingProgress) * (emojiDrawable == null ? 1f : 1f - emojiDrawable.isNotEmpty()) * (isEnabled() ? 1.0f : 0.5f));
         super.dispatchDraw(canvas);
+        if (emojiDrawable != null) {
+            updateEmojiBounds();
+            emojiDrawable.draw(canvas);
+        }
     }
 
     public void setSubtitle(CharSequence charSequence) {
@@ -681,6 +1103,79 @@ public class TextCell extends FrameLayout {
             subtitleView.setText(charSequence);
         } else {
             subtitleView.setVisibility(View.GONE);
+        }
+    }
+
+    public void reset() {
+        textView.setText("");
+        subtitleView.setText("");
+        valueTextView.setText("", false);
+        valueSpoilersTextView.setText("");
+
+        imageView.setVisibility(GONE);
+        valueTextView.setVisibility(GONE);
+        valueSpoilersTextView.setVisibility(GONE);
+        valueImageView.setVisibility(GONE);
+        subtitleView.setVisibility(GONE);
+        if (checkBox != null) {
+            checkBox.setVisibility(GONE);
+        }
+
+        imageView.setImageDrawable(null);
+        imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(inDialogs ? Theme.key_dialogIcon : Theme.key_windowBackgroundWhiteGrayIcon, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+        imageView.setBackground(null);
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
+        }
+
+        textView.setRightDrawable(null);
+        prioritizeTitleOverValue = false;
+        offsetFromImage = 71;
+        heightDp = 50;
+        imageLeft = 21;
+        valueImageRight = leftPadding;
+
+        isIcon = false;
+        imageView.setScaleType(ImageView.ScaleType.CENTER);
+    }
+
+    public void setIsIcon(boolean isIcon) {
+        this.isIcon = isIcon;
+        imageView.setScaleType(isIcon ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER);
+        valueImageView.setScaleType(isIcon ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER);
+    }
+
+    public void setTextAndIconAndValueDrawable(CharSequence text, Drawable icon, Drawable valueDrawable, boolean divider) {
+        offsetFromImage = 71;
+        imageLeft = 21;
+
+        textView.setText(text);
+        textView.setRightDrawable(null);
+
+        valueTextView.setText(valueText = null, false);
+        valueTextView.setVisibility(GONE);
+        valueSpoilersTextView.setVisibility(GONE);
+
+        imageView.setColorFilter(null);
+        if (icon instanceof RLottieDrawable) {
+            imageView.setAnimation((RLottieDrawable) icon);
+        } else {
+            imageView.setImageDrawable(icon);
+        }
+        imageView.setVisibility(VISIBLE);
+        imageView.setPadding(0, dp(6), 0, 0);
+
+        valueImageView.setVisibility(VISIBLE);
+        valueImageView.setImageDrawable(valueDrawable);
+
+        needDivider = divider;
+        setWillNotDraw(!needDivider);
+
+        if (checkBox != null) {
+            checkBox.setVisibility(GONE);
+        }
+        if (emojiDrawable != null) {
+            emojiDrawable.set((Drawable) null, false);
         }
     }
 }

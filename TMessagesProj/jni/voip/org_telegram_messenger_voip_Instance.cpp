@@ -6,40 +6,178 @@
 #include <platform/android/AndroidInterface.h>
 #include <platform/android/AndroidContext.h>
 #include <rtc_base/ssl_adapter.h>
+#include <rtc_base/thread.h>
+#include <rtc_base/time_utils.h>
 #include <modules/utility/include/jvm_android.h>
 #include <sdk/android/native_api/base/init.h>
 #include <voip/webrtc/media/base/media_constants.h>
 #include <tgnet/FileLog.h>
-#include <voip/tgcalls/group/GroupInstanceCustomImpl.h>
+#include <tgcalls/tgcalls/group/GroupInstanceCustomImpl.h>
+#include <tgcalls/tgcalls/group/GroupInstanceReferenceImpl.h>
+#include "GroupBroadcastCoordinator.h"
+#include "broadcast/AndroidBroadcastAudio.h"
+#include "broadcast/AndroidBroadcastVideo.h"
+#include "broadcast/BroadcastListenerAudio.h"
 
 #include <memory>
 #include <utility>
 #include <map>
+#include <mutex>
+#include <atomic>
+#include <algorithm>
+#include <cstring>
 
 #include "pc/video_track.h"
-#include "legacy/InstanceImplLegacy.h"
-#include "InstanceImpl.h"
-#include "libtgvoip/os/android/AudioOutputOpenSLES.h"
-#include "libtgvoip/os/android/AudioInputOpenSLES.h"
-#include "libtgvoip/os/android/JNIUtilities.h"
+#include "sdk/android/native_api/jni/jvm.h"
+#include "modules/audio_device/include/audio_device_data_observer.h"
 #include "tgcalls/VideoCaptureInterface.h"
+#include "tgcalls/AudioFrame.h"
 #include "tgcalls/v2/InstanceV2Impl.h"
-#include "tgcalls/v2_4_0_0/InstanceV2_4_0_0Impl.h"
 #include "tgcalls/v2/InstanceV2ReferenceImpl.h"
+
+#include "e2e_api.h"
+#include "CallAudioDeviceModule.h"
 
 using namespace tgcalls;
 
-const auto RegisterTag = Register<InstanceImpl>();
-const auto RegisterTagLegacy = Register<InstanceImplLegacy>();
-const auto RegisterTagV2_4_0_0 = Register<InstanceV2_4_0_0Impl>();
 const auto RegisterTagV2_4_0_1 = Register<InstanceV2Impl>();
 const auto RegisterTagV2_4_1_2 = Register<InstanceV2ReferenceImpl>();
+
+// Renders the broadcast listener's audio over the call's playout, for the engine that has no onPlayoutFrame.
+class PlayoutFrameObserver : public webrtc::AudioDeviceDataObserver {
+public:
+    explicit PlayoutFrameObserver(std::shared_ptr<AndroidBroadcastAudio> broadcastAudio) : _broadcastAudio(std::move(broadcastAudio)) {
+    }
+
+    void OnCaptureData(const void *, const size_t, const size_t, const size_t, const uint32_t) override {
+    }
+
+    void OnRenderData(const void *audio_samples, const size_t num_samples, const size_t bytes_per_sample, const size_t num_channels, const uint32_t samples_per_sec) override {
+        if (bytes_per_sample != num_channels * sizeof(int16_t) || samples_per_sec % 100 != 0) {
+            return;
+        }
+        // the observer sees the buffer the device is about to play, so the core can write into it
+        _broadcastAudio->render(static_cast<int16_t *>(const_cast<void *>(audio_samples)), num_samples, num_channels, samples_per_sec);
+    }
+
+private:
+    const std::shared_ptr<AndroidBroadcastAudio> _broadcastAudio;
+};
+
+// The coordinator's tick and clock on the call's media thread.
+class RtcThreadBroadcastScheduler final : public GroupBroadcastScheduler {
+public:
+    explicit RtcThreadBroadcastScheduler(webrtc::Thread *thread) : _thread(thread) {
+    }
+
+    void postDelayed(std::function<void()> task, int delayMs) override {
+        _thread->PostDelayedTask(std::move(task), webrtc::TimeDelta::Millis(delayMs));
+    }
+
+    int64_t nowMs() override {
+        return webrtc::TimeMillis();
+    }
+
+private:
+    webrtc::Thread *_thread;
+};
 
 jclass TrafficStatsClass;
 jclass FingerprintClass;
 jclass FinalStateClass;
 jclass NativeInstanceClass;
 jmethodID FinalStateInitMethod;
+
+JavaVM* sharedJVM;
+
+extern "C" {
+int tgvoipOnJNILoad(JavaVM *vm, JNIEnv *env) {
+    env->GetJavaVM(&sharedJVM);
+    return JNI_TRUE;
+}
+}
+
+namespace {
+    std::mutex videoCapturePlatformContextsMutex;
+    std::map<tgcalls::VideoCaptureInterface *, std::shared_ptr<PlatformContext>> videoCapturePlatformContexts;
+    // tgcalls keeps a capture's preview sink weakly; this keeps it alive across camera switches.
+    std::map<tgcalls::VideoCaptureInterface *, std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>>> videoCaptureSinks;
+
+    void registerVideoCapturePlatformContext(
+            tgcalls::VideoCaptureInterface *videoCapture,
+            std::shared_ptr<PlatformContext> platformContext,
+            std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink) {
+        if (videoCapture == nullptr || platformContext == nullptr) {
+            return;
+        }
+
+        std::lock_guard<std::mutex> lock(videoCapturePlatformContextsMutex);
+        videoCapturePlatformContexts[videoCapture] = std::move(platformContext);
+        videoCaptureSinks[videoCapture] = std::move(sink);
+    }
+
+    std::shared_ptr<PlatformContext> getVideoCapturePlatformContext(
+            tgcalls::VideoCaptureInterface *videoCapture) {
+        if (videoCapture == nullptr) {
+            return nullptr;
+        }
+
+        std::lock_guard<std::mutex> lock(videoCapturePlatformContextsMutex);
+
+        auto it = videoCapturePlatformContexts.find(videoCapture);
+        if (it == videoCapturePlatformContexts.end()) {
+            return nullptr;
+        }
+
+        return it->second;
+    }
+
+    void unregisterVideoCapturePlatformContext(
+            tgcalls::VideoCaptureInterface *videoCapture) {
+        if (videoCapture == nullptr) {
+            return;
+        }
+
+        std::lock_guard<std::mutex> lock(videoCapturePlatformContextsMutex);
+        videoCapturePlatformContexts.erase(videoCapture);
+        videoCaptureSinks.erase(videoCapture);
+    }
+}
+
+namespace tgvoip{
+    namespace jni{
+
+        inline JNIEnv *GetEnv() {
+            JNIEnv *env = nullptr;
+            sharedJVM->GetEnv((void **) &env, JNI_VERSION_1_6);
+            return env;
+        }
+
+        inline void DoWithJNI(std::function<void(JNIEnv*)> f){
+            JNIEnv *env=GetEnv();
+            bool didAttach=false;
+            if(!env){
+                sharedJVM->AttachCurrentThread(&env, NULL);
+                didAttach=true;
+            }
+
+            f(env);
+
+            if(didAttach){
+                sharedJVM->DetachCurrentThread();
+            }
+        }
+
+        inline std::string JavaStringToStdString(JNIEnv* env, jstring jstr){
+            if(!jstr)
+                return "";
+            const char* jchars=env->GetStringUTFChars(jstr, NULL);
+            std::string str(jchars);
+            env->ReleaseStringUTFChars(jstr, jchars);
+            return str;
+        }
+    }
+}
 
 class RequestMediaChannelDescriptionTaskJava : public RequestMediaChannelDescriptionTask {
 public:
@@ -49,18 +187,19 @@ public:
         _callback(std::move(callback)) {
     }
 
-    void call(JNIEnv *env, jintArray audioSsrcs) {
+    void call(JNIEnv *env, jobjectArray audioSsrcs) {
         std::vector<MediaChannelDescription> descriptions;
 
-        jint *ssrcsArr = env->GetIntArrayElements(audioSsrcs, nullptr);
+        jclass clz = env->FindClass("org/telegram/messenger/voip/VoIPService$RequestedParticipant");
         jsize size = env->GetArrayLength(audioSsrcs);
         for (int i = 0; i < size; i++) {
+            auto obj = env->GetObjectArrayElement(audioSsrcs, i);
             MediaChannelDescription description;
             description.type = MediaChannelDescription::Type::Audio;
-            description.audioSsrc = ssrcsArr[i];
+            description.audioSsrc = (int) env->GetIntField(obj, env->GetFieldID(clz,"audioSsrc", "I"));
+            description.userId = (long) env->GetLongField(obj, env->GetFieldID(clz,"userId", "J"));
             descriptions.push_back(description);
         }
-        env->ReleaseIntArrayElements(audioSsrcs, ssrcsArr, JNI_ABORT);
         _callback(std::move<>(descriptions));
     }
 
@@ -74,84 +213,6 @@ private:
 
     std::shared_ptr<PlatformContext> _platformContext;
     std::function<void(std::vector<MediaChannelDescription> &&)> _callback;
-};
-
-class BroadcastPartTaskJava : public BroadcastPartTask {
-public:
-    BroadcastPartTaskJava(std::shared_ptr<PlatformContext> platformContext,
-            std::function<void(BroadcastPart &&)> callback,
-            int64_t timestamp, int32_t videoChannel, VideoChannelDescription::Quality quality) :
-            _platformContext(std::move(platformContext)),
-            _callback(std::move(callback)),
-            _timestamp(timestamp),
-            _videoChannel(videoChannel),
-            _quality(quality) {
-    }
-
-    void call(int64_t ts, int64_t responseTs, BroadcastPart::Status status, uint8_t *data, int32_t len) {
-        if (_timestamp != ts) {
-            return;
-        }
-        BroadcastPart part;
-        part.timestampMilliseconds = _timestamp;
-        part.responseTimestamp = responseTs / 1000.0;
-        part.status = status;
-        if (data != nullptr) {
-            part.data = std::vector<uint8_t>(data, data + len);
-        }
-        _callback(std::move<>(part));
-    }
-
-    bool isValidTaskFor(int64_t timestamp, int32_t videoChannel, VideoChannelDescription::Quality quality) {
-        if (_videoChannel == 0) {
-            return _timestamp == timestamp;
-        } else {
-            return _timestamp == timestamp && _videoChannel == videoChannel && _quality == quality;
-        }
-    }
-
-private:
-    void cancel() override {
-        tgvoip::jni::DoWithJNI([&](JNIEnv *env) {
-            auto context = (AndroidContext *) _platformContext.get();
-            jobject globalRef = context->getJavaInstance();
-            env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onCancelRequestBroadcastPart", "(JII)V"), _timestamp, _videoChannel, (jint) _quality);
-            if (_videoChannel != 0) {
-                for (auto videoTaskIter = context->videoStreamTasks.begin(); videoTaskIter != context->videoStreamTasks.end(); videoTaskIter++) {
-                    if (((BroadcastPartTaskJava *) videoTaskIter->get())->isValidTaskFor(_timestamp, _videoChannel, _quality)) {
-                        context->videoStreamTasks.erase(videoTaskIter);
-                        break;
-                    }
-                }
-            } else {
-                for (auto audioTaskIter = context->audioStreamTasks.begin(); audioTaskIter != context->audioStreamTasks.end(); audioTaskIter++) {
-                    if (((BroadcastPartTaskJava *) audioTaskIter->get())->isValidTaskFor(_timestamp, _videoChannel, _quality)) {
-                        context->audioStreamTasks.erase(audioTaskIter);
-                        break;
-                    }
-                }
-            }
-        });
-    }
-
-    std::shared_ptr<PlatformContext> _platformContext;
-    std::function<void(BroadcastPart &&)> _callback;
-    int64_t _timestamp;
-    int32_t _videoChannel;
-    VideoChannelDescription::Quality _quality;
-};
-
-class RequestCurrentTimeTaskJava : public BroadcastPartTask {
-public:
-    RequestCurrentTimeTaskJava(std::function<void(int64_t)> callback) :
-            _callback(std::move(callback)) {
-    }
-
-    std::function<void(int64_t)> _callback;
-private:
-    void cancel() override {
-
-    }
 };
 
 class JavaObject {
@@ -204,20 +265,68 @@ public:
 };
 
 struct SetVideoSink {
-    std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink;
+    std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink;
     VideoChannelDescription::Quality quality;
+    long userId;
     std::string endpointId;
     std::vector<MediaSsrcGroup> ssrcGroups;
 };
 
+// Live captions: incoming audio of each participant (by audio ssrc), 16 kHz mono, until Java reads it
+namespace {
+struct IncomingAudioCapture {
+    std::atomic<bool> enabled{false};
+    std::mutex mutex;
+    std::map<uint32_t, std::vector<int16_t>> buffers;
+};
+IncomingAudioCapture incomingAudioCapture;
+constexpr size_t kIncomingAudioMaxSamples = 16000 * 8; // a reader that stalls keeps only the latest 8 s
+
+void onIncomingAudioFrame(uint32_t ssrc, const AudioFrame &frame) {
+    if (!incomingAudioCapture.enabled.load(std::memory_order_relaxed) || frame.audio_samples == nullptr || frame.samples_per_sec == 0 || frame.num_channels == 0) {
+        return;
+    }
+    const size_t channels = frame.num_channels;
+    const size_t n = frame.num_samples;
+    const double step = frame.samples_per_sec / 16000.0;
+    const size_t out = (size_t) (n / step);
+    std::lock_guard<std::mutex> lock(incomingAudioCapture.mutex);
+    std::vector<int16_t> &buffer = incomingAudioCapture.buffers[ssrc];
+    for (size_t i = 0; i < out; i++) {
+        // the mean of the samples this output one covers (a box filter before the decimation), all channels mixed
+        const size_t from = (size_t) (i * step), to = std::min(n, std::max(from + 1, (size_t) ((i + 1) * step)));
+        int32_t sum = 0;
+        for (size_t j = from; j < to; j++) {
+            for (size_t c = 0; c < channels; c++) {
+                sum += frame.audio_samples[j * channels + c];
+            }
+        }
+        buffer.push_back((int16_t) (sum / (int32_t) ((to - from) * channels)));
+    }
+    if (buffer.size() > kIncomingAudioMaxSamples) {
+        buffer.erase(buffer.begin(), buffer.begin() + (buffer.size() - kIncomingAudioMaxSamples));
+    }
+}
+}
+
 struct InstanceHolder {
     std::unique_ptr<Instance> nativeInstance;
-    std::unique_ptr<GroupInstanceCustomImpl> groupNativeInstance;
+    std::unique_ptr<GroupInstanceInterface> groupNativeInstance;
     std::shared_ptr<tgcalls::VideoCaptureInterface> _videoCapture;
     std::shared_ptr<tgcalls::VideoCaptureInterface> _screenVideoCapture;
-    std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> _sink;
+    std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> _sink;
     std::shared_ptr<PlatformContext> _platformContext;
     std::map<std::string, SetVideoSink> remoteGroupSinks;
+    std::shared_ptr<long> conferenceCallId;
+    std::shared_ptr<GroupBroadcastCoordinator> broadcastCoordinator;
+    // Listener-format broadcast audio, played through this call's own audio device.
+    std::shared_ptr<AndroidBroadcastAudio> broadcastAudio;
+    // Listener-format broadcast video, into the sinks the call UI registered per endpoint.
+    std::shared_ptr<AndroidBroadcastVideo> broadcastVideo;
+    GroupConnectionMode engineConnectionMode = GroupConnectionMode::GroupConnectionModeNone;
+    // tgcalls keeps the local preview sink weakly; these keep it alive across camera switches.
+    std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> _videoCaptureSink;
+    std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> _screenVideoCaptureSink;
     bool useScreencast = false;
 };
 
@@ -258,6 +367,52 @@ void readPersistentState(const char *filePath, PersistentState &persistentState)
         }
         fclose(persistentStateFile);
     }
+}
+
+// Opus DRED: libopus's neural weights blob (OpusDredWeights.java, checked there; tgcalls checks that it parses), or null.
+// A path names one blob for good, so calls running at the same time share one copy: libopus reads the models in
+// place, and every encoder and decoder of a call keeps the blob alive.
+std::shared_ptr<const std::vector<uint8_t>> loadOpusDnnWeights(JNIEnv *env, jstring path) {
+    if (!path) {
+        return nullptr;
+    }
+    const std::string filePath = tgvoip::jni::JavaStringToStdString(env, path);
+    if (filePath.empty()) {
+        return nullptr;
+    }
+    static std::mutex mutex;
+    static std::string cachedPath;
+    static std::weak_ptr<const std::vector<uint8_t>> cached;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (filePath == cachedPath) {
+        if (auto weights = cached.lock()) {
+            return weights;
+        }
+    }
+    FILE *file = fopen(filePath.c_str(), "rb");
+    if (!file) {
+        DEBUG_E("Opus DRED: cannot open the weights");
+        return nullptr;
+    }
+    std::vector<uint8_t> data;
+    fseek(file, 0, SEEK_END);
+    const long size = ftell(file);
+    fseek(file, 0, SEEK_SET);
+    if (size > 0 && size < 16 * 1024 * 1024) {
+        data.resize(static_cast<size_t>(size));
+        if (fread(data.data(), 1, data.size(), file) != data.size()) {
+            data.clear();
+        }
+    }
+    fclose(file);
+    if (data.empty()) {
+        DEBUG_E("Opus DRED: cannot read the weights");
+        return nullptr;
+    }
+    auto weights = std::make_shared<const std::vector<uint8_t>>(std::move(data));
+    cachedPath = filePath;
+    cached = weights;
+    return weights;
 }
 
 void savePersistentState(const char *filePath, const PersistentState &persistentState) {
@@ -378,7 +533,8 @@ void initWebRTC(JNIEnv *env) {
     env->GetJavaVM(&vm);
     webrtc::InitAndroid(vm);
     webrtc::JVM::Initialize(vm);
-    rtc::InitializeSSL();
+    webrtc::InitializeSSL();
+    tgvoip::InitCallAudioDevice(env);
     webrtcLoaded = true;
 
     DEBUG_REF("NativeInstanceClass");
@@ -393,18 +549,90 @@ void initWebRTC(JNIEnv *env) {
 }
 
 extern "C"
-JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeGroupNativeInstance(JNIEnv *env, jclass clazz, jobject instanceObj, jstring logFilePath, jboolean highQuality, jlong videoCapturer, jboolean screencast, jboolean noiseSupression) {
+JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeGroupNativeInstance(JNIEnv *env, jclass clazz, jobject instanceObj, jstring logFilePath, jboolean highQuality, jlong videoCapturer, jboolean screencast, jboolean noiseSupression, jboolean conference, jint audioDeviceMode, jboolean referenceEngine, jstring opusDnnWeightsPath, jint dredFixedPacketLossPercent, jboolean dredReceiveEnabled) {
     initWebRTC(env);
 
-    std::shared_ptr<VideoCaptureInterface> videoCapture = videoCapturer ? std::shared_ptr<VideoCaptureInterface>(reinterpret_cast<VideoCaptureInterface *>(videoCapturer)) : nullptr;
+    std::shared_ptr<VideoCaptureInterface> videoCapture;
+    if (videoCapturer) {
+        auto* captureHolder = reinterpret_cast<std::shared_ptr<tgcalls::VideoCaptureInterface>*>(videoCapturer);
+        videoCapture = *captureHolder;
+    }
+
+    std::function<std::vector<uint8_t>(const std::vector<uint8_t>&, int64_t, bool, int32_t)> e2eEncryptDecrypt;
+    std::shared_ptr<long> conferenceCallIdPtr = nullptr;
+    if (conference) {
+        conferenceCallIdPtr = std::make_shared<long>();
+        e2eEncryptDecrypt = [conferenceCallIdPtr](const std::vector<uint8_t>& input, int64_t userId, bool encrypt, int32_t unencrypted_prefix_size) {
+            long call_id = *conferenceCallIdPtr;
+//            DEBUG_D("[tde2e] e2eEncryptDecrypt hit with %d bytes, encrypt=%d, call_id=%ld, user_id=%lld, unencrypted_prefix_size=%d", input.size(), encrypt, call_id, userId, unencrypted_prefix_size);
+            if (encrypt) {
+                auto result = tde2e_api::call_encrypt(call_id, 0, std::string_view{ (const char*) input.data(), input.size() }, unencrypted_prefix_size);
+                if (result.is_ok()) {
+                    return std::vector<uint8_t>(result.value().begin(), result.value().end());
+                } else {
+                    DEBUG_D("[tde2e] e2eEncryptDecrypt failed: err %s", result.error().message.c_str());
+                }
+            } else {
+                auto result = tde2e_api::call_decrypt(call_id, userId, 0, std::string_view{ (const char*) input.data(), input.size() });
+                if (result.is_ok()) {
+                    return std::vector<uint8_t>(result.value().begin(), result.value().end());
+                } else {
+                    DEBUG_D("[tde2e] e2eEncryptDecrypt failed: err %s", result.error().message.c_str());
+                }
+            }
+            return std::vector<uint8_t>{};
+        };
+    }
 
     std::shared_ptr<PlatformContext> platformContext;
     if (videoCapture) {
-        platformContext = videoCapture->getPlatformContext();
-        ((AndroidContext *) platformContext.get())->setJavaInstance(env, instanceObj);
+        platformContext = getVideoCapturePlatformContext(videoCapture.get());
+        if (!platformContext) {
+            throwNewJavaIllegalArgumentException(env, "PlatformContext not found for VideoCaptureInterface");
+            return 0;
+        }
+        static_cast<AndroidContext *>(platformContext.get())->setJavaGroupInstance(env, instanceObj);
     } else {
-        platformContext = std::make_shared<AndroidContext>(env, instanceObj, screencast);
+        platformContext = std::make_shared<AndroidContext>(env, nullptr, instanceObj, screencast);
     }
+
+    std::shared_ptr<AndroidBroadcastAudio> broadcastAudio = screencast ? nullptr : std::make_shared<AndroidBroadcastAudio>();
+    std::shared_ptr<AndroidBroadcastVideo> broadcastVideo = screencast ? nullptr : std::make_shared<AndroidBroadcastVideo>();
+
+    GroupBroadcastCoordinator::Callbacks coordinatorCallbacks;
+    coordinatorCallbacks.networkStateUpdated = [platformContext](GroupBroadcastCoordinator::NetworkState state) {
+        tgvoip::jni::DoWithJNI([platformContext, state](JNIEnv *env) {
+            jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaGroupInstance();
+            env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onNetworkStateUpdated", "(ZZ)V"), state.isConnected, state.isTransitioningFromBroadcastToRtc);
+        });
+    };
+    // The app's player runs while the coordinator says broadcast plays; a listener
+    // session (Java) feeds the audio core, which overwrites the call's playout.
+    const auto notifyBroadcastState = [platformContext](bool playing, bool isUnified) {
+        tgvoip::jni::DoWithJNI([platformContext, playing, isUnified](JNIEnv *env) {
+            jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaGroupInstance();
+            env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onBroadcastStateChanged", "(ZZ)V"), playing, isUnified);
+        });
+    };
+    coordinatorCallbacks.broadcastStarted = [broadcastAudio, notifyBroadcastState](bool isUnified) {
+        if (broadcastAudio && !isUnified) {
+            broadcastAudio->reset();
+            broadcastAudio->setActive(true);
+        }
+        notifyBroadcastState(true, isUnified);
+    };
+    coordinatorCallbacks.broadcastStopped = [broadcastAudio, broadcastVideo, notifyBroadcastState]() {
+        if (broadcastVideo) {
+            broadcastVideo->reset();
+        }
+        if (broadcastAudio) {
+            // a stopped player can leave a play in the core that a new session would reach
+            broadcastAudio->setActive(false);
+            broadcastAudio->reset();
+        }
+        notifyBroadcastState(false, false);
+    };
+    auto broadcastCoordinator = std::make_shared<GroupBroadcastCoordinator>(std::make_shared<RtcThreadBroadcastScheduler>(StaticThreads::getMediaThread()), std::move(coordinatorCallbacks));
 
     GroupInstanceDescriptor descriptor = {
             .threads = StaticThreads::getThreads(),
@@ -412,32 +640,40 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeGrou
                     .need_log = true,
                     .logPath = {tgvoip::jni::JavaStringToStdString(env, logFilePath)},
             },
-            .networkStateUpdated = [platformContext](GroupNetworkState state) {
-                tgvoip::jni::DoWithJNI([platformContext, state](JNIEnv *env) {
-                    jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
-                    env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onNetworkStateUpdated", "(ZZ)V"), state.isConnected, state.isTransitioningFromBroadcastToRtc);
-                });
+            .networkStateUpdated = [broadcastCoordinator](GroupNetworkState state) {
+                broadcastCoordinator->onEngineNetworkState(state.isConnected);
             },
-            .audioLevelsUpdated = [platformContext](GroupLevelsUpdate const &update) {
-                tgvoip::jni::DoWithJNI([platformContext, update](JNIEnv *env) {
-                    unsigned int size = update.updates.size();
+            .audioLevelsUpdated = [platformContext, broadcastAudio](GroupLevelsUpdate const &update) {
+                // broadcast levels join the engine's own tick, which the UI reads as a full snapshot
+                std::vector<broadcast_audio::Level> broadcastLevels;
+                if (broadcastAudio && broadcastAudio->isActive()) {
+                    broadcastLevels = broadcastAudio->takeLevels();
+                }
+                tgvoip::jni::DoWithJNI([platformContext, update, broadcastLevels](JNIEnv *env) {
+                    const unsigned int engineSize = update.updates.size();
+                    const unsigned int size = engineSize + broadcastLevels.size();
                     jintArray intArray = env->NewIntArray(size);
                     jfloatArray floatArray = env->NewFloatArray(size);
                     jbooleanArray boolArray = env->NewBooleanArray(size);
 
-                    jint intFill[size];
-                    jfloat floatFill[size];
-                    jboolean boolFill[size];
-                    for (int a = 0; a < size; a++) {
+                    std::vector<jint> intFill(size);
+                    std::vector<jfloat> floatFill(size);
+                    std::vector<jboolean> boolFill(size);
+                    for (int a = 0; a < engineSize; a++) {
                         intFill[a] = update.updates[a].ssrc;
                         floatFill[a] = update.updates[a].value.isMuted ? 0 : update.updates[a].value.level;
                         boolFill[a] = !update.updates[a].value.isMuted && update.updates[a].value.voice;
                     }
-                    env->SetIntArrayRegion(intArray, 0, size, intFill);
-                    env->SetFloatArrayRegion(floatArray, 0, size, floatFill);
-                    env->SetBooleanArrayRegion(boolArray, 0, size, boolFill);
+                    for (int a = 0; a < broadcastLevels.size(); a++) {
+                        intFill[engineSize + a] = (jint) broadcastLevels[a].ssrc;
+                        floatFill[engineSize + a] = broadcastLevels[a].level;
+                        boolFill[engineSize + a] = broadcastLevels[a].voice;
+                    }
+                    env->SetIntArrayRegion(intArray, 0, size, intFill.data());
+                    env->SetFloatArrayRegion(floatArray, 0, size, floatFill.data());
+                    env->SetBooleanArrayRegion(boolArray, 0, size, boolFill.data());
 
-                    jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
+                    jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaGroupInstance();
                     env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onAudioLevelsUpdated", "([I[F[Z)V"), intArray, floatArray, boolArray);
                     env->DeleteLocalRef(intArray);
                     env->DeleteLocalRef(floatArray);
@@ -447,26 +683,33 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeGrou
             .videoCapture = videoCapture,
             .videoContentType = screencast ? VideoContentType::Screencast : VideoContentType::Generic,
             .initialEnableNoiseSuppression = (bool) noiseSupression,
-            .platformContext = platformContext
+            .e2eEncryptDecrypt = e2eEncryptDecrypt,
+            .isConference = (bool) conference,
     };
+    // a screencast's audio is the app audio it is handed (addExternalAudioSamples), tgcalls records it itself
     if (!screencast) {
-        descriptor.requestAudioBroadcastPart = [](std::shared_ptr<PlatformContext> platformContext, int64_t timestamp, int64_t duration, std::function<void(BroadcastPart &&)> callback) -> std::shared_ptr<BroadcastPartTask> {
-            std::shared_ptr<BroadcastPartTask> task = std::make_shared<BroadcastPartTaskJava>(platformContext, callback, timestamp, 0, VideoChannelDescription::Quality::Full);
-            ((AndroidContext *) platformContext.get())->audioStreamTasks.push_back(task);
-            tgvoip::jni::DoWithJNI([platformContext, timestamp, duration, task](JNIEnv *env) {
-                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
-                env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onRequestBroadcastPart", "(JJII)V"), timestamp, duration, 0, 0);
-            });
-            return task;
-        };
-        descriptor.requestVideoBroadcastPart = [](std::shared_ptr<PlatformContext> platformContext, int64_t timestamp, int64_t duration, int32_t video_channel, VideoChannelDescription::Quality quality, std::function<void(BroadcastPart &&)> callback) -> std::shared_ptr<BroadcastPartTask> {
-            std::shared_ptr<BroadcastPartTask> task = std::make_shared<BroadcastPartTaskJava>(platformContext, callback, timestamp, video_channel, quality);
-            ((AndroidContext *) platformContext.get())->videoStreamTasks.push_back(task);
-            tgvoip::jni::DoWithJNI([platformContext, timestamp, duration, task, video_channel, quality](JNIEnv *env) {
-                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
-                env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onRequestBroadcastPart", "(JJII)V"), timestamp, duration, video_channel, (jint) quality);
-            });
-            return task;
+        auto factory = tgvoip::CreateCallAudioDeviceModuleFactory(audioDeviceMode);
+        if (referenceEngine) {
+            // the reference engine hands no playout frames to onPlayoutFrame, and the broadcast listener's audio is
+            // rendered over the call's playout there: observe the module itself
+            factory = [factory, broadcastAudio](webrtc::TaskQueueFactory *taskQueueFactory) -> webrtc::scoped_refptr<webrtc::AudioDeviceModule> {
+                auto module = factory(taskQueueFactory);
+                if (!module || !broadcastAudio) {
+                    return module;
+                }
+                return webrtc::CreateAudioDeviceWithDataObserver(module, std::make_unique<PlayoutFrameObserver>(broadcastAudio));
+            };
+        }
+        descriptor.createAudioDeviceModule = std::move(factory);
+        // Opus DRED: a screen share's instance takes none (it records the app audio, as on iOS)
+        descriptor.opusDnnWeights = loadOpusDnnWeights(env, opusDnnWeightsPath);
+        descriptor.dredFixedPacketLossPercent = dredFixedPacketLossPercent;
+        descriptor.dredReceiveEnabled = dredReceiveEnabled;
+    }
+    if (!screencast) {
+        descriptor.onAudioFrame = onIncomingAudioFrame;
+        descriptor.onPlayoutFrame = [broadcastAudio](int16_t *samples, size_t frames, size_t channels, uint32_t sampleRate) {
+            broadcastAudio->render(samples, frames, channels, sampleRate);
         };
         descriptor.requestMediaChannelDescriptions = [platformContext](std::vector<uint32_t> const &ssrcs, std::function<void(std::vector<MediaChannelDescription> &&)> callback) -> std::shared_ptr<RequestMediaChannelDescriptionTask> {
             std::shared_ptr<RequestMediaChannelDescriptionTaskJava> task = std::make_shared<RequestMediaChannelDescriptionTaskJava>(platformContext, callback);
@@ -481,27 +724,104 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeGrou
                 }
                 env->SetIntArrayRegion(intArray, 0, size, intFill);
 
-                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
+                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaGroupInstance();
                 env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onParticipantDescriptionsRequired", "(J[I)V"), (jlong) task.get(), intArray);
                 env->DeleteLocalRef(intArray);
-            });
-            return task;
-        };
-        descriptor.requestCurrentTime = [platformContext](std::function<void(int64_t)> callback) -> std::shared_ptr<BroadcastPartTask> {
-            std::shared_ptr<RequestCurrentTimeTaskJava> task = std::make_shared<RequestCurrentTimeTaskJava>(callback);
-            tgvoip::jni::DoWithJNI([platformContext, task](JNIEnv *env) {
-                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
-                env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "requestCurrentTime", "(J)V"), (jlong) task.get());
             });
             return task;
         };
     }
 
     auto *holder = new InstanceHolder;
-    holder->groupNativeInstance = std::make_unique<GroupInstanceCustomImpl>(std::move(descriptor));
+    // the PeerConnection engine by default; the custom one stays selectable by the server config for a rollback
+    DEBUG_D("group call engine: %s", referenceEngine ? "reference" : "custom");
+    if (referenceEngine) {
+        holder->groupNativeInstance = std::make_unique<GroupInstanceReferenceImpl>(std::move(descriptor));
+    } else {
+        holder->groupNativeInstance = std::make_unique<GroupInstanceCustomImpl>(std::move(descriptor));
+    }
     holder->_platformContext = platformContext;
     holder->_videoCapture = videoCapture;
+    holder->conferenceCallId = std::move(conferenceCallIdPtr);
+    holder->broadcastCoordinator = broadcastCoordinator;
+    holder->broadcastAudio = broadcastAudio;
+    holder->broadcastVideo = broadcastVideo;
+    StaticThreads::getMediaThread()->PostTask([broadcastCoordinator] {
+        broadcastCoordinator->start();
+    });
     return reinterpret_cast<jlong>(holder);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_messenger_voip_GroupCallMessagesController_groupCallMessageDecryptImpl(
+    JNIEnv *env, jclass clazz,
+    jlong callId,
+    jlong userId,
+    jbyteArray encrypted
+) {
+    jsize length = env->GetArrayLength(encrypted);
+    std::vector<uint8_t> data(length);
+    env->GetByteArrayRegion(encrypted, 0, length, reinterpret_cast<jbyte*>(data.data()));
+
+    auto result = tde2e_api::call_decrypt(
+        callId,
+        userId,
+        0,
+        std::string_view{ (const char*) data.data(), data.size() }
+    );
+
+    if (result.is_ok()) {
+        auto str = result.value();
+
+        jbyteArray byteArray = env->NewByteArray(str.size());
+        if (byteArray == nullptr) {
+            return nullptr;
+        }
+        env->SetByteArrayRegion(byteArray, 0, str.size(), reinterpret_cast<const jbyte*>(str.data()));
+        return byteArray;
+    } else {
+        DEBUG_D("[tde2e] e2eEncryptDecrypt failed: err %s", result.error().message.c_str());
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_messenger_voip_GroupCallMessagesController_groupCallMessageEncryptImpl(
+        JNIEnv *env, jclass clazz,
+        jlong callId,
+        jbyteArray decrypted
+) {
+    jsize length = env->GetArrayLength(decrypted);
+    std::vector<uint8_t> data(length);
+    env->GetByteArrayRegion(decrypted, 0, length, reinterpret_cast<jbyte*>(data.data()));
+
+    auto result = tde2e_api::call_encrypt(callId, 0, std::string_view{ (const char*) data.data(), data.size() }, 0);
+    if (result.is_ok()) {
+        auto str = result.value();
+
+        jbyteArray byteArray = env->NewByteArray(str.size());
+        if (byteArray == nullptr) {
+            return nullptr;
+        }
+        env->SetByteArrayRegion(byteArray, 0, str.size(), reinterpret_cast<const jbyte*>(str.data()));
+        return byteArray;
+    } else {
+        DEBUG_D("[tde2e] e2eEncryptDecrypt failed: err %s", result.error().message.c_str());
+        return nullptr;
+    }
+}
+
+// Broadcast is the engine's none plus the app's player. Entering it must not
+// pass the engine through none again: none regenerates the ssrcs, and the
+// call joined with the current ones.
+static void setGroupCallMode(InstanceHolder *instance, GroupCallMode mode, bool keepBroadcastIfWasEnabled, bool isUnifiedBroadcast) {
+    GroupConnectionMode engineMode = mode == GroupCallMode::Rtc ? GroupConnectionMode::GroupConnectionModeRtc : GroupConnectionMode::GroupConnectionModeNone;
+    if (mode != GroupCallMode::Broadcast || instance->engineConnectionMode != engineMode) {
+        instance->groupNativeInstance->setConnectionMode(engineMode);
+        instance->engineConnectionMode = engineMode;
+    }
+    auto coordinator = instance->broadcastCoordinator;
+    StaticThreads::getMediaThread()->PostTask([coordinator, mode, keepBroadcastIfWasEnabled, isUnifiedBroadcast] {
+        coordinator->setMode(mode, keepBroadcastIfWasEnabled, isUnifiedBroadcast);
+    });
 }
 
 extern "C"
@@ -510,7 +830,7 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setJoinRe
     if (instance->groupNativeInstance == nullptr) {
         return;
     }
-    instance->groupNativeInstance->setConnectionMode(GroupConnectionMode::GroupConnectionModeRtc, true, true);
+    setGroupCallMode(instance, GroupCallMode::Rtc, true, false);
     instance->groupNativeInstance->setJoinResponsePayload(tgvoip::jni::JavaStringToStdString(env, payload));
 }
 
@@ -520,13 +840,12 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_prepareFo
     if (instance->groupNativeInstance == nullptr) {
         return;
     }
-    instance->groupNativeInstance->setConnectionMode(GroupConnectionMode::GroupConnectionModeBroadcast, true,
-                                                     isRtmpStream);
+    setGroupCallMode(instance, GroupCallMode::Broadcast, true, isRtmpStream);
 }
 
 void onEmitJoinPayload(const std::shared_ptr<PlatformContext>& platformContext, const GroupJoinPayload& payload) {
     JNIEnv *env = webrtc::AttachCurrentThreadIfNeeded();
-    jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
+    jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaGroupInstance();
     env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onEmitJoinPayload", "(Ljava/lang/String;I)V"), env->NewStringUTF(payload.json.c_str()), (jint) payload.audioSsrc);
 }
 
@@ -537,7 +856,7 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_resetGrou
         return;
     }
     if (set) {
-        instance->groupNativeInstance->setConnectionMode(GroupConnectionMode::GroupConnectionModeNone, !disconnect, true);
+        setGroupCallMode(instance, GroupCallMode::None, !disconnect, false);
     }
     std::shared_ptr<PlatformContext> platformContext = instance->_platformContext;
     instance->groupNativeInstance->emitJoinPayload([platformContext](const GroupJoinPayload& payload) {
@@ -552,6 +871,7 @@ void broadcastRequestedSinks(InstanceHolder *instance) {
         description.endpointId = remoteGroupSink.second.endpointId;
         description.ssrcGroups = remoteGroupSink.second.ssrcGroups;
         description.maxQuality = remoteGroupSink.second.quality;
+        description.userId = remoteGroupSink.second.userId;
         descriptions.push_back(std::move(description));
     }
     instance->groupNativeInstance->setRequestedVideoChannels(std::move(descriptions));
@@ -568,14 +888,14 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setNoiseS
 
 
 extern "C"
-JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_addIncomingVideoOutput(JNIEnv *env, jobject obj, jint quality, jstring endpointId, jobjectArray ssrcGroups, jobject remoteSink) {
+JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_addIncomingVideoOutputNative(JNIEnv *env, jobject obj, jint quality, jstring endpointId, jobjectArray ssrcGroups, jobject remoteSink, jlong userId) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
     if (instance->groupNativeInstance == nullptr) {
         return 0;
     }
     SetVideoSink sink;
     std::string endpointIdStr = tgvoip::jni::JavaStringToStdString(env, endpointId);
-    std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> ptr = webrtc::JavaToNativeVideoSink(env, remoteSink);
+    std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> ptr = webrtc::JavaToNativeVideoSink(env, remoteSink);
     sink.sink = ptr;
     sink.endpointId = endpointIdStr;
     if (ssrcGroups) {
@@ -593,6 +913,10 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_addIncom
         }
     }
     sink.quality = (VideoChannelDescription::Quality) quality;
+    sink.userId = userId;
+    if (instance->broadcastVideo) {
+        instance->broadcastVideo->setSink(endpointIdStr, ptr);
+    }
     instance->remoteGroupSinks[endpointIdStr] = std::move(sink);
     broadcastRequestedSinks(instance);
     instance->groupNativeInstance->addIncomingVideoOutput(endpointIdStr, ptr);
@@ -600,16 +924,22 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_addIncom
 }
 
 extern "C"
-JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_removeIncomingVideoOutput(JNIEnv *env, jobject obj, jlong nativeRemoteSink) {
+JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_removeIncomingVideoOutputNative(JNIEnv *env, jobject obj, jlong nativeRemoteSink) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
     if (instance->groupNativeInstance == nullptr) {
         return;
     }
     if (nativeRemoteSink == 0) {
         instance->remoteGroupSinks.clear();
+        if (instance->broadcastVideo) {
+            instance->broadcastVideo->clearSinks();
+        }
     } else {
         for (auto iter = instance->remoteGroupSinks.begin(); iter != instance->remoteGroupSinks.end(); iter++) {
             if (reinterpret_cast<intptr_t>(iter->second.sink.get()) == nativeRemoteSink) {
+                if (instance->broadcastVideo) {
+                    instance->broadcastVideo->removeSink(iter->first);
+                }
                 instance->remoteGroupSinks.erase(iter);
                 break;
             }
@@ -633,8 +963,37 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setVideoE
     broadcastRequestedSinks(instance);
 }
 
+// IPv4 first, then the same server over IPv6 when the connection has one, as iOS
+// does. Both entries keep the same id: it travels on the wire as
+// reflector-<id>-<tag>.reflector and the peer matches on it.
+static void pushRtcServerWithIpv6(std::vector<RtcServer> &rtcServers, RtcServer &&rtcServer, std::string const &ipv6) {
+    if (ipv6.empty()) {
+        rtcServers.push_back(std::move(rtcServer));
+        return;
+    }
+    RtcServer rtcServerV6 = rtcServer;
+    rtcServerV6.host = ipv6;
+    rtcServers.push_back(std::move(rtcServer));
+    rtcServers.push_back(std::move(rtcServerV6));
+}
+
 extern "C"
-JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeNativeInstance(JNIEnv *env, jclass clazz, jstring version, jobject instanceObj, jobject config, jstring persistentStateFilePath, jobjectArray endpoints, jobject proxyClass, jint networkType, jobject encryptionKey, jobject remoteSink, jlong videoCapturer, jfloat aspectRatio) {
+JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeNativeInstance(
+    JNIEnv *env, jclass clazz,
+    jstring version,
+    jobject instanceObj,
+    jobject config,
+    jstring persistentStateFilePath,
+    jobjectArray endpoints,
+    jobject proxyClass,
+    jint networkType,
+    jobject encryptionKey,
+    jobject remoteSink,
+    jlong videoCapturer,
+    jfloat aspectRatio,
+    jint audioDeviceMode,
+    jstring opusDnnWeightsPath
+) {
     initWebRTC(env);
 
     JavaObject configObject(env, config);
@@ -647,14 +1006,22 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeNati
     memcpy(encryptionKeyValue->data(), valueBytes, 256);
     env->ReleaseByteArrayElements(valueByteArray, (jbyte *) valueBytes, JNI_ABORT);
 
-    std::shared_ptr<VideoCaptureInterface> videoCapture = videoCapturer ? std::shared_ptr<VideoCaptureInterface>(reinterpret_cast<VideoCaptureInterface *>(videoCapturer)) : nullptr;
+    std::shared_ptr<VideoCaptureInterface> videoCapture;
+    if (videoCapturer) {
+        auto* captureHolder = reinterpret_cast<std::shared_ptr<tgcalls::VideoCaptureInterface>*>(videoCapturer);
+        videoCapture = *captureHolder;
+    }
 
     std::shared_ptr<PlatformContext> platformContext;
     if (videoCapture) {
-        platformContext = videoCapture->getPlatformContext();
-        ((AndroidContext *) platformContext.get())->setJavaInstance(env, instanceObj);
+        platformContext = getVideoCapturePlatformContext(videoCapture.get());
+        if (!platformContext) {
+            throwNewJavaIllegalArgumentException(env, "PlatformContext not found for VideoCaptureInterface");
+            return 0;
+        }
+        static_cast<AndroidContext *>(platformContext.get())->setJavaPeerInstance(env, instanceObj);
     } else {
-        platformContext = std::make_shared<AndroidContext>(env, instanceObj, false);
+        platformContext = std::make_shared<AndroidContext>(env, instanceObj, nullptr, false);
     }
 
     Descriptor descriptor = {
@@ -672,7 +1039,8 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeNati
                     .statsLogPath = {tgvoip::jni::JavaStringToStdString(env, configObject.getStringField("statsLogPath"))},
                     .maxApiLayer = configObject.getIntField("maxApiLayer"),
                     .enableHighBitrateVideo = true,
-                    .preferredVideoCodecs = {cricket::kVp9CodecName}
+                    .preferredVideoCodecs = {webrtc::kVp9CodecName},
+                    .customParameters = tgvoip::jni::JavaStringToStdString(env, configObject.getStringField("customParameters"))
             },
             .encryptionKey = EncryptionKey(
                     std::move(encryptionKeyValue),
@@ -680,50 +1048,52 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeNati
             .videoCapture =  videoCapture,
             .stateUpdated = [platformContext](State state) {
                 jint javaState = asJavaState(state);
-                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
+                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaPeerInstance();
                 tgvoip::jni::DoWithJNI([globalRef, javaState](JNIEnv *env) {
                     env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onStateUpdated", "(I)V"), javaState);
                 });
             },
             .signalBarsUpdated = [platformContext](int count) {
-                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
+                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaPeerInstance();
                 tgvoip::jni::DoWithJNI([globalRef, count](JNIEnv *env) {
                     env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onSignalBarsUpdated", "(I)V"), count);
                 });
             },
-            .audioLevelsUpdated = [platformContext](float myAudioLevel, float audioLevel) {
-                tgvoip::jni::DoWithJNI([platformContext, myAudioLevel, audioLevel](JNIEnv *env) {
+            .audioLevelUpdated = [platformContext](float audioLevel) {
+                tgvoip::jni::DoWithJNI([platformContext, audioLevel](JNIEnv *env) {
                     jintArray intArray = nullptr;
                     jfloatArray floatArray = env->NewFloatArray(2);
                     jbooleanArray boolArray = nullptr;
 
                     jfloat floatFill[2];
-                    floatFill[0] = myAudioLevel;
+                    floatFill[0] = 0;
                     floatFill[1] = audioLevel;
                     env->SetFloatArrayRegion(floatArray, 0, 2, floatFill);
 
-                    jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
+                    jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaPeerInstance();
                     env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onAudioLevelsUpdated", "([I[F[Z)V"), intArray, floatArray, boolArray);
                     env->DeleteLocalRef(floatArray);
                 });
             },
             .remoteMediaStateUpdated = [platformContext](AudioState audioState, VideoState videoState) {
-                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
+                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaPeerInstance();
                 tgvoip::jni::DoWithJNI([globalRef, audioState, videoState](JNIEnv *env) {
                     env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onRemoteMediaStateUpdated", "(II)V"), (jint) audioState, (jint )videoState);
                 });
             },
             .signalingDataEmitted = [platformContext](const std::vector<uint8_t> &data) {
-                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaInstance();
+                jobject globalRef = ((AndroidContext *) platformContext.get())->getJavaPeerInstance();
                 tgvoip::jni::DoWithJNI([globalRef, data](JNIEnv *env) {
                     jbyteArray arr = copyVectorToJavaByteArray(env, data);
                     env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onSignalingData", "([B)V"), arr);
                     env->DeleteLocalRef(arr);
                 });
             },
-            .platformContext = platformContext,
     };
     descriptor.version = v;
+    descriptor.createAudioDeviceModule = tgvoip::CreateCallAudioDeviceModuleFactory(audioDeviceMode);
+    // Opus DRED (InstanceV2ReferenceImpl only), unless the call's custom parameters say "audio_dred": false
+    descriptor.opusDnnWeights = loadOpusDnnWeights(env, opusDnnWeightsPath);
 
     for (int i = 0, size = env->GetArrayLength(endpoints); i < size; i++) {
         JavaObject endpointObject(env, env->GetObjectArrayElement(endpoints, i));
@@ -736,7 +1106,7 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeNati
             rtcServer.login = tgvoip::jni::JavaStringToStdString(env, endpointObject.getStringField("username"));
             rtcServer.password = tgvoip::jni::JavaStringToStdString(env, endpointObject.getStringField("password"));
             rtcServer.isTurn = endpointObject.getBooleanField("turn");
-            descriptor.rtcServers.push_back(std::move(rtcServer));
+            pushRtcServerWithIpv6(descriptor.rtcServers, std::move(rtcServer), tgvoip::jni::JavaStringToStdString(env, endpointObject.getStringField("ipv6")));
         } else {
             RtcServer rtcServer;
             rtcServer.id = static_cast<uint8_t>(endpointObject.getIntField("reflectorId"));
@@ -746,7 +1116,7 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeNati
             rtcServer.password = tgvoip::jni::JavaStringToStdString(env, endpointObject.getStringField("password"));
             rtcServer.isTurn = true;
             rtcServer.isTcp = endpointObject.getBooleanField("tcp");
-            descriptor.rtcServers.push_back(std::move(rtcServer));
+            pushRtcServerWithIpv6(descriptor.rtcServers, std::move(rtcServer), tgvoip::jni::JavaStringToStdString(env, endpointObject.getStringField("ipv6")));
 
             Endpoint endpoint;
             endpoint.endpointId = endpointObject.getLongField("id");
@@ -786,24 +1156,19 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeNati
 }
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setGlobalServerConfig(JNIEnv *env, jobject obj, jstring serverConfigJson) {
-    SetLegacyGlobalServerConfig(tgvoip::jni::JavaStringToStdString(env, serverConfigJson));
-}
-
-extern "C"
-JNIEXPORT jstring JNICALL Java_org_telegram_messenger_voip_NativeInstance_getVersion(JNIEnv *env, jobject obj) {
-    return env->NewStringUTF(tgvoip::VoIPController::GetVersion());
+    // SetLegacyGlobalServerConfig(tgvoip::jni::JavaStringToStdString(env, serverConfigJson));
 }
 
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setBufferSize(JNIEnv *env, jobject obj, jint size) {
-    tgvoip::audio::AudioOutputOpenSLES::nativeBufferSize = (unsigned int) size;
-    tgvoip::audio::AudioInputOpenSLES::nativeBufferSize = (unsigned int) size;
+    //tgvoip::audio::AudioOutputOpenSLES::nativeBufferSize = (unsigned int) size;
+    //tgvoip::audio::AudioInputOpenSLES::nativeBufferSize = (unsigned int) size;
 }
 
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setNetworkType(JNIEnv *env, jobject obj, jint networkType) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->nativeInstance == nullptr) {
+    if (instance == nullptr || instance->nativeInstance == nullptr) {
         return;
     }
     instance->nativeInstance->setNetworkType(parseNetworkType(networkType));
@@ -824,13 +1189,17 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setVolume
     InstanceHolder *instance = getInstanceHolder(env, obj);
     if (instance->groupNativeInstance != nullptr) {
         instance->groupNativeInstance->setVolume(ssrc, volume);
+        if (instance->broadcastAudio) {
+            // volumes reach the audio core at once, playing or not
+            instance->broadcastAudio->setVolume((uint32_t) ssrc, (float) volume);
+        }
     }
 }
 
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setAudioOutputGainControlEnabled(JNIEnv *env, jobject obj, jboolean enabled) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->nativeInstance == nullptr) {
+    if (instance == nullptr || instance->nativeInstance == nullptr) {
         return;
     }
     instance->nativeInstance->setAudioOutputGainControlEnabled(enabled);
@@ -839,7 +1208,7 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setAudioO
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setEchoCancellationStrength(JNIEnv *env, jobject obj, jint strength) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->nativeInstance == nullptr) {
+    if (instance == nullptr || instance->nativeInstance == nullptr) {
         return;
     }
     instance->nativeInstance->setEchoCancellationStrength(strength);
@@ -848,7 +1217,7 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setEchoCa
 extern "C"
 JNIEXPORT jstring JNICALL Java_org_telegram_messenger_voip_NativeInstance_getLastError(JNIEnv *env, jobject obj) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->nativeInstance == nullptr) {
+    if (instance == nullptr || instance->nativeInstance == nullptr) {
         return nullptr;
     }
     return env->NewStringUTF(instance->nativeInstance->getLastError().c_str());
@@ -857,7 +1226,7 @@ JNIEXPORT jstring JNICALL Java_org_telegram_messenger_voip_NativeInstance_getLas
 extern "C"
 JNIEXPORT jstring JNICALL Java_org_telegram_messenger_voip_NativeInstance_getDebugInfo(JNIEnv *env, jobject obj) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->nativeInstance == nullptr) {
+    if (instance == nullptr || instance->nativeInstance == nullptr) {
         return nullptr;
     }
     return env->NewStringUTF(instance->nativeInstance->getDebugInfo().c_str());
@@ -866,7 +1235,7 @@ JNIEXPORT jstring JNICALL Java_org_telegram_messenger_voip_NativeInstance_getDeb
 extern "C"
 JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_getPreferredRelayId(JNIEnv *env, jobject obj) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->nativeInstance == nullptr) {
+    if (instance == nullptr || instance->nativeInstance == nullptr) {
         return 0;
     }
     return instance->nativeInstance->getPreferredRelayId();
@@ -875,7 +1244,7 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_getPrefe
 extern "C"
 JNIEXPORT jobject JNICALL Java_org_telegram_messenger_voip_NativeInstance_getTrafficStats(JNIEnv *env, jobject obj) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->nativeInstance == nullptr) {
+    if (instance == nullptr || instance->nativeInstance == nullptr) {
         return nullptr;
     }
     return asJavaTrafficStats(env, instance->nativeInstance->getTrafficStats());
@@ -884,7 +1253,7 @@ JNIEXPORT jobject JNICALL Java_org_telegram_messenger_voip_NativeInstance_getTra
 extern "C"
 JNIEXPORT jbyteArray JNICALL Java_org_telegram_messenger_voip_NativeInstance_getPersistentState(JNIEnv *env, jobject obj) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->nativeInstance == nullptr) {
+    if (instance == nullptr || instance->nativeInstance == nullptr) {
         return nullptr;
     }
     return copyVectorToJavaByteArray(env, instance->nativeInstance->getPersistentState().value);
@@ -893,12 +1262,12 @@ JNIEXPORT jbyteArray JNICALL Java_org_telegram_messenger_voip_NativeInstance_get
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_stopNative(JNIEnv *env, jobject obj) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->nativeInstance == nullptr) {
+    if (instance == nullptr || instance->nativeInstance == nullptr) {
         return;
     }
     instance->nativeInstance->stop([instance](const FinalState& finalState) {
         JNIEnv *env = webrtc::AttachCurrentThreadIfNeeded();
-        jobject globalRef = ((AndroidContext *) instance->_platformContext.get())->getJavaInstance();
+        jobject globalRef = ((AndroidContext *) instance->_platformContext.get())->getJavaPeerInstance();
         const std::string &path = tgvoip::jni::JavaStringToStdString(env, JavaObject(env, globalRef).getStringField("persistentStateFilePath"));
         savePersistentState(path.c_str(), finalState.persistentState);
         env->CallVoidMethod(globalRef, env->GetMethodID(NativeInstanceClass, "onStop", "(Lorg/telegram/messenger/voip/Instance$FinalState;)V"), asJavaFinalState(env, finalState));
@@ -912,55 +1281,75 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_stopGroup
     if (instance->groupNativeInstance == nullptr) {
         return;
     }
-    instance->groupNativeInstance->stop();
+    instance->broadcastCoordinator->stop();
+    if (instance->broadcastVideo) {
+        instance->broadcastVideo->stop();
+    }
+    instance->groupNativeInstance->stop(nullptr);
     instance->groupNativeInstance.reset();
     delete instance;
 }
 
+// "<durationMs>" then "\n<endpointId>=<channel>" per mapped endpoint; null when not a listener-audio part.
 extern "C"
-JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_onStreamPartAvailable(JNIEnv *env, jobject obj, jlong ts, jobject byteBuffer, jint size, jlong responseTs, jint videoChannel, jint quality) {
-    InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->groupNativeInstance == nullptr) {
-        return;
+JNIEXPORT jstring JNICALL Java_org_telegram_messenger_voip_NativeInstance_probeListenerAudio(JNIEnv *env, jclass clazz, jbyteArray data, jint length) {
+    jbyte *bytes = env->GetByteArrayElements(data, nullptr);
+    const auto info = broadcast_media::readListenerAudioInfo((const uint8_t *) bytes, (size_t) length);
+    env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
+    if (!info) {
+        return nullptr;
     }
-    auto context = (AndroidContext *) instance->_platformContext.get();
-    std::shared_ptr<BroadcastPartTask> task;
-    auto q = (VideoChannelDescription::Quality) quality;
-    if (videoChannel != 0) {
-        for (auto videoTaskIter = context->videoStreamTasks.begin(); videoTaskIter != context->videoStreamTasks.end(); videoTaskIter++) {
-            if (((BroadcastPartTaskJava *) videoTaskIter->get())->isValidTaskFor(ts, videoChannel, q)) {
-                task = *videoTaskIter;
-                context->videoStreamTasks.erase(videoTaskIter);
-                break;
-            }
-        }
-    } else {
-        for (auto audioTaskIter = context->audioStreamTasks.begin(); audioTaskIter != context->audioStreamTasks.end(); audioTaskIter++) {
-            if (((BroadcastPartTaskJava *) audioTaskIter->get())->isValidTaskFor(ts, 0, q)) {
-                task = *audioTaskIter;
-                context->audioStreamTasks.erase(audioTaskIter);
-                break;
-            }
-        }
+    std::string result = std::to_string(info->durationMs);
+    for (const auto &it : info->videoChannels) {
+        result += "\n" + it.first + "=" + std::to_string(it.second);
     }
-    if (task != nullptr) {
-        if (byteBuffer != nullptr) {
-            auto buf = (uint8_t *) env->GetDirectBufferAddress(byteBuffer);
-            ((BroadcastPartTaskJava *) task.get())->call(ts, responseTs, BroadcastPart::Status::Success, buf, size);
-        } else {
-            ((BroadcastPartTaskJava *) task.get())->call(ts, responseTs, size == 0 ? BroadcastPart::Status::NotReady : BroadcastPart::Status::ResyncNeeded, nullptr, 0);
-        }
-    }
+    return env->NewStringUTF(result.c_str());
 }
 
 extern "C"
-JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_onMediaDescriptionAvailable(JNIEnv *env, jobject obj, jlong taskPtr, jintArray ssrcs) {
+JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_deliverListenerVideo(JNIEnv *env, jobject obj, jlong timestampMs, jbyteArray data, jint length) {
+    InstanceHolder *instance = getInstanceHolder(env, obj);
+    if (instance == nullptr || !instance->broadcastVideo || length <= 0) {
+        return;
+    }
+    std::vector<uint8_t> copy((size_t) length);
+    env->GetByteArrayRegion(data, 0, length, (jbyte *) copy.data());
+    instance->broadcastVideo->deliver(timestampMs, std::move(copy));
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL Java_org_telegram_messenger_voip_NativeInstance_deliverListenerAudio(JNIEnv *env, jobject obj, jlong timestampMs, jbyteArray data, jint length) {
+    InstanceHolder *instance = getInstanceHolder(env, obj);
+    if (instance == nullptr || !instance->broadcastAudio) {
+        return JNI_FALSE;
+    }
+    jbyte *bytes = env->GetByteArrayElements(data, nullptr);
+    const bool result = instance->broadcastAudio->deliver(timestampMs, (const uint8_t *) bytes, (size_t) length);
+    env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
+    return result ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL Java_org_telegram_messenger_voip_NativeInstance_playListenerAudio(JNIEnv *env, jobject obj, jlong timestampMs, jlong startUs, jint offsetMs) {
+    InstanceHolder *instance = getInstanceHolder(env, obj);
+    if (instance == nullptr || !instance->broadcastAudio) {
+        return JNI_FALSE;
+    }
+    if (instance->broadcastVideo) {
+        // video follows the audio's plays, so picture and sound change segment together
+        instance->broadcastVideo->play(timestampMs, startUs, offsetMs);
+    }
+    return instance->broadcastAudio->play(timestampMs, startUs, offsetMs) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C"
+JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_onMediaDescriptionAvailable(JNIEnv *env, jobject obj, jlong taskPtr, jobjectArray arr) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
     if (instance->groupNativeInstance == nullptr) {
         return;
     }
     auto task = reinterpret_cast<RequestMediaChannelDescriptionTaskJava *>(taskPtr);
-    task->call(env, ssrcs);
+    task->call(env, arr);
     auto context = (AndroidContext *) instance->_platformContext.get();
     for (auto iter = context->descriptionTasks.begin(); iter != context->descriptionTasks.end(); iter++) {
         if (reinterpret_cast<intptr_t>(iter->get()) == taskPtr) {
@@ -973,15 +1362,27 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_onMediaDe
 extern "C"
 JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_createVideoCapturer(JNIEnv *env, jclass clazz, jobject localSink, jint type) {
     initWebRTC(env);
+
+    const bool screencast = type != 0 && type != 1;
+    auto platformContext = std::make_shared<AndroidContext>(env, nullptr, nullptr, screencast);
+
     std::unique_ptr<VideoCaptureInterface> capture;
-    if (type == 0 || type == 1) {
-        capture = tgcalls::VideoCaptureInterface::Create(StaticThreads::getThreads(), type == 1 ? "front" : "back", false, std::make_shared<AndroidContext>(env, nullptr, false));
+    if (!screencast) {
+        capture = tgcalls::VideoCaptureInterface::Create(StaticThreads::getThreads(), type == 1 ? "front" : "back", false, platformContext);
     } else {
-        capture = tgcalls::VideoCaptureInterface::Create(StaticThreads::getThreads(), "screen", true, std::make_shared<AndroidContext>(env, nullptr, true));
+        capture = tgcalls::VideoCaptureInterface::Create(StaticThreads::getThreads(), "screen", true, platformContext);
     }
-    capture->setOutput(webrtc::JavaToNativeVideoSink(env, localSink));
+    if (!capture) {
+        return 0;
+    }
+
+    std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> localVideoSink = webrtc::JavaToNativeVideoSink(env, localSink);
+    capture->setOutput(localVideoSink);
     capture->setState(VideoState::Active);
-    return reinterpret_cast<intptr_t>(capture.release());
+
+    auto holder = new std::shared_ptr<tgcalls::VideoCaptureInterface>(std::move(capture));
+    registerVideoCapturePlatformContext(holder->get(), platformContext, std::move(localVideoSink));
+    return reinterpret_cast<jlong>(holder);
 }
 
 extern "C"
@@ -992,7 +1393,8 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_activateV
     } else if (instance->groupNativeInstance) {
         instance->groupNativeInstance->setVideoSource(nullptr);
     }
-    auto capturer = reinterpret_cast<VideoCaptureInterface *>(videoCapturer);
+    auto* captureHolder = reinterpret_cast<std::shared_ptr<tgcalls::VideoCaptureInterface>*>(videoCapturer);
+    auto capturer = *captureHolder;
     capturer->setState(VideoState::Active);
 }
 
@@ -1001,6 +1403,12 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_clearVide
     InstanceHolder *instance = getInstanceHolder(env, obj);
     if (instance->nativeInstance) {
         instance->nativeInstance->setVideoCapture(nullptr);
+        if (instance->_screenVideoCapture != nullptr) {
+            instance->_screenVideoCapture = nullptr;
+        }
+        if (instance->_videoCapture != nullptr) {
+            instance->_videoCapture = nullptr;
+        }
     } else if (instance->groupNativeInstance) {
         instance->groupNativeInstance->setVideoSource(nullptr);
     }
@@ -1008,19 +1416,26 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_clearVide
 
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_destroyVideoCapturer(JNIEnv *env, jclass clazz, jlong videoCapturer) {
-    auto capturer = reinterpret_cast<VideoCaptureInterface *>(videoCapturer);
-    delete capturer;
+    DEBUG_D("destroyVideoCapturer");
+    if (videoCapturer == 0) {
+        return;
+    }
+    auto* holder = reinterpret_cast<std::shared_ptr<tgcalls::VideoCaptureInterface>*>(videoCapturer);
+    unregisterVideoCapturePlatformContext(holder->get());
+    delete holder;
 }
 
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_switchCameraCapturer(JNIEnv *env, jclass clazz, jlong videoCapturer, jboolean front) {
-    auto capturer = reinterpret_cast<VideoCaptureInterface *>(videoCapturer);
+    auto* captureHolder = reinterpret_cast<std::shared_ptr<tgcalls::VideoCaptureInterface>*>(videoCapturer);
+    auto capturer = *captureHolder;
     capturer->switchToDevice(front ? "front" : "back", false);
 }
 
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setVideoStateCapturer(JNIEnv *env, jclass clazz, jlong videoCapturer, jint videoState) {
-    auto capturer = reinterpret_cast<VideoCaptureInterface *>(videoCapturer);
+    auto* captureHolder = reinterpret_cast<std::shared_ptr<tgcalls::VideoCaptureInterface>*>(videoCapturer);
+    auto capturer = *captureHolder;
     capturer->setState(static_cast<VideoState>(videoState));
 }
 
@@ -1058,18 +1473,24 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setupOutg
     std::shared_ptr<tgcalls::VideoCaptureInterface> capturer;
     if (type == 0 || type == 1) {
         if (instance->_videoCapture == nullptr) {
-            instance->_videoCapture = tgcalls::VideoCaptureInterface::Create(StaticThreads::getThreads(), type == 1 ? "front" : "back", false, std::make_shared<AndroidContext>(env, nullptr, false));
+            instance->_videoCapture = tgcalls::VideoCaptureInterface::Create(StaticThreads::getThreads(), type == 1 ? "front" : "back", false, std::make_shared<AndroidContext>(env, nullptr, nullptr, false));
         }
         capturer = instance->_videoCapture;
         instance->useScreencast = false;
     } else {
         if (instance->_screenVideoCapture == nullptr) {
-            instance->_screenVideoCapture = tgcalls::VideoCaptureInterface::Create(StaticThreads::getThreads(), "screen", true, std::make_shared<AndroidContext>(env, nullptr, true));
+            instance->_screenVideoCapture = tgcalls::VideoCaptureInterface::Create(StaticThreads::getThreads(), "screen", true, std::make_shared<AndroidContext>(env, nullptr, nullptr, true));
         }
         capturer = instance->_screenVideoCapture;
         instance->useScreencast = true;
     }
-    capturer->setOutput(webrtc::JavaToNativeVideoSink(env, localSink));
+    std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> localVideoSink = webrtc::JavaToNativeVideoSink(env, localSink);
+    capturer->setOutput(localVideoSink);
+    if (instance->useScreencast) {
+        instance->_screenVideoCaptureSink = std::move(localVideoSink);
+    } else {
+        instance->_videoCaptureSink = std::move(localVideoSink);
+    }
     capturer->setState(VideoState::Active);
     if (instance->nativeInstance) {
         instance->nativeInstance->setVideoCapture(capturer);
@@ -1083,9 +1504,12 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setupOutg
     if (videoCapturer == 0) {
         return;
     }
+    auto* captureHolder = reinterpret_cast<std::shared_ptr<tgcalls::VideoCaptureInterface>*>(videoCapturer);
+    auto sharedCapture = *captureHolder;
+
     InstanceHolder *instance = getInstanceHolder(env, obj);
     if (instance->_videoCapture == nullptr) {
-        instance->_videoCapture = std::shared_ptr<VideoCaptureInterface>(reinterpret_cast<VideoCaptureInterface *>(videoCapturer));
+        instance->_videoCapture = sharedCapture;
     }
     instance->_videoCapture->setState(VideoState::Active);
     if (instance->nativeInstance) {
@@ -1099,7 +1523,7 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setupOutg
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_onSignalingDataReceive(JNIEnv *env, jobject obj, jbyteArray value) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
-    if (instance->nativeInstance == nullptr) {
+    if (instance == nullptr || instance->nativeInstance == nullptr) {
         return;
     }
 
@@ -1111,14 +1535,92 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_onSignali
     env->ReleaseByteArrayElements(value, (jbyte *) valueBytes, JNI_ABORT);
 }
 
+}
 extern "C"
-JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_onRequestTimeComplete(JNIEnv *env, jobject obj, jlong taskPtr, jlong currentTime) {
+JNIEXPORT void JNICALL
+Java_org_telegram_messenger_voip_NativeInstance_setConferenceCallId(JNIEnv *env, jobject obj,
+                                                                    jlong call_id) {
     InstanceHolder *instance = getInstanceHolder(env, obj);
     if (instance->groupNativeInstance == nullptr) {
+        DEBUG_D("setConferenceCallId failed, instance doesn't contain groupNativeInstance");
         return;
     }
-    auto task = reinterpret_cast<RequestCurrentTimeTaskJava *>(taskPtr);
-    task->_callback(currentTime);
+    DEBUG_D("setConferenceCallId %d", call_id);
+    *instance->conferenceCallId = (long) call_id;
 }
 
+extern "C"
+JNIEXPORT jobjectArray JNICALL
+Java_org_telegram_messenger_voip_NativeInstance_getAllVersions(JNIEnv* env, jclass clazz) {
+    std::vector<std::string> v = tgcalls::Meta::Versions();
+    jclass stringClass = env->FindClass("java/lang/String");
+    if (!stringClass) {
+        return nullptr;
+    }
+    jobjectArray result = env->NewObjectArray(v.size(), stringClass, nullptr);
+    if (!result) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < v.size(); ++i) {
+        jstring str = env->NewStringUTF(v[i].c_str());
+        env->SetObjectArrayElement(result, i, str);
+        env->DeleteLocalRef(str);
+    }
+    return result;
+}
+extern "C"
+JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setIncomingAudioCaptureNative(JNIEnv *env, jclass clazz, jboolean enabled) {
+    incomingAudioCapture.enabled = enabled;
+    std::lock_guard<std::mutex> lock(incomingAudioCapture.mutex);
+    incomingAudioCapture.buffers.clear();
+}
+
+/** The own microphone's PCM16 block (as recorded, before the call's audio processing), kept under ssrc 0. */
+extern "C"
+JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_pushOwnAudio(JNIEnv *env, jclass clazz, jbyteArray data, jint sampleRate, jint channels) {
+    if (!incomingAudioCapture.enabled.load(std::memory_order_relaxed) || data == nullptr || sampleRate <= 0 || channels <= 0) {
+        return;
+    }
+    const jsize length = env->GetArrayLength(data);
+    jbyte *bytes = env->GetByteArrayElements(data, nullptr);
+    if (bytes == nullptr) {
+        return;
+    }
+    AudioFrame frame;
+    frame.audio_samples = (const int16_t *) bytes;
+    frame.num_samples = (size_t) length / 2 / channels;
+    frame.bytes_per_sample = 2;
+    frame.num_channels = (size_t) channels;
+    frame.samples_per_sec = (uint32_t) sampleRate;
+    frame.elapsed_time_ms = 0;
+    frame.ntp_time_ms = 0;
+    onIncomingAudioFrame(0, frame);
+    env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
+}
+
+/** The incoming audio captured since the last call: [ssrc int32, samples int32, PCM16 × samples] per participant
+ *  (little-endian), null when there is none. */
+extern "C"
+JNIEXPORT jbyteArray JNICALL Java_org_telegram_messenger_voip_NativeInstance_readIncomingAudio(JNIEnv *env, jclass clazz) {
+    std::vector<uint8_t> packed;
+    {
+        std::lock_guard<std::mutex> lock(incomingAudioCapture.mutex);
+        for (auto &it : incomingAudioCapture.buffers) {
+            if (it.second.empty()) {
+                continue;
+            }
+            const uint32_t header[2] = { it.first, (uint32_t) it.second.size() };
+            const size_t at = packed.size();
+            packed.resize(at + sizeof(header) + it.second.size() * 2);
+            memcpy(packed.data() + at, header, sizeof(header));
+            memcpy(packed.data() + at + sizeof(header), it.second.data(), it.second.size() * 2);
+            it.second.clear();
+        }
+    }
+    if (packed.empty()) {
+        return nullptr;
+    }
+    jbyteArray result = env->NewByteArray((jsize) packed.size());
+    env->SetByteArrayRegion(result, 0, (jsize) packed.size(), (const jbyte *) packed.data());
+    return result;
 }

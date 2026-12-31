@@ -1,126 +1,90 @@
-# AyuGram for Android
+<p align="center">
+  <img src="TMessagesProj/src/main/res-appicons/mipmap-xxxhdpi/ic_launcher.webp" width="96" alt="AyuGram">
+</p>
 
-![AyuGram Logo](.github/AyuGram.png)
+<h1 align="center">AyuGram</h1>
 
-## What's this fork even about?
+<p align="center">
+  A third-party Telegram client for Android, built on
+  <a href="https://github.com/exteraSquad/exteraGram">exteraGram</a>.
+</p>
 
-**Is it just exteraGram+Telegraher?**
+<p align="center">
+  <a href="https://t.me/AyuGram"><img src="https://img.shields.io/badge/Channel-Telegram-blue.svg" alt="Channel"></a>
+  <a href="https://t.me/ayugramchat"><img src="https://img.shields.io/badge/Chat-Telegram-blue.svg" alt="Chat"></a>
+  <a href="https://t.me/ayugramreleases"><img src="https://img.shields.io/badge/Download-Telegram-blue.svg" alt="Download"></a>
+  <a href="https://crowdin.com/project/ayugram"><img src="https://img.shields.io/badge/Translate-Crowdin-green.svg" alt="Crowdin"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-orange.svg" alt="License"></a>
+</p>
 
-**AyuGram4A** is a fork of [exteraGram](https://github.com/exteraSquad/exteraGram) with
-some patches from [Telegraher](https://github.com/nikitasius/Telegraher).
+## What it adds
 
-But it's not just exteraGram with Telegraher's commits, **it's a fully reworked version**.
-
-The main difference between AyuGram and Telegraher is that AyuGram **saves** your messages history,
-while Telegraher just **caches** them.
-It means that you can clean your cache and still have all saved messages.
-
-Also, AyuGram has **full ghost mode**.
-It allows you to hide your online status from other users, even if you send them
-a message.
-
-*And, well, it's not an Iranian Telegram fork with floating TV or something.*
-
-## Features list
-
-### Telegraher's patches:
-
-- Built with official keys
-- Screenshots in secret chats
-- No emulator detection
-- No ads
-
-### Reworked Telegraher's patches:
-
-- Save chats where you were banned/kicked
-- Expire button for TTL photos/videos
-- ...something else probably
-
-### Our features:
-
-- Full ghost mode (flexible)
-- Messages history (flexible)
-- Message filters (e.g. hide ads)
-- Customizable edited/deleted marks
+- Ghost Mode
+- Saves deleted messages & keeps messages' history
+- Saves message read date
+- Saves last seen online
+- Message filters
 - Local Telegram Premium
-- Sync read states and message history with AyuSync
-- Up to stream Telegram version (*snidely*)
+- Disables ads
 
-Note that we use **Crashlytics**.
-If you don't want to send crash reports, you can disable it in **exteraGram Preferences**.
+Releases are published in [@ayugramreleases](https://t.me/ayugramreleases).
 
-**AyuGram4A** does **NOT** include proprietary **exteraGram** features.
+## Editions
 
-## Preview
+| Flavor | What is inside                                              | ABIs                                  |
+|--------|-------------------------------------------------------------|---------------------------------------|
+| `full` | Everything, including the Python runtime and plugins        | `armeabi-v7a`, `arm64-v8a`            |
+| `lite` | The same client without Python, plugins and method hooking  | `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64` |
 
-💖 **Made with extera's Monet theme.**
+The second flavor dimension picks the ABI: `armv7`, `arm64`, `x86`, `x64`, or `afat` for a universal
+ARM build. `beta` is a universal ARM build with beta naming.
 
-<img src='.github/demos/demo1.png' width='210'> <img src='.github/demos/demo2.png' width='210'>
+## Building
 
-<img src='.github/demos/demo3.png' width='210'> <img src='.github/demos/demo4.png' width='210'>
+### Requirements
 
-<img src='.github/demos/demo5.png' width='210'> <img src='.github/demos/demo6.png' width='210'>
+- Android Studio with support for Android Gradle Plugin 9.5, or just JDK 17 and the command line
+- Android SDK 37 and NDK 29.0.14206865
+- Python 3.11 for the `full` flavor, on `PATH` as `python3.11` or set as `python.build` in
+  `local.properties`
 
-## Downloads?
+### Steps
 
-Follow our **[Telegram channel](https://t.me/ayugram1338)** and join our [chat](https://t.me/ayugramchat)!
-
-Preview versions can be downloaded
-from the **[dedicated topic](https://t.me/ayugramchat/1238)**.
-
-## Want to throw some money?
-
-Developing AyuGram is not such a simple task.
-**We'd be grateful for any donation <3**
-
-All available methods can be found **[here](https://ayusync.cloud/ui/donate)**.
-
-## AyuSync? What is it?
-
-**AyuSync** is our synchronization service.
-You can either use official server or host your own.
-It can sync read states and message history.
-
-Server backend can be found **[here](https://github.com/AyuGram/AyuSyncBackend)**.
-
-## Want to contribute?
-
-I'd be grateful for any contribution, since I don't really like Java. :)
-
-**Work on any feature you want.**
-
-## Want to fork?
-
-Well, just fork it.
-
-**But please, don't forget to mention us in your README.**
-
-## How to build
-
-1. Clone source code using `git clone https://github.com/AyuGram/AyuGram4A.git`
-2. Open the project in Android Studio. It should be opened, **not imported**
-3. Implement the `AyuMessageUtils` & `AyuHistoryHook` classes. It's not that hard, but if you're
-   making your **very** own fork, then you should take some time to write this part of code. Or you can search for a reversed version :)
-4. Replace `google-services.json` (we don't want to see crash reports from your app...)
-5. Generate application certificate and fill API_KEYS:
+1. Clone the repository with its submodules:
+   ```bash
+   git clone --recursive --shallow-submodules https://github.com/AyuGram/AyuGram4A.git
    ```
-   APP_ID = 6
-   APP_HASH = "eb06d4abfb49dc3eeb1aeb98ae0f581e"
-   MAPS_V2_API = abcdef12345678
-   
-   SIGNING_KEY_PASSWORD = password
-   SIGNING_KEY_ALIAS = alias
-   SIGNING_KEY_STORE_PASSWORD = password
+   If you cloned without `--recursive`:
+   ```bash
+   git submodule update --init --recursive --depth=1
    ```
-6. You are ready to compile `AyuGram`
+2. Create a file named `API_KEYS` in the repository root:
+   ```
+   APP_ID = 4
+   APP_HASH = "014b35b6184100b085b0d0572f9b5103"
+   MAPS_V2_API = your-google-maps-key
 
-- **AyuGram** can be built with **Android Studio** or from the command line with **Gradle**:
+   SIGNING_KEY_PASSWORD = key-password
+   SIGNING_KEY_ALIAS = key-alias
+   SIGNING_KEY_STORE_PASSWORD = keystore-password
+   ```
+   Get Maps key in the [Google Cloud console](https://console.cloud.google.com/google/maps-apis/credentials).
+3. [Generate a signing key](https://developer.android.com/studio/publish/app-signing#generate-key)
+   and save the keystore as `TMessagesProj/config/exteraGram.jks`. Debug builds are signed with it
+   too.
+4. Build:
+   ```bash
+   ./gradlew :TMessagesProj:assembleFullArm64Debug
+   ```
+   The APK appears in `TMessagesProj/build/outputs/apk/`. Other variants follow the same pattern:
+   `assembleLiteArm64Release`, `assembleFullAfatRelease`, `assembleFullBetaDebug`.
 
-```
-./gradlew assembleAfatRelease
-```
+A `full` build compiles the plugins SDK from `plugins-pysdk/`.
 
-## AyuGram Localization
+The plugin analyzer is a separate closed-source component. It is neither part of this repository nor
+bundled in the APK: the app offers to download it from the update channel and works without it.
+
+## Translations
 
 [![Crowdin](https://badges.crowdin.net/ayugram/localized.svg)](https://crowdin.com/project/ayugram)
 [![Crowdin](https://badges.crowdin.net/exteralocales/localized.svg)](https://crowdin.com/project/exteralocales)
@@ -130,10 +94,13 @@ We have our own **[Crowdin](https://crowdin.com/project/ayugram)**.
 But since **AyuGram** is based on **exteraGram**, also join their project
 at **[Crowdin](https://crowdin.com/project/exteralocales)**!
 
-## Credits
+## Thanks
 
 - **[exteraGram](https://github.com/exteraSquad/exteraGram)**
-- [Telegraher](https://github.com/nikitasius/Telegraher)
-- [Cherrygram](https://github.com/arsLan4k1390/Cherrygram)
-- [Nagram](https://github.com/NextAlone/Nagram)
-- [Telegram FOSS](https://github.com/Telegram-FOSS-Team/Telegram-FOSS)
+- [Telegraher](https://github.com/nikitasius/Telegraher) for the idea
+- [Mercurygram](https://github.com/Mercurygram/Mercurygram) for keep alive service fixes
+
+## License
+
+[GNU General Public License v3.0 or later](LICENSE), with [additional terms](ADDITIONAL_TERMS.md)
+about attribution and the use of the AyuGram and exteraGram names and logos.

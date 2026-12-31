@@ -446,10 +446,15 @@ public class LinearLayoutManager extends RecyclerView.LayoutManager implements
     @Deprecated
     protected int getExtraLayoutSpace(RecyclerView.State state) {
         if (state.hasTargetScrollPosition()) {
-            return mOrientationHelper.getTotalSpace();
+            return addExtraLayoutSpace + mOrientationHelper.getTotalSpace();
         } else {
-            return 0;
+            return addExtraLayoutSpace;
         }
+    }
+
+    private int addExtraLayoutSpace;
+    public void setExtraLayoutSpace(int padding) {
+        this.addExtraLayoutSpace = padding;
     }
 
     /**
@@ -2613,5 +2618,15 @@ public class LinearLayoutManager extends RecyclerView.LayoutManager implements
 
     public void setNeedFixEndGap(boolean needFixEndGap) {
         this.needFixEndGap = needFixEndGap;
+    }
+
+    // same as scrollToPositionWithOffset, but without requestLayout: to be called from inside onLayoutChildren
+    public void setPendingScrollPositionNoLayout(int position, int offset, boolean bottom) {
+        mPendingScrollPosition = position;
+        mPendingScrollPositionOffset = offset;
+        mPendingScrollPositionBottom = bottom;
+        if (mPendingSavedState != null) {
+            mPendingSavedState.invalidateAnchor();
+        }
     }
 }

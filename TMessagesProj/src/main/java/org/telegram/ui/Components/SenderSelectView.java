@@ -9,15 +9,13 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.Drawable;
 import android.view.View;
-import android.view.accessibility.AccessibilityNodeInfo;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.dynamicanimation.animation.FloatPropertyCompat;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
 
-import com.google.android.exoplayer2.util.Log;
+import com.exteragram.messenger.ExteraConfig;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ImageReceiver;
@@ -25,12 +23,10 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 
-import com.exteragram.messenger.ExteraConfig;
-
-public class SenderSelectView extends View {
+public class SenderSelectView extends View implements Theme.Colorable {
     private final static float SPRING_MULTIPLIER = 100f;
     private final static FloatPropertyCompat<SenderSelectView> MENU_PROGRESS = new SimpleFloatPropertyCompat<SenderSelectView>("menuProgress", obj -> obj.menuProgress, (obj, value) -> {
         obj.menuProgress = value;
@@ -51,7 +47,7 @@ public class SenderSelectView extends View {
 
     public SenderSelectView(Context context) {
         super(context);
-        avatarImage.setRoundRadius(ExteraConfig.getAvatarCorners(32));
+        avatarImage.setRoundRadius(ExteraConfig.getAvatarCorners(36));
         menuPaint.setStrokeWidth(AndroidUtilities.dp(2));
         menuPaint.setStrokeCap(Paint.Cap.ROUND);
         menuPaint.setStyle(Paint.Style.STROKE);
@@ -59,10 +55,24 @@ public class SenderSelectView extends View {
         setContentDescription(LocaleController.formatString("AccDescrSendAsPeer", R.string.AccDescrSendAsPeer, ""));
     }
 
-    private void updateColors() {
+    private int lastSelectorColor;
+
+    @Override
+    public void updateColors() {
         backgroundPaint.setColor(Theme.getColor(Theme.key_chat_messagePanelVoiceBackground));
         menuPaint.setColor(Theme.getColor(Theme.key_chat_messagePanelVoicePressed));
-        selectorDrawable = Theme.createSimpleSelectorRoundRectDrawable(ExteraConfig.getAvatarCorners(32), Color.TRANSPARENT, Theme.getColor(Theme.key_windowBackgroundWhite));
+        if (selectorDrawable != null) {
+            // theme update: recolor in place (keeps the pressed state), only when the color changed
+            final int selectorColor = Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhite), 0.2f);
+            if (selectorColor != lastSelectorColor) {
+                lastSelectorColor = selectorColor;
+                Theme.setSelectorDrawableColor(selectorDrawable, selectorColor, true);
+            }
+            invalidate();
+            return;
+        }
+        lastSelectorColor = Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhite), 0.2f);
+        selectorDrawable = Theme.createSimpleSelectorRoundRectDrawable(ExteraConfig.getAvatarCorners(36), Color.TRANSPARENT, lastSelectorColor);
         selectorDrawable.setCallback(this);
     }
 
@@ -109,7 +119,7 @@ public class SenderSelectView extends View {
 
         canvas.save();
         menuPaint.setAlpha(alpha);
-        float padding = AndroidUtilities.dp(9) + menuPaint.getStrokeWidth();
+        float padding = AndroidUtilities.dp(10) + menuPaint.getStrokeWidth();
         canvas.drawLine(padding, padding, getWidth() - padding, getHeight() - padding, menuPaint);
         canvas.drawLine(padding, getHeight() - padding, getWidth() - padding, padding, menuPaint);
         canvas.restore();
@@ -126,12 +136,12 @@ public class SenderSelectView extends View {
      */
     public void setAvatar(TLObject obj) {
         String objName = "";
-        if (obj instanceof TLRPC.User) {
-            objName = UserObject.getFirstName((TLRPC.User) obj);
-        } else if (obj instanceof TLRPC.Chat) {
-            objName = ((TLRPC.Chat) obj).title;
-        } else if (obj instanceof TLRPC.ChatInvite) {
-            objName = ((TLRPC.ChatInvite) obj).title;
+        if (obj instanceof TLGen_User) {
+            objName = UserObject.getFirstName((TLGen_User) obj);
+        } else if (obj instanceof TLGen_Chat) {
+            objName = ((TLGen_Chat) obj).title;
+        } else if (obj instanceof TLGen_ChatInvite) {
+            objName = ((TLGen_ChatInvite) obj).title;
         }
         setContentDescription(LocaleController.formatString("AccDescrSendAsPeer", R.string.AccDescrSendAsPeer, objName));
         avatarDrawable.setInfo(obj);

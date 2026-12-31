@@ -8,6 +8,9 @@
 
 package org.telegram.ui;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.LocaleController.getString;
+
 import android.app.Activity;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -16,7 +19,6 @@ import android.content.SharedPreferences;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
-import android.os.Build;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.LongSparseArray;
@@ -26,8 +28,12 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.Keep;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+
+import com.exteragram.messenger.notifications.AccountNotifications;
+import com.exteragram.messenger.notifications.AccountNotificationsActivity;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
@@ -35,6 +41,7 @@ import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
@@ -45,10 +52,13 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.NotificationsCheckCell;
@@ -60,8 +70,12 @@ import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Map;
 
 public class NotificationsSettingsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
@@ -71,6 +85,8 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         public boolean hasCustom;
         public int notify;
         public long did;
+        public boolean story;
+        public boolean auto;
     }
 
     private RecyclerListView listView;
@@ -81,25 +97,41 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     private ArrayList<NotificationException> exceptionUsers = null;
     private ArrayList<NotificationException> exceptionChats = null;
     private ArrayList<NotificationException> exceptionChannels = null;
+    private ArrayList<NotificationException> exceptionStories = null;
+    private ArrayList<NotificationException> exceptionAutoStories = null;
 
     private int accountsSectionRow;
+    @Keep
     private int accountsAllRow;
+    private int accountsListRow;
     private int accountsInfoRow;
 
     private int notificationsServiceRow;
     private int notificationsServiceConnectionRow;
 
     private int notificationsSectionRow;
+    @Keep
     private int privateRow;
+    @Keep
     private int groupRow;
+    @Keep
     private int channelsRow;
+    @Keep
+    private int storiesRow;
+    @Keep
+    private int reactionsRow;
     private int notificationsSection2Row;
 
     private int inappSectionRow;
+    @Keep
     private int inappSoundRow;
+    @Keep
     private int inappVibrateRow;
+    @Keep
     private int inappPreviewRow;
+    @Keep
     private int inchatSoundRow;
+    @Keep
     private int inappPriorityRow;
     private int callsSection2Row;
     private int callsSectionRow;
@@ -107,19 +139,25 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     private int callsRingtoneRow;
     private int eventsSection2Row;
     private int eventsSectionRow;
+    @Keep
     private int contactJoinedRow;
+    @Keep
     private int pinnedMessageRow;
     private int otherSection2Row;
     private int otherSectionRow;
     private int badgeNumberSection;
+    @Keep
     private int badgeNumberShowRow;
+    @Keep
     private int badgeNumberMutedRow;
+    @Keep
     private int badgeNumberMessagesRow;
     private int badgeNumberSection2Row;
     private int androidAutoAlertRow;
     private int repeatRow;
     private int resetSection2Row;
     private int resetSectionRow;
+    @Keep
     private int resetNotificationsRow;
     private int resetNotificationsSectionRow;
     private int rowCount = 0;
@@ -131,15 +169,17 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     @Override
     public boolean onFragmentCreate() {
         MessagesController.getInstance(currentAccount).loadSignUpNotificationsSettings();
-        loadExceptions();
+        loadExceptions(null);
 
         if (UserConfig.getActivatedAccountsCount() > 1) {
             accountsSectionRow = rowCount++;
             accountsAllRow = rowCount++;
+            accountsListRow = rowCount++;
             accountsInfoRow = rowCount++;
         } else {
             accountsSectionRow = -1;
             accountsAllRow = -1;
+            accountsListRow = -1;
             accountsInfoRow = -1;
         }
 
@@ -147,6 +187,8 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         privateRow = rowCount++;
         groupRow = rowCount++;
         channelsRow = rowCount++;
+        storiesRow = rowCount++;
+        reactionsRow = rowCount++;
         notificationsSection2Row = rowCount++;
 
         callsSectionRow = rowCount++;
@@ -183,24 +225,30 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         resetNotificationsRow = rowCount++;
         resetNotificationsSectionRow = rowCount++;
 
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.notificationsSettingsUpdated);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.notificationsSettingsUpdated);
+
+        getMessagesController().reloadReactionsNotifySettings();
 
         return super.onFragmentCreate();
     }
 
-    private void loadExceptions() {
+    public void loadExceptions(Runnable onDone) {
+        MediaDataController.getInstance(currentAccount).loadHints(true);
+        final ArrayList<TLGen_TopPeer> topPeers = new ArrayList<>(MediaDataController.getInstance(currentAccount).hints);
         MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
             ArrayList<NotificationException> usersResult = new ArrayList<>();
             ArrayList<NotificationException> chatsResult = new ArrayList<>();
             ArrayList<NotificationException> channelsResult = new ArrayList<>();
+            ArrayList<NotificationException> storiesResult = new ArrayList<>();
+            ArrayList<NotificationException> storiesAutoResult = new ArrayList<>();
             LongSparseArray<NotificationException> waitingForLoadExceptions = new LongSparseArray<>();
 
             ArrayList<Long> usersToLoad = new ArrayList<>();
             ArrayList<Long> chatsToLoad = new ArrayList<>();
             ArrayList<Integer> encryptedChatsToLoad = new ArrayList<>();
 
-            ArrayList<TLRPC.User> users = new ArrayList<>();
-            ArrayList<TLRPC.Chat> chats = new ArrayList<>();
+            ArrayList<TLGen_User> users = new ArrayList<>();
+            ArrayList<TLGen_Chat> chats = new ArrayList<>();
             ArrayList<TLRPC.EncryptedChat> encryptedChats = new ArrayList<>();
             long selfId = UserConfig.getInstance(currentAccount).clientUserId;
 
@@ -235,7 +283,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                                 encryptedChatsToLoad.add(encryptedChatId);
                                 waitingForLoadExceptions.put(did, exception);
                             } else {
-                                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(encryptedChat.user_id);
+                                TLGen_User user = MessagesController.getInstance(currentAccount).getUser(encryptedChat.user_id);
                                 if (user == null) {
                                     usersToLoad.add(encryptedChat.user_id);
                                     waitingForLoadExceptions.put(encryptedChat.user_id, exception);
@@ -245,7 +293,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                             }
                             usersResult.add(exception);
                         } else if (DialogObject.isUserDialog(did)) {
-                            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(did);
+                            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(did);
                             if (user == null) {
                                 usersToLoad.add(did);
                                 waitingForLoadExceptions.put(did, exception);
@@ -254,7 +302,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                             }
                             usersResult.add(exception);
                         } else {
-                            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-did);
+                            TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-did);
                             if (chat == null) {
                                 chatsToLoad.add(-did);
                                 waitingForLoadExceptions.put(did, exception);
@@ -271,13 +319,65 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     }
                 }
             }
+            final HashSet<Long> customStories = new HashSet<>();
+            for (Map.Entry<String, ?> entry : values.entrySet()) {
+                String key = entry.getKey();
+                if (key.startsWith("stories_")) {
+                    key = key.substring(8);
+                    try {
+                        long did = Utilities.parseLong(key);
+                        if (did != 0 && did != selfId) {
+                            NotificationsSettingsActivity.NotificationException exception = new NotificationsSettingsActivity.NotificationException();
+                            exception.did = did;
+                            exception.notify = ((Boolean) entry.getValue()) ? 0 : Integer.MAX_VALUE;
+                            exception.story = true;
+                            if (DialogObject.isUserDialog(did)) {
+                                TLGen_User user = getMessagesController().getUser(did);
+                                if (user == null) {
+                                    usersToLoad.add(did);
+                                    waitingForLoadExceptions.put(did, exception);
+                                } else if (user.deleted) {
+                                    continue;
+                                }
+                                storiesResult.add(exception);
+                                customStories.add(did);
+                            }
+                        }
+                    } catch (Exception ignore) {}
+                }
+            }
+            if (topPeers != null) {
+                Collections.sort(topPeers, Comparator.comparingDouble(a -> a.rating));
+                for (int i = Math.max(0, topPeers.size() - 5); i < topPeers.size(); ++i) {
+                    TLGen_TopPeer topPeer = topPeers.get(i);
+                    final long did = DialogObject.getPeerDialogId(topPeer.peer);
+                    if (!customStories.contains(did)) {
+                        NotificationsSettingsActivity.NotificationException exception = new NotificationsSettingsActivity.NotificationException();
+                        exception.did = did;
+                        exception.notify = 0;
+                        exception.auto = true;
+                        exception.story = true;
+                        if (DialogObject.isUserDialog(did)) {
+                            TLGen_User user = getMessagesController().getUser(did);
+                            if (user == null) {
+                                usersToLoad.add(did);
+                                waitingForLoadExceptions.put(did, exception);
+                            } else if (user.deleted) {
+                                continue;
+                            }
+                            storiesAutoResult.add(0, exception);
+                            customStories.add(did);
+                        }
+                    }
+                }
+            }
             if (waitingForLoadExceptions.size() != 0) {
                 try {
                     if (!encryptedChatsToLoad.isEmpty()) {
                         MessagesStorage.getInstance(currentAccount).getEncryptedChatsInternal(TextUtils.join(",", encryptedChatsToLoad), encryptedChats, usersToLoad);
                     }
                     if (!usersToLoad.isEmpty()) {
-                        MessagesStorage.getInstance(currentAccount).getUsersInternal(TextUtils.join(",", usersToLoad), users);
+                        MessagesStorage.getInstance(currentAccount).getUsersInternal(usersToLoad, users);
                     }
                     if (!chatsToLoad.isEmpty()) {
                         MessagesStorage.getInstance(currentAccount).getChatsInternal(TextUtils.join(",", chatsToLoad), chats);
@@ -286,7 +386,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     FileLog.e(e);
                 }
                 for (int a = 0, size = chats.size(); a < size; a++) {
-                    TLRPC.Chat chat = chats.get(a);
+                    TLGen_Chat chat = chats.get(a);
                     if (chat.left || chat.kicked || chat.migrated_to != null) {
                         continue;
                     }
@@ -302,7 +402,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     }
                 }
                 for (int a = 0, size = users.size(); a < size; a++) {
-                    TLRPC.User user = users.get(a);
+                    TLGen_User user = users.get(a);
                     if (user.deleted) {
                         continue;
                     }
@@ -329,11 +429,41 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 exceptionUsers = usersResult;
                 exceptionChats = chatsResult;
                 exceptionChannels = channelsResult;
-                adapter.notifyItemChanged(privateRow);
-                adapter.notifyItemChanged(groupRow);
-                adapter.notifyItemChanged(channelsRow);
+                exceptionStories = storiesResult;
+                exceptionAutoStories = storiesAutoResult;
+                if (adapter != null) {
+                    adapter.notifyItemChanged(privateRow);
+                    adapter.notifyItemChanged(groupRow);
+                    adapter.notifyItemChanged(channelsRow);
+                    adapter.notifyItemChanged(storiesRow);
+                }
+
+                if (onDone != null) {
+                    onDone.run();
+                }
             });
         });
+
+        // stories exceptions
+        // adapter.notifyItemChanged(storiesRow);
+    }
+
+    public NotificationsCustomSettingsActivity makeNotificationsCustomSettingsActivity(int type) {
+        ArrayList<NotificationException> exceptions;
+        ArrayList<NotificationException> autoExceptions = null;
+        if (type == NotificationsController.TYPE_PRIVATE) {
+            exceptions = exceptionUsers;
+        } else if (type == NotificationsController.TYPE_GROUP) {
+            exceptions = exceptionChats;
+        } else if (type == NotificationsController.TYPE_REACTIONS_MESSAGES) {
+            exceptions = null;
+        } else if (type == NotificationsController.TYPE_STORIES) {
+            exceptions = exceptionStories;
+            autoExceptions = exceptionAutoStories;
+        } else {
+            exceptions = exceptionChannels;
+        }
+        return new NotificationsCustomSettingsActivity(type, exceptions, autoExceptions);
     }
 
     @Override
@@ -343,11 +473,16 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
-        actionBar.setTitle(LocaleController.getString("NotificationsAndSounds", R.string.NotificationsAndSounds));
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        setHasOwnBackground(true);
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        simpleActionBar.setTitle(getString(R.string.NotificationsAndSounds));
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -355,13 +490,17 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 }
             }
         });
+        if (parentLayout != null && parentLayout.isRightLayout()) {
+            simpleActionBar.setBackButtonImage(R.drawable.ic_ab_close);
+        }
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
-        frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
         listView = new RecyclerListView(context);
+        listView.setSections();
         listView.setItemAnimator(null);
+        listView.setSectionsDrawBackground(true);
         listView.setLayoutAnimation(null);
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false) {
             @Override
@@ -377,32 +516,72 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
             if (getParentActivity() == null) {
                 return;
             }
-            if (position == privateRow || position == groupRow || position == channelsRow) {
+            if (position == privateRow || position == groupRow || position == channelsRow || position == storiesRow || position == reactionsRow) {
                 int type;
                 ArrayList<NotificationException> exceptions;
+                ArrayList<NotificationException> autoExceptions = null;
                 if (position == privateRow) {
                     type = NotificationsController.TYPE_PRIVATE;
                     exceptions = exceptionUsers;
+                    enabled = getNotificationsController().isGlobalNotificationsEnabled(type);
                 } else if (position == groupRow) {
                     type = NotificationsController.TYPE_GROUP;
                     exceptions = exceptionChats;
+                    enabled = getNotificationsController().isGlobalNotificationsEnabled(type);
+                } else if (position == storiesRow) {
+                    type = NotificationsController.TYPE_STORIES;
+                    exceptions = exceptionStories;
+                    autoExceptions = exceptionAutoStories;
+                    enabled = getNotificationsSettings().getBoolean("EnableAllStories", false);
+                } else if (position == reactionsRow) {
+                    type = NotificationsController.TYPE_REACTIONS_MESSAGES;
+                    exceptions = null;
+                    enabled = getNotificationsSettings().getBoolean("EnableReactionsMessages", true) || getNotificationsSettings().getBoolean("EnableReactionsStories", true);
                 } else {
                     type = NotificationsController.TYPE_CHANNEL;
                     exceptions = exceptionChannels;
+                    enabled = getNotificationsController().isGlobalNotificationsEnabled(type);
                 }
-                if (exceptions == null) {
+                if (exceptions == null && type != NotificationsController.TYPE_REACTIONS_MESSAGES) {
                     return;
                 }
 
                 NotificationsCheckCell checkCell = (NotificationsCheckCell) view;
-                enabled = getNotificationsController().isGlobalNotificationsEnabled(type);
-                if (LocaleController.isRTL && x <= AndroidUtilities.dp(76) || !LocaleController.isRTL && x >= view.getMeasuredWidth() - AndroidUtilities.dp(76)) {
-                    getNotificationsController().setGlobalNotificationsEnabled(type, !enabled ? 0 : Integer.MAX_VALUE);
-                    showExceptionsAlert(position);
-                    checkCell.setChecked(!enabled, 0);
-                    adapter.notifyItemChanged(position);
+                if (LocaleController.isRTL && x <= dp(76) || !LocaleController.isRTL && x >= view.getMeasuredWidth() - dp(76)) {
+                    final boolean enabledFinal = enabled;
+                    showExceptionsAlert(position, () -> {
+                        if (type == NotificationsController.TYPE_STORIES) {
+                            SharedPreferences.Editor edit = getNotificationsSettings().edit();
+                            if (enabledFinal) {
+                                edit.remove("EnableAllStories");
+                            } else {
+                                edit.putBoolean("EnableAllStories", true);
+                            }
+                            edit.apply();
+                            getNotificationsController().updateServerNotificationsSettings(type);
+                        } else if (
+                            type == NotificationsController.TYPE_REACTIONS_MESSAGES ||
+                            type == NotificationsController.TYPE_REACTIONS_STORIES
+                        ) {
+                            SharedPreferences.Editor edit = getNotificationsSettings().edit();
+                            if (enabledFinal) {
+                                edit.putBoolean("EnableReactionsMessages", false);
+                                edit.putBoolean("EnableReactionsStories", false);
+                            } else {
+                                edit.putBoolean("EnableReactionsMessages", true);
+                                edit.putBoolean("EnableReactionsStories", true);
+                            }
+                            edit.apply();
+                            getNotificationsController().updateServerNotificationsSettings(type);
+                            getNotificationsController().deleteNotificationChannelGlobal(type);
+                        } else {
+                            getNotificationsController().setGlobalNotificationsEnabled(type, !enabledFinal ? 0 : Integer.MAX_VALUE);
+                        }
+                        checkCell.setChecked(!enabledFinal, 0);
+                        adapter.notifyItemChanged(position);
+                    });
                 } else {
-                    presentFragment(new NotificationsCustomSettingsActivity(type, exceptions));
+                    presentFragment(new NotificationsCustomSettingsActivity(type, exceptions, autoExceptions));
                 }
             } else if (position == callsRingtoneRow) {
                 try {
@@ -434,14 +613,14 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 }
             } else if (position == resetNotificationsRow) {
                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                builder.setTitle(LocaleController.getString("ResetNotificationsAlertTitle", R.string.ResetNotificationsAlertTitle));
-                builder.setMessage(LocaleController.getString("ResetNotificationsAlert", R.string.ResetNotificationsAlert));
-                builder.setPositiveButton(LocaleController.getString("Reset", R.string.Reset), (dialogInterface, i) -> {
+                builder.setTitle(getString("ResetNotificationsAlertTitle", R.string.ResetNotificationsAlertTitle));
+                builder.setMessage(getString("ResetNotificationsAlert", R.string.ResetNotificationsAlert));
+                builder.setPositiveButton(getString("Reset", R.string.Reset), (dialogInterface, i) -> {
                     if (reseting) {
                         return;
                     }
                     reseting = true;
-                    TLRPC.TL_account_resetNotifySettings req = new TLRPC.TL_account_resetNotifySettings();
+                    TLMethod_account_resetNotifySettings req = new TLMethod_account_resetNotifySettings();
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                         getMessagesController().enableJoined = true;
                         reseting = false;
@@ -453,18 +632,18 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                         exceptionUsers.clear();
                         adapter.notifyDataSetChanged();
                         if (getParentActivity() != null) {
-                            Toast toast = Toast.makeText(getParentActivity(), LocaleController.getString("ResetNotificationsText", R.string.ResetNotificationsText), Toast.LENGTH_SHORT);
-                            toast.show();
+                            Toast toast = Toast.makeText(getParentActivity(), getString("ResetNotificationsText", R.string.ResetNotificationsText), Toast.LENGTH_SHORT);
+                            try { toast.show(); } catch (Exception ignored) {}
                         }
                         getMessagesStorage().updateMutedDialogsFiltersCounters();
                     }));
                 });
-                builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+                builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);
                 AlertDialog alertDialog = builder.create();
                 showDialog(alertDialog);
                 TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                 if (button != null) {
-                    button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                    ThemeBind.textColor(button, Theme.key_text_RedBold);
                 }
             } else if (position == inappSoundRow) {
                 SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
@@ -494,8 +673,8 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
             } else if (position == inappPriorityRow) {
                 SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                 SharedPreferences.Editor editor = preferences.edit();
-                enabled = preferences.getBoolean("EnableInAppPriority", false);
-                editor.putBoolean("EnableInAppPriority", !enabled);
+                enabled = preferences.getBoolean("EnableInAppPopup", true);
+                editor.putBoolean("EnableInAppPopup", !enabled);
                 editor.apply();
             } else if (position == contactJoinedRow) {
                 SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
@@ -504,12 +683,19 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 MessagesController.getInstance(currentAccount).enableJoined = !enabled;
                 editor.putBoolean("EnableContactJoined", !enabled);
                 editor.apply();
-                TLRPC.TL_account_setContactSignUpNotification req = new TLRPC.TL_account_setContactSignUpNotification();
+                TLMethod_account_setContactSignUpNotification req = new TLMethod_account_setContactSignUpNotification();
                 req.silent = enabled;
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
 
                 });
-            } else if (position == pinnedMessageRow) {
+            } /*else if (position == storiesRow) {
+                SharedPreferences preferences = getNotificationsSettings();
+                SharedPreferences.Editor editor = preferences.edit();
+                enabled = preferences.getBoolean("EnableAllStories", true);
+                editor.putBoolean("EnableAllStories", !enabled);
+                editor.commit();
+                getNotificationsController().updateServerNotificationsSettings(NotificationsController.TYPE_PRIVATE);
+            } */else if (position == pinnedMessageRow) {
                 SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                 SharedPreferences.Editor editor = preferences.edit();
                 enabled = preferences.getBoolean("PinnedMessages", true);
@@ -547,15 +733,15 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 editor.apply();
                 getNotificationsController().updateBadge();
             } else if (position == notificationsServiceConnectionRow) {
-                SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
-                enabled = preferences.getBoolean("pushConnection", getMessagesController().backgroundConnection);
+                SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
+                enabled = preferences.getBoolean("pushConnection", getMessagesController().config.backgroundConnection.get());
                 SharedPreferences.Editor editor = preferences.edit();
                 editor.putBoolean("pushConnection", !enabled);
                 editor.apply();
-                if (!enabled) {
-                    ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(true);
-                } else {
-                    ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(false);
+                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                    if (UserConfig.getInstance(a).isClientActivated()) {
+                        ConnectionsManager.getInstance(a).setPushConnectionEnabled(!enabled);
+                    }
                 }
             } else if (position == accountsAllRow) {
                 SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
@@ -564,20 +750,15 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 editor.putBoolean("AllAccounts", !enabled);
                 editor.apply();
                 SharedConfig.showNotificationsForAllAccounts = !enabled;
-                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                    if (SharedConfig.showNotificationsForAllAccounts) {
-                        NotificationsController.getInstance(a).showNotifications();
-                    } else {
-                        if (a == currentAccount) {
-                            NotificationsController.getInstance(a).showNotifications();
-                        } else {
-                            NotificationsController.getInstance(a).hideNotifications();
-                        }
-                    }
+                AccountNotifications.applyAll();
+                adapter.notifyItemChanged(accountsListRow);
+            } else if (position == accountsListRow) {
+                if (SharedConfig.showNotificationsForAllAccounts) {
+                    presentFragment(new AccountNotificationsActivity());
                 }
             } else if (position == notificationsServiceRow) {
-                SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
-                enabled = preferences.getBoolean("pushService", getMessagesController().keepAliveService);
+                SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
+                enabled = preferences.getBoolean("pushService", getMessagesController().config.keepAliveService.get());
                 SharedPreferences.Editor editor = preferences.edit();
                 editor.putBoolean("pushService", !enabled);
                 editor.apply();
@@ -596,9 +777,9 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 }));
             } else if (position == repeatRow) {
                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                builder.setTitle(LocaleController.getString("RepeatNotifications", R.string.RepeatNotifications));
+                builder.setTitle(getString("RepeatNotifications", R.string.RepeatNotifications));
                 builder.setItems(new CharSequence[]{
-                        LocaleController.getString("RepeatDisabled", R.string.RepeatDisabled),
+                        getString("RepeatDisabled", R.string.RepeatDisabled),
                         LocaleController.formatPluralString("Minutes", 5),
                         LocaleController.formatPluralString("Minutes", 10),
                         LocaleController.formatPluralString("Minutes", 30),
@@ -625,7 +806,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     updateRepeatNotifications = true;
                     adapter.notifyItemChanged(position);
                 });
-                builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+                builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);
                 showDialog(builder.create());
             }
             if (view instanceof TextCheckCell) {
@@ -637,7 +818,13 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     }
 
     @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        super.onActivityResultFragment(requestCode, resultCode, data);
         if (resultCode == Activity.RESULT_OK) {
             Uri ringtone = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
             String name = null;
@@ -646,13 +833,13 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 if (rng != null) {
                     if (requestCode == callsRingtoneRow) {
                         if (ringtone.equals(Settings.System.DEFAULT_RINGTONE_URI)) {
-                            name = LocaleController.getString("DefaultRingtone", R.string.DefaultRingtone);
+                            name = getString("DefaultRingtone", R.string.DefaultRingtone);
                         } else {
                             name = rng.getTitle(getParentActivity());
                         }
                     } else {
                         if (ringtone.equals(Settings.System.DEFAULT_NOTIFICATION_URI)) {
-                            name = LocaleController.getString("SoundDefault", R.string.SoundDefault);
+                            name = getString("SoundDefault", R.string.SoundDefault);
                         } else {
                             name = rng.getTitle(getParentActivity());
                         }
@@ -679,38 +866,52 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         }
     }
 
-    private void showExceptionsAlert(int position) {
+    private void showExceptionsAlert(int position, Runnable whenDone) {
         ArrayList<NotificationException> exceptions;
+        final ArrayList<NotificationException> autoExceptions;
         String alertText = null;
 
-        if (position == privateRow) {
+        if (position == storiesRow) {
+            exceptions = exceptionStories;
+            autoExceptions = exceptionAutoStories;
+            if (exceptions != null && !exceptions.isEmpty()) {
+                alertText = LocaleController.formatPluralString("ChatsException", exceptions.size());
+            }
+        } else if (position == privateRow) {
             exceptions = exceptionUsers;
+            autoExceptions = null;
             if (exceptions != null && !exceptions.isEmpty()) {
                 alertText = LocaleController.formatPluralString("ChatsException", exceptions.size());
             }
         } else if (position == groupRow) {
             exceptions = exceptionChats;
+            autoExceptions = null;
             if (exceptions != null && !exceptions.isEmpty()) {
                 alertText = LocaleController.formatPluralString("Groups", exceptions.size());
             }
+        } else if (position == reactionsRow) {
+            whenDone.run();
+            return;
         } else {
             exceptions = exceptionChannels;
+            autoExceptions = null;
             if (exceptions != null && !exceptions.isEmpty()) {
                 alertText = LocaleController.formatPluralString("Channels", exceptions.size());
             }
         }
         if (alertText == null) {
+            whenDone.run();
             return;
         }
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         if (exceptions.size() == 1) {
-            builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString("NotificationsExceptionsSingleAlert", R.string.NotificationsExceptionsSingleAlert, alertText)));
+            builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString(R.string.NotificationsExceptionsSingleAlert, alertText)));
         } else {
-            builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString("NotificationsExceptionsAlert", R.string.NotificationsExceptionsAlert, alertText)));
+            builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString(R.string.NotificationsExceptionsAlert, alertText)));
         }
-        builder.setTitle(LocaleController.getString("NotificationsExceptions", R.string.NotificationsExceptions));
-        builder.setNeutralButton(LocaleController.getString("ViewExceptions", R.string.ViewExceptions), (dialogInterface, i) -> presentFragment(new NotificationsCustomSettingsActivity(-1, exceptions)));
-        builder.setNegativeButton(LocaleController.getString("OK", R.string.OK), null);
+        builder.setTitle(getString("NotificationsExceptions", R.string.NotificationsExceptions));
+        builder.setNeutralButton(getString("ViewExceptions", R.string.ViewExceptions), (dialogInterface, i) -> presentFragment(new NotificationsCustomSettingsActivity(-1, exceptions, autoExceptions)));
+        builder.setNegativeButton(getString("OK", R.string.OK), (di, i) -> whenDone.run());
         showDialog(builder.create());
     }
 
@@ -745,7 +946,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     position == badgeNumberSection || position == otherSection2Row || position == resetSection2Row ||
                     position == callsSection2Row || position == callsSectionRow || position == badgeNumberSection2Row ||
                     position == accountsSectionRow || position == accountsInfoRow || position == resetNotificationsSectionRow ||
-                    position == eventsSection2Row);
+                    position == eventsSection2Row || position == accountsListRow && !SharedConfig.showNotificationsForAllAccounts);
         }
 
         @Override
@@ -758,32 +959,27 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
             View view;
             switch (viewType) {
                 case 0:
-                    view = new HeaderCell(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    view = new HeaderCell(mContext, resourceProvider);
                     break;
                 case 1:
-                    view = new TextCheckCell(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    view = new TextCheckCell(mContext, resourceProvider);
                     break;
                 case 2:
                     view = new TextDetailSettingsCell(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     break;
                 case 3:
-                    view = new NotificationsCheckCell(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    view = new NotificationsCheckCell(mContext, 21, 64, true, resourceProvider);
                     break;
                 case 4:
-                    view = new ShadowSectionCell(mContext);
+                    view = new ShadowSectionCell(mContext, resourceProvider);
                     break;
                 case 5:
-                    view = new TextSettingsCell(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    view = new TextSettingsCell(mContext, resourceProvider);
+                    ((TextSettingsCell) view).setCanDisable(true);
                     break;
                 case 6:
                 default:
-                    view = new TextInfoPrivacyCell(mContext);
-                    view.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
+                    view = new TextInfoPrivacyCell(mContext, resourceProvider);
                     break;
             }
             return new RecyclerListView.Holder(view);
@@ -795,21 +991,21 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 case 0: {
                     HeaderCell headerCell = (HeaderCell) holder.itemView;
                     if (position == notificationsSectionRow) {
-                        headerCell.setText(LocaleController.getString("NotificationsForChats", R.string.NotificationsForChats));
+                        headerCell.setText(getString("NotificationsForChats", R.string.NotificationsForChats));
                     } else if (position == inappSectionRow) {
-                        headerCell.setText(LocaleController.getString("InAppNotifications", R.string.InAppNotifications));
+                        headerCell.setText(getString("InAppNotifications", R.string.InAppNotifications));
                     } else if (position == eventsSectionRow) {
-                        headerCell.setText(LocaleController.getString("Events", R.string.Events));
+                        headerCell.setText(getString("Events", R.string.Events));
                     } else if (position == otherSectionRow) {
-                        headerCell.setText(LocaleController.getString("NotificationsOther", R.string.NotificationsOther));
+                        headerCell.setText(getString("NotificationsOther", R.string.NotificationsOther));
                     } else if (position == resetSectionRow) {
-                        headerCell.setText(LocaleController.getString("Reset", R.string.Reset));
+                        headerCell.setText(getString("Reset", R.string.Reset));
                     } else if (position == callsSectionRow) {
-                        headerCell.setText(LocaleController.getString("VoipNotificationSettings", R.string.VoipNotificationSettings));
+                        headerCell.setText(getString("VoipNotificationSettings", R.string.VoipNotificationSettings));
                     } else if (position == badgeNumberSection) {
-                        headerCell.setText(LocaleController.getString("BadgeNumber", R.string.BadgeNumber));
+                        headerCell.setText(getString("BadgeNumber", R.string.BadgeNumber));
                     } else if (position == accountsSectionRow) {
-                        headerCell.setText(LocaleController.getString("ShowNotificationsFor", R.string.ShowNotificationsFor));
+                        headerCell.setText(getString("ShowNotificationsFor", R.string.ShowNotificationsFor));
                     }
                     break;
                 }
@@ -817,35 +1013,35 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     TextCheckCell checkCell = (TextCheckCell) holder.itemView;
                     SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                     if (position == inappSoundRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("InAppSounds", R.string.InAppSounds), preferences.getBoolean("EnableInAppSounds", true), true);
+                        checkCell.setTextAndCheck(getString(R.string.InAppSounds), preferences.getBoolean("EnableInAppSounds", true), true);
                     } else if (position == inappVibrateRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("InAppVibrate", R.string.InAppVibrate), preferences.getBoolean("EnableInAppVibrate", true), true);
+                        checkCell.setTextAndCheck(getString(R.string.InAppVibrate), preferences.getBoolean("EnableInAppVibrate", true), true);
                     } else if (position == inappPreviewRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("InAppPreview", R.string.InAppPreview), preferences.getBoolean("EnableInAppPreview", true), true);
+                        checkCell.setTextAndCheck(getString(R.string.InAppPreview), preferences.getBoolean("EnableInAppPreview", true), true);
                     } else if (position == inappPriorityRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("NotificationsImportance", R.string.NotificationsImportance), preferences.getBoolean("EnableInAppPriority", false), false);
+                        checkCell.setTextAndValueAndCheck(getString(R.string.InAppPopup), getString(R.string.InAppPopupInfo), preferences.getBoolean("EnableInAppPopup", true), true, false);
                     } else if (position == contactJoinedRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("ContactJoined", R.string.ContactJoined), preferences.getBoolean("EnableContactJoined", true), true);
+                        checkCell.setTextAndCheck(getString("ContactJoined", R.string.ContactJoined), preferences.getBoolean("EnableContactJoined", true), true);
                     } else if (position == pinnedMessageRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("PinnedMessages", R.string.PinnedMessages), preferences.getBoolean("PinnedMessages", true), false);
+                        checkCell.setTextAndCheck(getString("PinnedMessages", R.string.PinnedMessages), preferences.getBoolean("PinnedMessages", true), false);
                     } else if (position == androidAutoAlertRow) {
                         checkCell.setTextAndCheck("Android Auto", preferences.getBoolean("EnableAutoNotifications", false), true);
                     } else if (position == notificationsServiceRow) {
-                        checkCell.setTextAndValueAndCheck(LocaleController.getString("NotificationsService", R.string.NotificationsService), LocaleController.getString("NotificationsServiceInfo", R.string.NotificationsServiceInfo), preferences.getBoolean("pushService", getMessagesController().keepAliveService), true, true);
+                        checkCell.setTextAndValueAndCheck(getString("NotificationsService", R.string.NotificationsService), getString("NotificationsServiceInfo", R.string.NotificationsServiceInfo), MessagesController.getGlobalNotificationsSettings().getBoolean("pushService", getMessagesController().config.keepAliveService.get()), true, true);
                     } else if (position == notificationsServiceConnectionRow) {
-                        checkCell.setTextAndValueAndCheck(LocaleController.getString("NotificationsServiceConnection", R.string.NotificationsServiceConnection), LocaleController.getString("NotificationsServiceConnectionInfo", R.string.NotificationsServiceConnectionInfo), preferences.getBoolean("pushConnection", getMessagesController().backgroundConnection), true, true);
+                        checkCell.setTextAndValueAndCheck(getString("NotificationsServiceConnection", R.string.NotificationsServiceConnection), getString("NotificationsServiceConnectionInfo", R.string.NotificationsServiceConnectionInfo), MessagesController.getGlobalNotificationsSettings().getBoolean("pushConnection", getMessagesController().config.backgroundConnection.get()), true, true);
                     } else if (position == badgeNumberShowRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("BadgeNumberShow", R.string.BadgeNumberShow), getNotificationsController().showBadgeNumber, true);
+                        checkCell.setTextAndCheck(getString("BadgeNumberShow", R.string.BadgeNumberShow), getNotificationsController().showBadgeNumber, true);
                     } else if (position == badgeNumberMutedRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("BadgeNumberMutedChats", R.string.BadgeNumberMutedChats), getNotificationsController().showBadgeMuted, true);
+                        checkCell.setTextAndCheck(getString("BadgeNumberMutedChats", R.string.BadgeNumberMutedChats), getNotificationsController().showBadgeMuted, true);
                     } else if (position == badgeNumberMessagesRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("BadgeNumberUnread", R.string.BadgeNumberUnread), getNotificationsController().showBadgeMessages, false);
+                        checkCell.setTextAndCheck(getString("BadgeNumberUnread", R.string.BadgeNumberUnread), getNotificationsController().showBadgeMessages, false);
                     } else if (position == inchatSoundRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("InChatSound", R.string.InChatSound), preferences.getBoolean("EnableInChatSound", true), true);
+                        checkCell.setTextAndCheck(getString("InChatSound", R.string.InChatSound), preferences.getBoolean("EnableInChatSound", true), true);
                     } else if (position == callsVibrateRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("Vibrate", R.string.Vibrate), preferences.getBoolean("EnableCallVibrate", true), true);
+                        checkCell.setTextAndCheck(getString("Vibrate", R.string.Vibrate), preferences.getBoolean("EnableCallVibrate", true), true);
                     } else if (position == accountsAllRow) {
-                        checkCell.setTextAndCheck(LocaleController.getString("AllAccounts", R.string.AllAccounts), MessagesController.getGlobalNotificationsSettings().getBoolean("AllAccounts", true), false);
+                        checkCell.setTextAndCheck(getString("AllAccounts", R.string.AllAccounts), MessagesController.getGlobalNotificationsSettings().getBoolean("AllAccounts", true), true);
                     }
                     break;
                 }
@@ -853,7 +1049,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     TextDetailSettingsCell settingsCell = (TextDetailSettingsCell) holder.itemView;
                     settingsCell.setMultilineDetail(true);
                     if (position == resetNotificationsRow) {
-                        settingsCell.setTextAndValue(LocaleController.getString("ResetAllNotifications", R.string.ResetAllNotifications), LocaleController.getString("UndoAllCustom", R.string.UndoAllCustom), false);
+                        settingsCell.setTextAndValue(getString("ResetAllNotifications", R.string.ResetAllNotifications), getString("UndoAllCustom", R.string.UndoAllCustom), false);
                     }
                     break;
                 }
@@ -865,19 +1061,37 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     String text;
                     int offUntil;
                     ArrayList<NotificationException> exceptions;
+                    ArrayList<NotificationException> autoExceptions = null;
                     boolean enabled;
+                    boolean allAuto = false;
+                    int icon = 0;
                     if (position == privateRow) {
-                        text = LocaleController.getString("NotificationsPrivateChats", R.string.NotificationsPrivateChats);
+                        text = getString(R.string.NotificationsPrivateChats);
                         exceptions = exceptionUsers;
                         offUntil = preferences.getInt("EnableAll2", 0);
+                        icon = R.drawable.msg_openprofile;
                     } else if (position == groupRow) {
-                        text = LocaleController.getString("NotificationsGroups", R.string.NotificationsGroups);
+                        text = getString(R.string.NotificationsGroups);
                         exceptions = exceptionChats;
                         offUntil = preferences.getInt("EnableGroup2", 0);
+                        icon = R.drawable.msg_groups;
+                    } else if (position == storiesRow) {
+                        text = getString(R.string.NotificationStories);
+                        exceptions = exceptionStories;
+                        autoExceptions = exceptionAutoStories;
+                        offUntil = preferences.getBoolean("EnableAllStories", false) ? 0 : Integer.MAX_VALUE;
+                        icon = R.drawable.msg_menu_stories;
+                    } else if (position == reactionsRow) {
+                        text = getString(R.string.NotificationReactions);
+                        exceptions = null;
+                        autoExceptions = null;
+                        offUntil = preferences.getBoolean("EnableReactionsMessages", true) || preferences.getBoolean("EnableReactionsStories", true) ? 0 : Integer.MAX_VALUE;
+                        icon = R.drawable.msg_reactions;
                     } else {
-                        text = LocaleController.getString("NotificationsChannels", R.string.NotificationsChannels);
+                        text = getString(R.string.NotificationsChannels);
                         exceptions = exceptionChannels;
                         offUntil = preferences.getInt("EnableChannel2", 0);
+                        icon = R.drawable.msg_channel;
                     }
                     int iconType;
                     if (enabled = offUntil < currentTime) {
@@ -888,75 +1102,103 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                         iconType = 2;
                     }
                     StringBuilder builder = new StringBuilder();
-                    if (exceptions != null && !exceptions.isEmpty()) {
+                    if (position == reactionsRow) {
+                        if (offUntil > 0) {
+                            enabled = false;
+                            builder.append(getString("NotificationsOff", R.string.NotificationsOff));
+                        } else {
+                            enabled = true;
+                            if (preferences.getBoolean("EnableReactionsMessages", true)) {
+                                builder.append(getString(R.string.NotificationReactionsMessages));
+                            }
+                            if (preferences.getBoolean("EnableReactionsStories", true)) {
+                                if (builder.length() > 0) {
+                                    builder.append(", ");
+                                }
+                                builder.append(getString(R.string.NotificationReactionsStories));
+                            }
+                        }
+                    } else if (exceptions != null && !exceptions.isEmpty()) {
                         if (enabled = offUntil < currentTime) {
-                            builder.append(LocaleController.getString("NotificationsOn", R.string.NotificationsOn));
+                            builder.append(getString("NotificationsOn", R.string.NotificationsOn));
                         } else if (offUntil - 60 * 60 * 24 * 365 >= currentTime) {
-                            builder.append(LocaleController.getString("NotificationsOff", R.string.NotificationsOff));
+                            builder.append(getString("NotificationsOff", R.string.NotificationsOff));
                         } else {
                             builder.append(LocaleController.formatString("NotificationsOffUntil", R.string.NotificationsOffUntil, LocaleController.stringForMessageListDate(offUntil)));
                         }
                         if (builder.length() != 0) {
                             builder.append(", ");
                         }
-                        builder.append(LocaleController.formatPluralString("Exception", exceptions.size()));
+                        int exceptionsCount = exceptions.size();
+                        if (position == storiesRow && !preferences.contains("EnableAllStories") && autoExceptions != null) {
+                            exceptionsCount += autoExceptions.size();
+                        }
+                        builder.append(LocaleController.formatPluralString("Exception", exceptionsCount));
+                    } else if (autoExceptions != null && !autoExceptions.isEmpty()) {
+                        if (offUntil > 0) {
+                            builder.append(getString("NotificationsOff", R.string.NotificationsOff));
+                        } else {
+                            builder.append(getString("NotificationsOn", R.string.NotificationsOn));
+                        }
+                        if (autoExceptions != null && !autoExceptions.isEmpty() && !preferences.contains("EnableAllStories")) {
+                            builder.append(", ");
+                            builder.append(LocaleController.formatPluralString("AutoException", autoExceptions.size()));
+                        }
                     } else {
-                        builder.append(LocaleController.getString("TapToChange", R.string.TapToChange));
+                        builder.append(getString("TapToChange", R.string.TapToChange));
                     }
-                    checkCell.setTextAndValueAndCheck(text, builder, enabled, iconType, position != channelsRow);
+                    checkCell.setTextAndValueAndIconAndCheck(text, builder, icon, enabled, iconType, false, position != reactionsRow);
                     break;
                 }
                 case 4: {
-                    if (position == resetNotificationsSectionRow) {
-                        holder.itemView.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
-                    } else {
-                        holder.itemView.setBackgroundDrawable(Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
-                    }
                     break;
                 }
                 case 5: {
                     TextSettingsCell textCell = (TextSettingsCell) holder.itemView;
                     SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
-                    if (position == callsRingtoneRow) {
-                        String value = preferences.getString("CallsRingtone", LocaleController.getString("DefaultRingtone", R.string.DefaultRingtone));
+                    if (position == accountsListRow) {
+                        textCell.setTextAndValue(getString(R.string.SettingsAccounts), LocaleController.formatString(R.string.Of, AccountNotifications.getEnabledCount(), AccountNotifications.getAccounts().size()), false);
+                    } else if (position == callsRingtoneRow) {
+                        String value = preferences.getString("CallsRingtone", getString("DefaultRingtone", R.string.DefaultRingtone));
                         if (value.equals("NoSound")) {
-                            value = LocaleController.getString("NoSound", R.string.NoSound);
+                            value = getString("NoSound", R.string.NoSound);
                         }
-                        textCell.setTextAndValue(LocaleController.getString("VoipSettingsRingtone", R.string.VoipSettingsRingtone), value, updateRingtone, false);
+                        textCell.setTextAndValue(getString("VoipSettingsRingtone", R.string.VoipSettingsRingtone), value, updateRingtone, false);
                         updateRingtone = false;
                     } else if (position == callsVibrateRow) {
                         int value = preferences.getInt("vibrate_calls", 0);
                         if (value == 0) {
-                            textCell.setTextAndValue(LocaleController.getString("Vibrate", R.string.Vibrate), LocaleController.getString("VibrationDefault", R.string.VibrationDefault), updateVibrate, true);
+                            textCell.setTextAndValue(getString("Vibrate", R.string.Vibrate), getString("VibrationDefault", R.string.VibrationDefault), updateVibrate, true);
                         } else if (value == 1) {
-                            textCell.setTextAndValue(LocaleController.getString("Vibrate", R.string.Vibrate), LocaleController.getString("Short", R.string.Short), updateVibrate, true);
+                            textCell.setTextAndValue(getString("Vibrate", R.string.Vibrate), getString("Short", R.string.Short), updateVibrate, true);
                         } else if (value == 2) {
-                            textCell.setTextAndValue(LocaleController.getString("Vibrate", R.string.Vibrate), LocaleController.getString("VibrationDisabled", R.string.VibrationDisabled), updateVibrate, true);
+                            textCell.setTextAndValue(getString("Vibrate", R.string.Vibrate), getString("VibrationDisabled", R.string.VibrationDisabled), updateVibrate, true);
                         } else if (value == 3) {
-                            textCell.setTextAndValue(LocaleController.getString("Vibrate", R.string.Vibrate), LocaleController.getString("Long", R.string.Long), updateVibrate, true);
+                            textCell.setTextAndValue(getString("Vibrate", R.string.Vibrate), getString("Long", R.string.Long), updateVibrate, true);
                         } else if (value == 4) {
-                            textCell.setTextAndValue(LocaleController.getString("Vibrate", R.string.Vibrate), LocaleController.getString("OnlyIfSilent", R.string.OnlyIfSilent), updateVibrate, true);
+                            textCell.setTextAndValue(getString("Vibrate", R.string.Vibrate), getString("OnlyIfSilent", R.string.OnlyIfSilent), updateVibrate, true);
                         }
                         updateVibrate = false;
                     } else if (position == repeatRow) {
                         int minutes = preferences.getInt("repeat_messages", 60);
                         String value;
                         if (minutes == 0) {
-                            value = LocaleController.getString("RepeatNotificationsNever", R.string.RepeatNotificationsNever);
+                            value = getString("RepeatNotificationsNever", R.string.RepeatNotificationsNever);
                         } else if (minutes < 60) {
                             value = LocaleController.formatPluralString("Minutes", minutes);
                         } else {
                             value = LocaleController.formatPluralString("Hours", minutes / 60);
                         }
-                        textCell.setTextAndValue(LocaleController.getString("RepeatNotifications", R.string.RepeatNotifications), value, updateRepeatNotifications, false);
+                        textCell.setTextAndValue(getString("RepeatNotifications", R.string.RepeatNotifications), value, updateRepeatNotifications, false);
                         updateRepeatNotifications = false;
                     }
+                    textCell.setEnabled(position != accountsListRow || SharedConfig.showNotificationsForAllAccounts);
                     break;
                 }
                 case 6: {
                     TextInfoPrivacyCell textCell = (TextInfoPrivacyCell) holder.itemView;
                     if (position == accountsInfoRow) {
-                        textCell.setText(LocaleController.getString("ShowNotificationsForInfo", R.string.ShowNotificationsForInfo));
+                        textCell.setText(getString("ShowNotificationsForInfo", R.string.ShowNotificationsForInfo));
                     }
                     break;
                 }
@@ -977,7 +1219,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 return 1;
             } else if (position == resetNotificationsRow) {
                 return 2;
-            } else if (position == privateRow || position == groupRow || position == channelsRow) {
+            } else if (position == privateRow || position == groupRow || position == channelsRow || position == storiesRow || position == reactionsRow) {
                 return 3;
             } else if (position == eventsSection2Row || position == notificationsSection2Row || position == otherSection2Row ||
                     position == resetSection2Row || position == callsSection2Row || position == badgeNumberSection2Row ||
@@ -996,42 +1238,45 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{HeaderCell.class, TextCheckCell.class, TextDetailSettingsCell.class, TextSettingsCell.class, NotificationsCheckCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
 
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
+//        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{NotificationsCheckCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{NotificationsCheckCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{NotificationsCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrack));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{NotificationsCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrackChecked));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrack));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrackChecked));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteValueText));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextDetailSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextDetailSettingsCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
-
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LINKCOLOR, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteLinkText));
 
         return themeDescriptions;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_windowBackgroundWhiteLinkText);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText2);
+        keys.add(Theme.key_windowBackgroundWhiteBlackText);
+        keys.add(Theme.key_windowBackgroundWhiteValueText);
+        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
+        keys.add(Theme.key_divider);
+        keys.add(Theme.key_listSelector);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefault);
     }
 }

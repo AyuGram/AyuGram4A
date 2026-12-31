@@ -9,11 +9,17 @@
 package org.telegram.ui.Cells;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.messenger.MessageObject;
 
 public abstract class BaseCell extends ViewGroup {
 
@@ -34,7 +40,9 @@ public abstract class BaseCell extends ViewGroup {
             if (checkingForLongPress && getParent() != null && currentPressCount == pressCount) {
                 checkingForLongPress = false;
                 if (onLongPress()) {
-                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                    try {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                    } catch (Exception ignore) {}
                     MotionEvent event = MotionEvent.obtain(0, 0, MotionEvent.ACTION_CANCEL, 0, 0, 0);
                     onTouchEvent(event);
                     event.recycle();
@@ -109,5 +117,31 @@ public abstract class BaseCell extends ViewGroup {
 
     protected boolean onLongPress() {
         return true;
+    }
+
+    public int getBoundsLeft() {
+        return 0;
+    }
+
+    public int getBoundsRight() {
+        return getWidth();
+    }
+    public void invalidateLite() {
+        super.invalidate();
+    }
+
+    public static class RippleDrawableSafe extends org.telegram.ui.Cells.RippleDrawableSafe {
+        public RippleDrawableSafe(@NonNull ColorStateList color, @Nullable Drawable content, @Nullable Drawable mask) {
+            super(color, content, mask);
+        }
+    }
+
+    public MessageObject getMessageObject2() {
+        if (this instanceof ChatActionCell cell) {
+            return cell.getMessageObject();
+        } else if (this instanceof ChatMessageCell cell) {
+            return cell.getMessageObject();
+        }
+        return null;
     }
 }

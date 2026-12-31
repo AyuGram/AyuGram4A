@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:scaleX="0.87"
+        android:scaleY="0.87">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M22 12C22 17.523 17.523 22 12 22C6.477 22 2 17.523 2 12C2 6.477 6.477 2 12 2C17.523 2 22 6.477 22 12ZM12.835 6Q12.835 5.165 12 5.165Q11.165 5.165 11.165 6L11.165 6.21Q8.165 6.55 8.165 9.5Q8.165 12.835 12 12.835Q14.165 12.835 14.165 14.5Q14.165 16.165 12 16.165Q9.835 16.165 9.835 14.5Q9.835 13.665 9 13.665Q8.165 13.665 8.165 14.5Q8.165 17.45 11.165 17.79L11.165 18Q11.165 18.835 12 18.835Q12.835 18.835 12.835 18L12.835 17.79Q15.835 17.45 15.835 14.5Q15.835 11.165 12 11.165Q9.835 11.165 9.835 9.5Q9.835 7.835 12 7.835Q14.165 7.835 14.165 9.5Q14.165 10.335 15 10.335Q15.835 10.335 15.835 9.5Q15.835 6.55 12.835 6.21Z"/>
+    </group>
+</vector>

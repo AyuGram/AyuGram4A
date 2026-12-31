@@ -1,0 +1,117 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "com.exteragram.hook",
+    "module": "hook-core",
+    "version": "1.0.3",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.14.3"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.1.21"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "hook-core-1.0.3.aar",
+          "url": "hook-core-1.0.3.aar",
+          "size": 853857,
+          "sha512": "0080a54a4f962602390faca71c39df91639ca0eaa1ceef1e81d960132fe6366d7d9aa5adfe09f64391ba5fbb17a207a62a3f64651543fb0bdbc89970df937b05",
+          "sha256": "d94236f3111d8062981b9c7c6913afc7dc9afeebc3ed46d3b43169f510a859b4",
+          "sha1": "a838634912eacb4756c47cbc185b3df76adfc164",
+          "md5": "05728cda425b2a496219c14763770af8"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "com.exteragram.hook.thirdparty",
+          "module": "lsplant",
+          "version": {
+            "requires": "6.4-extera.11"
+          }
+        },
+        {
+          "group": "com.bytedance.android",
+          "module": "shadowhook",
+          "version": {
+            "requires": "2.0.1"
+          }
+        },
+        {
+          "group": "org.lsposed.hiddenapibypass",
+          "module": "hiddenapibypass",
+          "version": {
+            "requires": "6.1"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.1.21"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "hook-core-1.0.3.aar",
+          "url": "hook-core-1.0.3.aar",
+          "size": 853857,
+          "sha512": "0080a54a4f962602390faca71c39df91639ca0eaa1ceef1e81d960132fe6366d7d9aa5adfe09f64391ba5fbb17a207a62a3f64651543fb0bdbc89970df937b05",
+          "sha256": "d94236f3111d8062981b9c7c6913afc7dc9afeebc3ed46d3b43169f510a859b4",
+          "sha1": "a838634912eacb4756c47cbc185b3df76adfc164",
+          "md5": "05728cda425b2a496219c14763770af8"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseSourcePublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "hook-core-1.0.3-sources.jar",
+          "url": "hook-core-1.0.3-sources.jar",
+          "size": 48664,
+          "sha512": "a512542afa2d164a4950ea4ac245afbfb1f52f7076e44e470dcd3c39a69e8213db5d88a9ab7cd0665ea6ed08e6c8d30d1adae21458402d6aaf2629d4c775135d",
+          "sha256": "aba606c7c2cf94c34cf919836093f3e0a743ac3e134709dbe831ab8d054d1140",
+          "sha1": "05b0ab4cb69f813b10a8332756a32813a828b363",
+          "md5": "0b5bd3cf778605bd681ab40a3f88531c"
+        }
+      ]
+    }
+  ]
+}

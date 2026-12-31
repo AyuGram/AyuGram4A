@@ -15,27 +15,36 @@ import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.DynamicDrawableSpan;
 import android.text.style.ImageSpan;
+import android.util.SparseArray;
+import android.view.View;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SavedMessagesController;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
+import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.ColoredImageSpan;
 import org.telegram.ui.Components.CombinedDrawable;
@@ -45,6 +54,50 @@ import org.telegram.ui.TopicsFragment;
 import java.util.ArrayList;
 
 public class ForumUtilities {
+
+    static Drawable dialogGeneralIcon;
+    static SparseArray<Drawable> dialogForumDrawables = new SparseArray();
+
+    public static String getMonoForumTitle(int currentAccount, long dialogId, boolean showChannelName) {
+        return getMonoForumTitle(currentAccount, MessagesController.getInstance(currentAccount).getChat(-dialogId), showChannelName);
+    }
+
+    public static String getMonoForumTitle(int currentAccount, TLGen_Chat chat) {
+        return getMonoForumTitle(currentAccount, chat, false);
+    }
+
+    public static String getMonoForumTitle(int currentAccount, TLGen_Chat chat, boolean showChannelName) {
+        if (ChatObject.isMonoForum(chat)) {
+            TLGen_Chat mfChat = MessagesController.getInstance(currentAccount).getChat(chat.linked_monoforum_id);
+            if (mfChat != null) {
+                return showChannelName ? mfChat.title : LocaleController.formatString(R.string.MonoforumTitle, mfChat.title);
+            }
+        } else if (chat != null && chat.linked_monoforum_id != 0) {
+            return showChannelName ? chat.title : LocaleController.formatString(R.string.MonoforumTitle, chat.title);
+        }
+
+        return chat != null ? chat.title : null;
+    }
+
+    public static void setMonoForumAvatar(int currentAccount, TLGen_Chat chat, AvatarDrawable avatarDrawable, BackupImageView imageView) {
+        TLGen_Chat mfChat = null;
+        if (ChatObject.isMonoForum(chat)) {
+            mfChat = MessagesController.getInstance(currentAccount).getChat(chat.linked_monoforum_id);
+        }
+        avatarDrawable.setInfo(currentAccount, mfChat != null ? mfChat : chat);
+        imageView.setForUserOrChat(mfChat, avatarDrawable);
+    }
+
+    public static void setMonoForumAvatar(int currentAccount, TLGen_Chat chat, AvatarDrawable avatarDrawable, ImageReceiver imageView) {
+        TLGen_Chat mfChat = null;
+        if (ChatObject.isMonoForum(chat)) {
+            mfChat = MessagesController.getInstance(currentAccount).getChat(chat.linked_monoforum_id);
+        }
+        avatarDrawable.setInfo(currentAccount, mfChat != null ? mfChat : chat);
+        imageView.setForUserOrChat(mfChat, avatarDrawable);
+    }
+
+
 
 
     public static void setTopicIcon(BackupImageView backupImageView, TLRPC.TL_forumTopic forumTopic) {
@@ -56,29 +109,65 @@ public class ForumUtilities {
         }
         if (forumTopic.id == 1) {
             backupImageView.setAnimatedEmojiDrawable(null);
-            backupImageView.setImageDrawable(createGeneralTopicDrawable(backupImageView.getContext(), 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider)));
+            final GeneralTopicDrawable generalDrawable = createGeneralTopicDrawable(backupImageView.getContext(), 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false, largeIcon);
+            backupImageView.setImageDrawable(generalDrawable);
+            if (generalDrawable != null) {
+                ThemeBind.drawableColorFilter(backupImageView, generalDrawable, Theme.key_actionBarDefaultIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+            }
         } else if (forumTopic.icon_emoji_id != 0) {
             backupImageView.setImageDrawable(null);
             if (backupImageView.animatedEmojiDrawable == null || forumTopic.icon_emoji_id != backupImageView.animatedEmojiDrawable.getDocumentId()) {
                 AnimatedEmojiDrawable drawable = new AnimatedEmojiDrawable(largeIcon ? AnimatedEmojiDrawable.CACHE_TYPE_FORUM_TOPIC_LARGE : AnimatedEmojiDrawable.CACHE_TYPE_FORUM_TOPIC, UserConfig.selectedAccount, forumTopic.icon_emoji_id);
-                drawable.setColorFilter(actionBar ? new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultTitle), PorterDuff.Mode.SRC_IN) : Theme.chat_animatedEmojiTextColorFilter);
+                drawable.setColorFilter(actionBar ? new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultTitle), PorterDuff.Mode.SRC_IN) : Theme.getAnimatedEmojiColorFilter(resourcesProvider));
                 backupImageView.setAnimatedEmojiDrawable(drawable);
             }
         } else {
             backupImageView.setAnimatedEmojiDrawable(null);
-            backupImageView.setImageDrawable(createTopicDrawable(forumTopic));
+            backupImageView.setImageDrawable(createTopicDrawable(forumTopic, false));
+        }
+    }
+    public static void setTopicIcon(Context context, ImageReceiver imageReceiver, TLRPC.TL_forumTopic forumTopic, boolean actionBar, boolean largeIcon, Theme.ResourcesProvider resourcesProvider) {
+        if (forumTopic == null || imageReceiver == null) {
+            return;
+        }
+        if (forumTopic.id == 1) {
+            final GeneralTopicDrawable generalDrawable = createGeneralTopicDrawable(context, 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false, largeIcon);
+            imageReceiver.setImageBitmap(generalDrawable);
+            if (generalDrawable != null && imageReceiver.getParentView() != null) {
+                ThemeBind.drawableColorFilter(imageReceiver.getParentView(), generalDrawable, Theme.key_actionBarDefaultIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+            }
+        } else if (forumTopic.icon_emoji_id != 0) {
+            if (imageReceiver.getImageDrawable() == null || !(imageReceiver.getImageDrawable() instanceof AnimatedEmojiDrawable) || forumTopic.icon_emoji_id != ((AnimatedEmojiDrawable) imageReceiver.getDrawable()).getDocumentId()) {
+                final AnimatedEmojiDrawable drawable = new AnimatedEmojiDrawable(largeIcon ? AnimatedEmojiDrawable.CACHE_TYPE_FORUM_TOPIC_LARGE : AnimatedEmojiDrawable.CACHE_TYPE_FORUM_TOPIC, UserConfig.selectedAccount, forumTopic.icon_emoji_id);
+                drawable.setColorFilter(actionBar ? new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultTitle), PorterDuff.Mode.SRC_IN) : Theme.getAnimatedEmojiColorFilter(resourcesProvider));
+                imageReceiver.setImageBitmap(drawable);
+            }
+        } else {
+            imageReceiver.setImageBitmap(createTopicDrawable(forumTopic, false));
         }
     }
 
-    public static Drawable createGeneralTopicDrawable(Context context, float scale, Theme.ResourcesProvider resourcesProvider) {
-        return createGeneralTopicDrawable(context, scale, Theme.getColor(Theme.key_chat_inMenu, resourcesProvider));
+    public static GeneralTopicDrawable createGeneralTopicDrawable(Context context, float scale, int color, boolean isDialog) {
+        return createGeneralTopicDrawable(context, scale, color, isDialog, false);
     }
 
-    public static GeneralTopicDrawable createGeneralTopicDrawable(Context context, float scale, int color) {
+    public static GeneralTopicDrawable createGeneralTopicDrawable(Context context, float scale, int color, boolean isDialog, boolean large) {
         if (context == null) {
             return null;
         }
-        return new GeneralTopicDrawable(context, scale, color);
+        return new GeneralTopicDrawable(context, scale, color, isDialog, large);
+    }
+
+    public static void filterMessagesByTopic(long threadMessageId, ArrayList<MessageObject> messageObjects) {
+        if (messageObjects == null) {
+            return;
+        }
+        for (int i = 0; i < messageObjects.size(); i++) {
+            if (threadMessageId != MessageObject.getTopicId(messageObjects.get(i).currentAccount, messageObjects.get(i).messageOwner, true)) {
+                messageObjects.remove(i);
+                i--;
+            }
+        }
     }
 
     public static class GeneralTopicDrawable extends Drawable {
@@ -96,8 +185,15 @@ public class ForumUtilities {
             this.scale = scale;
         }
 
-        public GeneralTopicDrawable(Context context, float scale, int color) {
-            this.icon = context.getResources().getDrawable(R.drawable.msg_filled_general).mutate();
+        public GeneralTopicDrawable(Context context, float scale, int color, boolean isDialog, boolean large) {
+            if (isDialog) {
+                if (dialogGeneralIcon == null) {
+                    dialogGeneralIcon = context.getResources().getDrawable(large ? R.drawable.msg_filled_general_large : R.drawable.msg_filled_general).mutate();
+                }
+                this.icon = dialogGeneralIcon;
+            } else {
+                this.icon = context.getResources().getDrawable(large ? R.drawable.msg_filled_general_large : R.drawable.msg_filled_general).mutate();
+            }
             this.scale = scale;
             setColor(color);
         }
@@ -134,25 +230,41 @@ public class ForumUtilities {
             icon.setColorFilter(colorFilter);
         }
 
+        @Nullable
+        @Override
+        public ColorFilter getColorFilter() {
+            return icon != null ? icon.getColorFilter() : null;
+        }
+
         @Override
         public int getOpacity() {
             return PixelFormat.TRANSPARENT;
         }
     }
 
-    public static Drawable createTopicDrawable(TLRPC.TL_forumTopic topic) {
-        return topic == null ? null : createTopicDrawable(topic.title, topic.icon_color);
+    public static Drawable createTopicDrawable(TLRPC.TL_forumTopic topic, boolean isDialog) {
+        return topic == null ? null : createTopicDrawable(topic.title, topic.icon_color, isDialog);
     }
 
     public static Drawable createTopicDrawable(String text) {
-        return createTopicDrawable(text, 0);
+        return createTopicDrawable(text, 0, false);
     }
 
-    public static Drawable createTopicDrawable(String text, int color) {
-        Drawable forumBubbleDrawable = new ForumBubbleDrawable(color);
+    public static Drawable createTopicDrawable(String text, int color, boolean isDialog) {
+        Drawable forumBubbleDrawable;
+        if (isDialog) {
+            forumBubbleDrawable = dialogForumDrawables.get(color);
+            if (forumBubbleDrawable == null) {
+                forumBubbleDrawable = new ForumBubbleDrawable(color);
+                dialogForumDrawables.put(color, forumBubbleDrawable);
+            }
+        } else {
+            forumBubbleDrawable = new ForumBubbleDrawable(color);
+        }
+
         LetterDrawable letterDrawable = new LetterDrawable(null, LetterDrawable.STYLE_TOPIC_DRAWABLE);
-        String title = text.trim().toUpperCase();
-        letterDrawable.setTitle(title.length() >= 1 ? title.substring(0, 1) : "");
+        String title = text.trim();
+        letterDrawable.setTitle(title.length() >= 1 ? title.substring(0, 1).toUpperCase() : "");
         CombinedDrawable combinedDrawable = new CombinedDrawable(forumBubbleDrawable, letterDrawable, 0, 0);
         combinedDrawable.setFullsize(true);
         return combinedDrawable;
@@ -169,11 +281,20 @@ public class ForumUtilities {
     }
 
     public static void openTopic(BaseFragment baseFragment, long chatId, TLRPC.TL_forumTopic topic, int fromMessageId) {
-        if (baseFragment == null || topic == null) {
-            return;
+        ChatActivity chatActivity = getChatActivityForTopic(baseFragment, chatId, topic, fromMessageId, new Bundle());
+        if (chatActivity != null) {
+            baseFragment.presentFragment(chatActivity);
         }
-        TLRPC.Chat chatLocal = baseFragment.getMessagesController().getChat(chatId);
-        Bundle args = new Bundle();
+    }
+
+    public static ChatActivity getChatActivityForTopic(BaseFragment baseFragment, long chatId, TLRPC.TL_forumTopic topic, int fromMessageId, Bundle args) {
+        if (baseFragment == null || topic == null) {
+            return null;
+        }
+        TLGen_Chat chatLocal = baseFragment.getMessagesController().getChat(chatId);
+        if (args == null) {
+            args = new Bundle();
+        }
         args.putLong("chat_id", chatId);
 
         if (fromMessageId != 0) {
@@ -194,7 +315,7 @@ public class ForumUtilities {
             }
         }
         if (message == null) {
-            return;
+            return null;
         }
         ArrayList<MessageObject> messageObjects = new ArrayList<>();
         messageObjects.add(new MessageObject(baseFragment.getCurrentAccount(), message, false, false));
@@ -202,20 +323,20 @@ public class ForumUtilities {
         if (fromMessageId != 0) {
             chatActivity.highlightMessageId = fromMessageId;
         }
-        baseFragment.presentFragment(chatActivity);
+        return chatActivity;
     }
 
-    public static CharSequence getTopicSpannedName(TLRPC.ForumTopic topic, Paint paint) {
-        return getTopicSpannedName(topic, paint, null);
+    public static CharSequence getTopicSpannedName(TLRPC.ForumTopic topic, Paint paint, boolean isDialog) {
+        return getTopicSpannedName(topic, paint, null, isDialog);
     }
 
-    public static CharSequence getTopicSpannedName(TLRPC.ForumTopic topic, Paint paint, Drawable[] drawableToSet) {
+    public static CharSequence getTopicSpannedName(TLRPC.ForumTopic topic, Paint paint, Drawable[] drawableToSet, boolean isDialog) {
         SpannableStringBuilder sb = new SpannableStringBuilder();
         if (topic instanceof TLRPC.TL_forumTopic) {
             TLRPC.TL_forumTopic forumTopic = (TLRPC.TL_forumTopic) topic;
             if (forumTopic.id == 1) {
                 try {
-                    Drawable drawable = createGeneralTopicDrawable(ApplicationLoader.applicationContext, 1f, paint == null ? Theme.getColor(Theme.key_chat_inMenu) : paint.getColor());
+                    Drawable drawable = createGeneralTopicDrawable(ApplicationLoader.applicationContext, 1f, paint == null ? Theme.getColor(Theme.key_chat_inMenu) : paint.getColor(), isDialog);
                     drawable.setBounds(0, 0, paint == null ? AndroidUtilities.dp(14) : (int) (paint.getTextSize()), paint == null ? AndroidUtilities.dp(14) : (int) (paint.getTextSize()));
                     sb.append(" ");
                     if (drawableToSet != null) {
@@ -231,7 +352,7 @@ public class ForumUtilities {
                 span.cacheType = AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW_STATIC;
             } else {
                 sb.append(" ");
-                Drawable drawable = ForumUtilities.createTopicDrawable(forumTopic);
+                Drawable drawable = ForumUtilities.createTopicDrawable(forumTopic, isDialog);
                 if (drawableToSet != null) {
                     drawableToSet[0] = ((CombinedDrawable) drawable).getBackgroundDrawable();
                 }
@@ -265,24 +386,52 @@ public class ForumUtilities {
         if (topic == null) {
             return;
         }
-        TLRPC.Chat chatLocal = chatActivity.getMessagesController().getChat(-topicKey.dialogId);
-        ArrayList<MessageObject> messageObjects = new ArrayList<>();
-        messageObjects.add(new MessageObject(chatActivity.getCurrentAccount(), topic.topicStartMessage, false, false));
-        chatActivity.setThreadMessages(messageObjects, chatLocal, topic.id, topic.read_inbox_max_id, topic.read_outbox_max_id, topic);
+
+        if (topicKey.dialogId > 0) {
+            TLGen_User userLocal = chatActivity.getMessagesController().getUser(topicKey.dialogId);
+            if (!UserObject.isBotForum(userLocal)) {
+                return;
+            }
+
+            ArrayList<MessageObject> messageObjects = new ArrayList<>();
+            messageObjects.add(new MessageObject(chatActivity.getCurrentAccount(), topic.topicStartMessage, false, false));
+            chatActivity.setThreadMessages(messageObjects, null, topic.id, topic.read_inbox_max_id, topic.read_outbox_max_id, topic);
+
+            chatActivity.getMessagesController().setForumLastTopicId(-topicKey.dialogId, topicKey.topicId);
+
+            return;
+        }
+
+        TLGen_Chat chatLocal = chatActivity.getMessagesController().getChat(-topicKey.dialogId);
+        if (chatLocal == null) {
+            return;
+        }
+
+        if (ChatObject.isMonoForum(chatLocal)) {
+            if (ChatObject.canManageMonoForum(UserConfig.selectedAccount, chatLocal)) {
+                chatActivity.setMonoForumThreadMessages(topic.read_inbox_max_id, topic.read_outbox_max_id, topic);
+            }
+        } else {
+            ArrayList<MessageObject> messageObjects = new ArrayList<>();
+            messageObjects.add(new MessageObject(chatActivity.getCurrentAccount(), topic.topicStartMessage, false, false));
+            chatActivity.setThreadMessages(messageObjects, chatLocal, topic.id, topic.read_inbox_max_id, topic.read_outbox_max_id, topic);
+        }
+
+        chatActivity.getMessagesController().setForumLastTopicId(-topicKey.dialogId, topicKey.topicId);
     }
 
     public static CharSequence createActionTextWithTopic(TLRPC.TL_forumTopic topic, MessageObject messageObject) {
         if (topic == null) {
             return null;
         }
-        if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionTopicCreate) {
-            return AndroidUtilities.replaceCharSequence("%s", LocaleController.getString(R.string.TopicWasCreatedAction), ForumUtilities.getTopicSpannedName(topic, null));
+        if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTopicCreate) {
+            return AndroidUtilities.replaceCharSequence("%s", LocaleController.getString(R.string.TopicWasCreatedAction), ForumUtilities.getTopicSpannedName(topic, null, false));
         }
-        if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionTopicEdit) {
-            TLRPC.TL_messageActionTopicEdit topicEdit = (TLRPC.TL_messageActionTopicEdit) messageObject.messageOwner.action;
+        if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTopicEdit) {
+            TLGen_MessageAction_messageActionTopicEdit topicEdit = (TLGen_MessageAction_messageActionTopicEdit) messageObject.messageOwner.action;
             long fromId = messageObject.getFromChatId();
-            TLRPC.User fromUser = null;
-            TLRPC.Chat fromChat = null;
+            TLGen_User fromUser = null;
+            TLGen_Chat fromChat = null;
             if (DialogObject.isUserDialog(fromId)) {
                 fromUser = MessagesController.getInstance(messageObject.currentAccount).getUser(fromId);
             } else {
@@ -299,14 +448,14 @@ public class ForumUtilities {
                 return AndroidUtilities.replaceCharSequence("%s", topicEdit.hidden ? LocaleController.getString(R.string.TopicHidden2) :  LocaleController.getString(R.string.TopicShown2), name);
             }
             if ((topicEdit.flags & 4) != 0) {
-                CharSequence charSequence = AndroidUtilities.replaceCharSequence("%2$s", topicEdit.closed ? LocaleController.getString(R.string.TopicWasClosedAction) :  LocaleController.getString(R.string.TopicWasReopenedAction), ForumUtilities.getTopicSpannedName(topic, null));
+                CharSequence charSequence = AndroidUtilities.replaceCharSequence("%2$s", topicEdit.closed ? LocaleController.getString(R.string.TopicWasClosedAction) :  LocaleController.getString(R.string.TopicWasReopenedAction), ForumUtilities.getTopicSpannedName(topic, null, false));
                 return AndroidUtilities.replaceCharSequence("%1$s", charSequence, name);
             }
             if ((topicEdit.flags & 1) != 0 && (topicEdit.flags & 2) != 0) {
                 TLRPC.TL_forumTopic forumTopic = new TLRPC.TL_forumTopic();
                 forumTopic.icon_emoji_id = topicEdit.icon_emoji_id;
                 forumTopic.title = topicEdit.title;
-                CharSequence charSequence = AndroidUtilities.replaceCharSequence("%2$s", LocaleController.getString(R.string.TopicWasRenamedToAction2), ForumUtilities.getTopicSpannedName(forumTopic, null));
+                CharSequence charSequence = AndroidUtilities.replaceCharSequence("%2$s", LocaleController.getString(R.string.TopicWasRenamedToAction2), ForumUtilities.getTopicSpannedName(forumTopic, null, false));
                 return AndroidUtilities.replaceCharSequence("%1$s", charSequence, name);
             }
             if ((topicEdit.flags & 1) != 0) {
@@ -317,7 +466,7 @@ public class ForumUtilities {
                 TLRPC.TL_forumTopic forumTopic = new TLRPC.TL_forumTopic();
                 forumTopic.icon_emoji_id = topicEdit.icon_emoji_id;
                 forumTopic.title = "";
-                CharSequence charSequence = AndroidUtilities.replaceCharSequence("%2$s", LocaleController.getString(R.string.TopicWasIconChangedToAction), ForumUtilities.getTopicSpannedName(forumTopic, null));
+                CharSequence charSequence = AndroidUtilities.replaceCharSequence("%2$s", LocaleController.getString(R.string.TopicWasIconChangedToAction), ForumUtilities.getTopicSpannedName(forumTopic, null, false));
                 return AndroidUtilities.replaceCharSequence("%1$s", charSequence, name);
             }
 
@@ -326,14 +475,14 @@ public class ForumUtilities {
     }
 
     public static boolean isTopicCreateMessage(MessageObject message) {
-        return message != null && message.messageOwner.action instanceof TLRPC.TL_messageActionTopicCreate;
+        return message != null && message.messageOwner.action instanceof TLGen_MessageAction_messageActionTopicCreate;
     }
 
     public static void applyTopicToMessage(MessageObject messageObject) {
         if (messageObject.getDialogId() > 0) {
             return;
         }
-        TLRPC.TL_forumTopic topic = MessagesController.getInstance(messageObject.currentAccount).getTopicsController().findTopic(-messageObject.getDialogId(), MessageObject.getTopicId(messageObject.messageOwner, true));
+        TLRPC.TL_forumTopic topic = MessagesController.getInstance(messageObject.currentAccount).getTopicsController().findTopic(-messageObject.getDialogId(), MessageObject.getTopicId(messageObject.currentAccount, messageObject.messageOwner, true));
         if (topic != null && messageObject.topicIconDrawable[0] instanceof ForumBubbleDrawable) {
             ((ForumBubbleDrawable) messageObject.topicIconDrawable[0]).setColor(topic.icon_color);
         }
@@ -395,5 +544,41 @@ public class ForumUtilities {
                 }
             }
         }
+    }
+
+
+    public static int monoForumTopicIdToTopicId(long id) {
+        return Long.hashCode(id);
+    }
+
+    public static ArrayList<TLRPC.TL_forumTopic> monoForumTopicToTopic(ArrayList<TLGen_SavedDialog> dialogs) {
+        ArrayList<TLRPC.TL_forumTopic> result = new ArrayList<>(dialogs.size());
+        for (TLGen_SavedDialog dialog : dialogs) {
+            if (dialog instanceof TLGen_SavedDialog_monoForumDialog) {
+                result.add(monoForumTopicToTopic((TLGen_SavedDialog_monoForumDialog) dialog));
+            }
+        }
+        return result;
+    }
+
+    public static TLRPC.TL_forumTopic monoForumTopicToTopic(TLGen_SavedDialog_monoForumDialog tlMonoForumDialog) {
+        final long topicId = DialogObject.getPeerDialogId(tlMonoForumDialog.peer);
+
+        TLRPC.TL_forumTopic result = new TLRPC.TL_forumTopic();
+        result.id = monoForumTopicIdToTopicId(topicId);
+        result.title = Long.toString(topicId);
+
+        result.top_message = tlMonoForumDialog.top_message;
+        result.read_inbox_max_id = tlMonoForumDialog.read_inbox_max_id;
+        result.read_outbox_max_id = tlMonoForumDialog.read_outbox_max_id;
+        result.unread_reactions_count = tlMonoForumDialog.unread_reactions_count;
+        result.unread_count = tlMonoForumDialog.unread_count;
+        result.draft = tlMonoForumDialog.draft;
+        result.notify_settings = new TLGen_PeerNotifySettings_peerNotifySettings();
+        result.from_id = tlMonoForumDialog.peer;
+
+        result.nopaid_messages_exception = tlMonoForumDialog.nopaid_messages_exception;
+
+        return result;
     }
 }

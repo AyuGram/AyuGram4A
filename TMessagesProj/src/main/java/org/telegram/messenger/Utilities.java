@@ -9,12 +9,17 @@
 package org.telegram.messenger;
 
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
+import android.net.Uri;
+
+import androidx.annotation.Keep;
 
 import com.carrotsearch.randomizedtesting.Xoroshiro128PlusRandom;
+
+import org.telegram.tgnet.ConnectionsManager;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -22,7 +27,9 @@ import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Random;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,13 +39,16 @@ public class Utilities {
     public static SecureRandom random = new SecureRandom();
     public static Random fastRandom = new Xoroshiro128PlusRandom(random.nextLong());
 
-    public static volatile DispatchQueue stageQueue = new DispatchQueue("stageQueue");
-    public static volatile DispatchQueue globalQueue = new DispatchQueue("globalQueue");
-    public static volatile DispatchQueue cacheClearQueue = new DispatchQueue("cacheClearQueue");
-    public static volatile DispatchQueue searchQueue = new DispatchQueue("searchQueue");
-    public static volatile DispatchQueue phoneBookQueue = new DispatchQueue("phoneBookQueue");
-    public static volatile DispatchQueue themeQueue = new DispatchQueue("themeQueue");
-    public static volatile DispatchQueue externalNetworkQueue = new DispatchQueue("externalNetworkQueue");
+    public static volatile DispatchQueue2 stageQueue = new DispatchQueue2("stageQueue");
+    public static volatile DispatchQueue2 globalQueue = new DispatchQueue2("globalQueue");
+    public static volatile DispatchQueue2 cacheClearQueue = new DispatchQueue2("cacheClearQueue");
+    public static volatile DispatchQueue2 searchQueue = new DispatchQueue2("searchQueue");
+    public static volatile DispatchQueue2 phoneBookQueue = new DispatchQueue2("phoneBookQueue");
+    public static volatile DispatchQueue2 themeQueue = new DispatchQueue2("themeQueue");
+    public static volatile DispatchQueue2 externalNetworkQueue = new DispatchQueue2("externalNetworkQueue");
+    public static volatile DispatchQueue videoPlayerQueue;
+
+    public static volatile DispatchQueue pluginsQueue = new DispatchQueue("pluginsQueue");
 
     private final static String RANDOM_STRING_CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -57,13 +67,9 @@ public class Utilities {
         }
     }
 
-    public native static int pinBitmap(Bitmap bitmap);
-    public native static void unpinBitmap(Bitmap bitmap);
-    public native static void blurBitmap(Object bitmap, int radius, int unpin, int width, int height, int stride);
-    public native static int needInvert(Object bitmap, int unpin, int width, int height, int stride);
+    public native static void blurBitmap(Object bitmap, int radius);
+    public native static int needInvert(Object bitmap);
     public native static void calcCDT(ByteBuffer hsvBuffer, int width, int height, ByteBuffer buffer, ByteBuffer calcBuffer);
-    public native static boolean loadWebpImage(Bitmap bitmap, ByteBuffer buffer, int len, BitmapFactory.Options options, boolean unpin);
-    public native static int convertVideoFrame(ByteBuffer src, ByteBuffer dest, int destFormat, int width, int height, int padding, int swap);
     private native static void aesIgeEncryption(ByteBuffer buffer, byte[] key, byte[] iv, boolean encrypt, int offset, int length);
     private native static void aesIgeEncryptionByteArray(byte[] buffer, byte[] key, byte[] iv, boolean encrypt, int offset, int length);
     public native static void aesCtrDecryption(ByteBuffer buffer, byte[] key, byte[] iv, int offset, int length);
@@ -77,18 +83,36 @@ public class Utilities {
     public native static void clearDir(String path, int docType, long time, boolean subdirs);
     private native static int pbkdf2(byte[] password, byte[] salt, byte[] dst, int iterations);
     public static native void stackBlurBitmap(Bitmap bitmap, int radius);
-    public static native void drawDitheredGradient(Bitmap bitmap, int[] colors, int startX, int startY, int endX, int endY);
-    //public static native int saveProgressiveJpeg(Bitmap bitmap, int width, int height, int stride, int quality, String path);
-    public static native void generateGradient(Bitmap bitmap, boolean unpin, int phase, float progress, int width, int height, int stride, int[] colors);
-    public static native void setupNativeCrashesListener(String path);
+    public static native boolean drawDitheredGradient(Bitmap bitmap, int[] colors, int startX, int startY, int endX, int endY);
+//    public static native int saveProgressiveJpeg(Bitmap bitmap, int width, int height, int stride, int quality, String path);
+    public static native void generateGradient(Bitmap bitmap, int phase, float progress, int[] colors);
+    /** The QR share backdrop as a low-res picture of its gradient (and the recolour wave), see image.cpp. */
+    public static native void generateQrBackdrop(Bitmap bitmap, Bitmap ringBitmap, float cell, int count, float[] geom, int[] colors, float[] wave);
+    public static native boolean applySoftLight(Bitmap inputBitmap, Bitmap outputBitmap, int color);
+    public static native boolean applyAlphaInvert(Bitmap inputBitmap, Bitmap outputBitmap, int intensity);
+    public static native boolean applyMultiply(Bitmap inputBitmap, Bitmap outputBitmap, float factor);
+    public static native boolean expandAlphaToBlack(Bitmap inputBitmap, Bitmap outputBitmap);
+    public static native boolean extractAlpha(Bitmap inputBitmap, Bitmap outputBitmap);
+    public static native boolean copyBitmaps(Bitmap src, Bitmap dst);
+    public static native int averageBitmapColor(Bitmap bitmap, int left, int top, int right, int bottom);
+    public static native boolean drawReplyLinePattern(Bitmap bitmap, int color1, int color2, int color3, int barHeight, boolean hasColor3);
 
     public static Bitmap stackBlurBitmapMax(Bitmap bitmap) {
+        return stackBlurBitmapMax(bitmap, false);
+    }
+
+    public static Bitmap stackBlurBitmapMax(Bitmap bitmap, boolean round) {
         int w = AndroidUtilities.dp(20);
         int h = (int) (AndroidUtilities.dp(20) * (float) bitmap.getHeight() / bitmap.getWidth());
         Bitmap scaledBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(scaledBitmap);
         canvas.save();
         canvas.scale((float) scaledBitmap.getWidth() / bitmap.getWidth(), (float) scaledBitmap.getHeight() / bitmap.getHeight());
+        if (round) {
+            Path path = new Path();
+            path.addCircle(bitmap.getWidth() / 2f, bitmap.getHeight() / 2f, Math.min(bitmap.getWidth(), bitmap.getHeight()) / 2f - 1, Path.Direction.CW);
+            canvas.clipPath(path);
+        }
         canvas.drawBitmap(bitmap, 0, 0, null);
         canvas.restore();
         Utilities.stackBlurBitmap(scaledBitmap, Math.max(10, Math.max(w, h) / 150));
@@ -137,36 +161,57 @@ public class Utilities {
         aesCbcEncryptionByteArray(buffer, key, iv.clone(), offset, length, n, encrypt);
     }
 
-    public static Integer parseInt(CharSequence value) {
+    public static int parseInt(CharSequence value) {
         if (value == null) {
             return 0;
         }
-        if (true) {
-            int val = 0;
-            try {
-                int start = -1, end;
-                for (end = 0; end < value.length(); ++end) {
-                    char character = value.charAt(end);
-                    boolean allowedChar = character == '-' || character >= '0' && character <= '9';
-                    if (allowedChar && start < 0) {
-                        start = end;
-                    } else if (!allowedChar && start >= 0) {
-                        end++;
-                        break;
-                    }
+
+        final int length = value.length();
+        int i = 0;
+        boolean negative = false;
+
+        while (i < length) {
+            char c = value.charAt(i);
+            if (c >= '0' && c <= '9') {
+                break;
+            }
+            if (c == '-' && i + 1 < length) {
+                char next = value.charAt(i + 1);
+                if (next >= '0' && next <= '9') {
+                    negative = true;
+                    i++;
+                    break;
                 }
-                if (start >= 0) {
-                    String str = value.subSequence(start, end).toString();
-                    try {
-                        val = Math.toIntExact(parseLong(str));
-                    } catch (Exception e) {
-                        val = Integer.parseInt(str);
-                    }
-                }
-            } catch (Exception ignore) {}
-            return val;
+            }
+            i++;
         }
-        return 0;
+
+        if (i >= length) {
+            return 0;
+        }
+
+        final int limit = negative ? Integer.MIN_VALUE : -Integer.MAX_VALUE;
+        final int multmin = limit / 10;
+        int result = 0;
+
+        for (; i < length; i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                break;
+            }
+            int digit = c - '0';
+
+            if (result < multmin) {
+                return negative ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+            }
+            result *= 10;
+            if (result < limit + digit) {
+                return negative ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+            }
+            result -= digit;
+        }
+
+        return negative ? result : -result;
     }
 
     private static Integer parseInt(final String s) {
@@ -239,53 +284,7 @@ public class Utilities {
     }
 
     public static boolean isGoodPrime(byte[] prime, int g) {
-        if (!(g >= 2 && g <= 7)) {
-            return false;
-        }
-
-        if (prime.length != 256 || prime[0] >= 0) {
-            return false;
-        }
-
-        BigInteger dhBI = new BigInteger(1, prime);
-
-        if (g == 2) { // p mod 8 = 7 for g = 2;
-            BigInteger res = dhBI.mod(BigInteger.valueOf(8));
-            if (res.intValue() != 7) {
-                return false;
-            }
-        } else if (g == 3) { // p mod 3 = 2 for g = 3;
-            BigInteger res = dhBI.mod(BigInteger.valueOf(3));
-            if (res.intValue() != 2) {
-                return false;
-            }
-        } else if (g == 5) { // p mod 5 = 1 or 4 for g = 5;
-            BigInteger res = dhBI.mod(BigInteger.valueOf(5));
-            int val = res.intValue();
-            if (val != 1 && val != 4) {
-                return false;
-            }
-        } else if (g == 6) { // p mod 24 = 19 or 23 for g = 6;
-            BigInteger res = dhBI.mod(BigInteger.valueOf(24));
-            int val = res.intValue();
-            if (val != 19 && val != 23) {
-                return false;
-            }
-        } else if (g == 7) { // p mod 7 = 3, 5 or 6 for g = 7.
-            BigInteger res = dhBI.mod(BigInteger.valueOf(7));
-            int val = res.intValue();
-            if (val != 3 && val != 5 && val != 6) {
-                return false;
-            }
-        }
-
-        String hex = bytesToHex(prime);
-        if (hex.equals("C71CAEB9C6B1C9048E6C522F70F13F73980D40238E3E21C14934D037563D930F48198A0AA7C14058229493D22530F4DBFA336F6E0AC925139543AED44CCE7C3720FD51F69458705AC68CD4FE6B6B13ABDC9746512969328454F18FAF8C595F642477FE96BB2A941D5BCD1D4AC8CC49880708FA9B378E3C4F3A9060BEE67CF9A4A4A695811051907E162753B56B0F6B410DBA74D8A84B2A14B3144E0EF1284754FD17ED950D5965B4B9DD46582DB1178D169C6BC465B0D6FF9CA3928FEF5B9AE4E418FC15E83EBEA0F87FA9FF5EED70050DED2849F47BF959D956850CE929851F0D8115F635B105EE2E4E15D04B2454BF6F4FADF034B10403119CD8E3B92FCC5B")) {
-            return true;
-        }
-
-        BigInteger dhBI2 = dhBI.subtract(BigInteger.valueOf(1)).divide(BigInteger.valueOf(2));
-        return !(!dhBI.isProbablePrime(30) || !dhBI2.isProbablePrime(30));
+        return ConnectionsManager.native_isGoodPrime(prime, g);
     }
 
     public static boolean isGoodGaAndGb(BigInteger g_a, BigInteger p) {
@@ -449,16 +448,45 @@ public class Utilities {
                 (byte) value};
     }
 
+    // image keys hash file paths on every bind: MessageDigest.getInstance per call was a visible part of it
+    private static final ThreadLocal<java.security.MessageDigest> md5Digest = new ThreadLocal<>();
+    private static final char[] md5HexDigits = "0123456789abcdef".toCharArray();
+
     public static String MD5(String md5) {
         if (md5 == null) {
             return null;
         }
         try {
-            java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
+            java.security.MessageDigest md = md5Digest.get();
+            if (md == null) {
+                md = java.security.MessageDigest.getInstance("MD5");
+                md5Digest.set(md);
+            }
+            // digest() resets the instance, so the thread's one is ready for the next call
             byte[] array = md.digest(AndroidUtilities.getStringBytes(md5));
+            char[] hex = new char[array.length * 2];
+            for (int a = 0; a < array.length; a++) {
+                final int v = array[a] & 0xFF;
+                hex[a * 2] = md5HexDigits[v >>> 4];
+                hex[a * 2 + 1] = md5HexDigits[v & 0x0F];
+            }
+            return new String(hex);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            FileLog.e(e);
+        }
+        return null;
+    }
+
+    public static String SHA256(String x) {
+        if (x == null) {
+            return null;
+        }
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] array = md.digest(AndroidUtilities.getStringBytes(x));
             StringBuilder sb = new StringBuilder();
-            for (byte b : array) {
-                sb.append(Integer.toHexString((b & 0xFF) | 0x100).substring(1, 3));
+            for (int a = 0; a < array.length; a++) {
+                sb.append(Integer.toHexString((array[a] & 0xFF) | 0x100).substring(1, 3));
             }
             return sb.toString();
         } catch (java.security.NoSuchAlgorithmException e) {
@@ -471,6 +499,10 @@ public class Utilities {
         return Math.max(Math.min(value, maxValue), minValue);
     }
 
+    public static long clamp(long value, long maxValue, long minValue) {
+        return Math.max(Math.min(value, maxValue), minValue);
+    }
+
     public static float clamp(float value, float maxValue, float minValue) {
         if (Float.isNaN(value)) {
             return minValue;
@@ -479,6 +511,24 @@ public class Utilities {
             return maxValue;
         }
         return Math.max(Math.min(value, maxValue), minValue);
+    }
+
+    public static float clamp01(float value) {
+        return clamp(value, 1f, 0f);
+    }
+
+    public static double clamp(double value, double maxValue, double minValue) {
+        if (Double.isNaN(value)) {
+            return minValue;
+        }
+        if (Double.isInfinite(value)) {
+            return maxValue;
+        }
+        return Math.max(Math.min(value, maxValue), minValue);
+    }
+
+    public static float dist(float x1, float y1, float x2, float y2) {
+        return (float) Math.sqrt((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2));
     }
 
     public static String generateRandomString() {
@@ -510,8 +560,24 @@ public class Utilities {
         public void run(T arg);
     }
 
+    public static interface CallbackVoidReturn<ReturnType> {
+        public ReturnType run();
+    }
+
+    public static interface Callback0Return<ReturnType> {
+        public ReturnType run();
+    }
+
     public static interface CallbackReturn<Arg, ReturnType> {
         public ReturnType run(Arg arg);
+    }
+
+    public static interface Callback2Return<T1, T2, ReturnType> {
+        public ReturnType run(T1 arg, T2 arg2);
+    }
+
+    public static interface Callback3Return<T1, T2, T3, ReturnType> {
+        public ReturnType run(T1 arg, T2 arg2, T3 arg3);
     }
 
     public static interface Callback2<T, T2> {
@@ -520,6 +586,25 @@ public class Utilities {
 
     public static interface Callback3<T, T2, T3> {
         public void run(T arg, T2 arg2, T3 arg3);
+    }
+
+    public static interface Callback4<T, T2, T3, T4> {
+        public void run(T arg, T2 arg2, T3 arg3, T4 arg4);
+    }
+
+    public static interface Callback4Return<T, T2, T3, T4, ReturnType> {
+        public ReturnType run(T arg, T2 arg2, T3 arg3, T4 arg4);
+    }
+    public static interface Callback5<T, T2, T3, T4, T5> {
+        public void run(T arg, T2 arg2, T3 arg3, T4 arg4, T5 arg5);
+    }
+
+    public static interface Callback5Return<T, T2, T3, T4, T5, ReturnType> {
+        public ReturnType run(T arg, T2 arg2, T3 arg3, T4 arg4, T5 arg5);
+    }
+
+    public static interface IndexedConsumer<T> {
+        void accept(T t, int index);
     }
 
     public static <Key, Value> Value getOrDefault(HashMap<Key, Value> map, Key key, Value defaultValue) {
@@ -558,5 +643,53 @@ public class Utilities {
         for (int i = 0; i < actions.length; ++i) {
             actions[i].run(checkFinish);
         }
+    }
+
+    public static DispatchQueue getOrCreatePlayerQueue() {
+        if (videoPlayerQueue == null) {
+            videoPlayerQueue = new DispatchQueue("playerQueue");
+        }
+        return videoPlayerQueue;
+    }
+
+    public static boolean isNullOrEmpty(final Collection<?> list) {
+        return list == null || list.isEmpty();
+    }
+
+    public static Uri uriParseSafe(String link) {
+        try {
+            return Uri.parse(link);
+        } catch (Exception ignore) {
+            return null;
+        }
+    }
+
+    public static <T> void swapItems(List<T> list, int index1, int index2) {
+        T temp = list.get(index1);
+        list.set(index1, list.get(index2));
+        list.set(index2, temp);
+    }
+
+    public static long tryParseLong(String str, long defaultValue) {
+        try {
+            return Long.parseLong(str);
+        } catch (Exception e) {
+            return defaultValue;
+        }
+    }
+
+    public static int divCeil(int a, int b) {
+        return (a + b - 1) / b;
+    }
+
+
+
+    public enum libyuv_ScaleFilter {
+        None, Linear, Bilinear, Box
+    }
+
+    private static native boolean nLibyuvARGBSaleBitmap(Bitmap src, Bitmap dst, int filterMode);
+    public static boolean libyuvARGBSaleBitmap(Bitmap src, Bitmap dst, libyuv_ScaleFilter mode) {
+        return nLibyuvARGBSaleBitmap(src, dst, mode.ordinal());
     }
 }

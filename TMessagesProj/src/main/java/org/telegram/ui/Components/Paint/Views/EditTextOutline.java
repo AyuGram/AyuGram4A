@@ -1,10 +1,13 @@
 package org.telegram.ui.Components.Paint.Views;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.CornerPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
@@ -15,9 +18,10 @@ import android.text.StaticLayout;
 import android.text.TextPaint;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.CornerPath;
+import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EditTextBoldCursor;
-
-import java.util.Arrays;
 
 public class EditTextOutline extends EditTextBoldCursor {
 
@@ -29,9 +33,10 @@ public class EditTextOutline extends EditTextBoldCursor {
     private int mStrokeColor;
     private float mStrokeWidth;
     private int mFrameColor;
-    private Path path = new Path();
+    private CornerPath path = new CornerPath();
 
     private RectF[] lines;
+    public RectF framePadding;
     private boolean isFrameDirty;
 
     public EditTextOutline(Context context) {
@@ -42,7 +47,15 @@ public class EditTextOutline extends EditTextBoldCursor {
 
         mUpdateCachedBitmap = true;
         isFrameDirty = true;
+        setFrameRoundRadius(dp(16));
         textPaint.setStyle(Paint.Style.FILL_AND_STROKE);
+    }
+
+    private float lastFrameRoundRadius;
+    private void setFrameRoundRadius(float roundRadius) {
+        if (Math.abs(lastFrameRoundRadius - roundRadius) > 0.1f) {
+            paint.setPathEffect(new CornerPathEffect(lastFrameRoundRadius = roundRadius));
+        }
     }
 
     protected void onTextChanged(CharSequence text, int start, int before, int after) {
@@ -66,6 +79,15 @@ public class EditTextOutline extends EditTextBoldCursor {
     }
 
     @Override
+    protected void onScrollChanged(int horiz, int vert, int oldHoriz, int oldVert) {
+        super.onScrollChanged(horiz, vert, oldHoriz, oldVert);
+        if (horiz != oldHoriz) {
+            isFrameDirty = true; // the frame is clamped to the visible part
+            invalidate();
+        }
+    }
+
+    @Override
     public void setGravity(int gravity) {
         super.setGravity(gravity);
         mUpdateCachedBitmap = true;
@@ -81,10 +103,11 @@ public class EditTextOutline extends EditTextBoldCursor {
 
     public void setFrameColor(int frameColor) {
         if (mFrameColor == 0 && frameColor != 0) {
-            setPadding(AndroidUtilities.dp(7 + 12), AndroidUtilities.dp(7), AndroidUtilities.dp(7 + 12), AndroidUtilities.dp(7));
-            setCursorColor(0xff000000);
+            setPadding(dp(7 + 12), dp(7), dp(7 + 12), dp(7));
+            setCursorColor(0xffffffff);
+//            setCursorColor(0xff000000);
         } else if (mFrameColor != 0 && frameColor == 0) {
-            setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7));
+            setPadding(dp(7), dp(7), dp(7), dp(7));
             setCursorColor(0xffffffff);
         }
         mFrameColor = frameColor;
@@ -146,7 +169,8 @@ public class EditTextOutline extends EditTextBoldCursor {
             canvas.drawBitmap(mCache, 0, 0, textPaint);
         }
         if (mFrameColor != 0) {
-            // have you heard about CornerPathEffect?
+            canvas.save();
+            canvas.translate(getPaddingLeft(), getPaddingTop());
             paint.setColor(mFrameColor);
             Layout layout = getLayout();
             if (layout == null) {
@@ -165,97 +189,205 @@ public class EditTextOutline extends EditTextBoldCursor {
                     }
                     lines[i].set(layout.getLineLeft(i), layout.getLineTop(i), layout.getLineRight(i), layout.getLineBottom(i));
 
-                    if (lines[i].width() > AndroidUtilities.dp(1)) {
-                        int pad = AndroidUtilities.dp(6);
-                        lines[i].right += AndroidUtilities.dp(32);
-                        lines[i].bottom += pad;
+                    if (lines[i].width() > dp(1)) {
+                        // (with a highlight of the word being said: as far from it at the sides as above and below it)
+                        lines[i].inset(tallFrame ? -getTextSize() * (SPOKEN_PADDING + SPOKEN_FRAME_GAP) : -getTextSize() / 3f, 0);
+                        lines[i].top += AndroidUtilities.dpf2(1.2f);
+                        lines[i].bottom += AndroidUtilities.dpf2(1);
+                        // within the view; a single-line text (captions) lies on an endless line the view is scrolled along
+                        lines[i].left = Math.max(getScrollX() - getPaddingLeft(), lines[i].left);
+                        lines[i].right = Math.min(getScrollX() + getWidth() - getPaddingLeft(), lines[i].right);
                     } else {
                         lines[i].left = lines[i].right;
                     }
+
+                    if (tallFrame && lines[i].width() > 0) {
+                        // room above and below the highlight of the word being said (see spokenWordRect)
+                        final Paint.FontMetrics fm = getPaint().getFontMetrics();
+                        final float base = layout.getLineBaseline(i), gap = getTextSize() * (SPOKEN_PADDING + SPOKEN_FRAME_GAP);
+                        lines[i].top = Math.max(-getPaddingTop(), base + fm.ascent * SPOKEN_ASCENT - gap);
+                        lines[i].bottom = Math.min(getHeight() - getPaddingTop(), base + fm.descent * SPOKEN_DESCENT + gap);
+                    }
+
+                    if (i > 0 && lines[i - 1].width() > 0) {
+                        lines[i - 1].bottom = lines[i].top;
+                    }
                 }
+                if (framePadding == null) {
+                    framePadding = new RectF();
+                }
+                framePadding.left = getMeasuredWidth();
+                framePadding.top = getMeasuredHeight();
+                framePadding.bottom = 0;
+                framePadding.right = 0;
+                for (int i = 0; i < lines.length; ++i) {
+                    framePadding.left = Math.min(framePadding.left, getPaddingLeft() + lines[i].left);
+                    framePadding.top = Math.min(framePadding.top, getPaddingTop() + lines[i].top);
+                    framePadding.right = Math.max(framePadding.right, getPaddingLeft() + lines[i].right);
+                    framePadding.bottom = Math.max(framePadding.bottom, getPaddingTop() + lines[i].bottom);
+                }
+                framePadding.right = getMeasuredWidth() - framePadding.right;
+                framePadding.bottom = getMeasuredHeight() - framePadding.bottom;
             }
             path.rewind();
-
-            float rad = AndroidUtilities.dp(16);
-            float cornersOffset = AndroidUtilities.dp(8);
-
-            for (int i = 0; i < lines.length; i++) {
+            float r = getTextSize() / 3f, mr = r * 1.5f;
+            for (int i = 1; i < lines.length; ++i) {
+                RectF above = lines[i - 1];
+                RectF line = lines[i];
+                if (above.width() < dp(1) || line.width() < dp(1)) {
+                    continue;
+                }
+                boolean traceback = false;
+                if (Math.abs(above.left - line.left) < mr) {
+                    line.left = above.left = Math.min(line.left, above.left);
+                    traceback = true;
+                }
+                if (Math.abs(above.right - line.right) < mr) {
+                    line.right = above.right = Math.max(line.right, above.right);
+                    traceback = true;
+                }
+                if (traceback) {
+                    for (int j = i; j >= 1; --j) {
+                        above = lines[j - 1];
+                        line = lines[j];
+                        if (above.width() < dp(1) || line.width() < dp(1)) {
+                            continue;
+                        }
+                        if (Math.abs(above.left - line.left) < mr) {
+                            line.left = above.left = Math.min(line.left, above.left);
+                        }
+                        if (Math.abs(above.right - line.right) < mr) {
+                            line.right = above.right = Math.max(line.right, above.right);
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < lines.length; ++i) {
                 if (lines[i].width() == 0) {
                     continue;
                 }
-
-                if (i != lines.length - 1 && lines[i].left > lines[i + 1].left) { // Left top arc corner
-                    if (lines[i].left - lines[i + 1].left > rad + cornersOffset) {
-                        float bottom = lines[i + 1].top;
-                        AndroidUtilities.rectTmp.set(lines[i].left - rad * 2, bottom - rad * 2, lines[i].left, bottom);
-                        path.moveTo(AndroidUtilities.rectTmp.left, AndroidUtilities.rectTmp.bottom);
-                        path.arcTo(AndroidUtilities.rectTmp, 90, -90);
-                        path.lineTo(AndroidUtilities.rectTmp.right, AndroidUtilities.rectTmp.bottom);
-                        path.lineTo(AndroidUtilities.rectTmp.left, AndroidUtilities.rectTmp.bottom);
-                    }
-                }
-
-                if (i != lines.length - 1 && lines[i].right < lines[i + 1].right) { // Right top arc corner
-                    if (lines[i + 1].right - lines[i].right > rad + cornersOffset) {
-                        float bottom = lines[i + 1].top;
-                        AndroidUtilities.rectTmp.set(lines[i].right, bottom - rad * 2, lines[i].right + rad * 2, bottom);
-                        path.moveTo(AndroidUtilities.rectTmp.right, AndroidUtilities.rectTmp.bottom);
-                        path.arcTo(AndroidUtilities.rectTmp, 90, 90);
-                        path.lineTo(AndroidUtilities.rectTmp.left, AndroidUtilities.rectTmp.bottom);
-                        path.lineTo(AndroidUtilities.rectTmp.right, AndroidUtilities.rectTmp.bottom);
-                    }
-                }
-
-                if (i != 0 && lines[i].left > lines[i - 1].left) { // Left bottom arc corner
-                    if (lines[i].left - lines[i - 1].left > rad + cornersOffset) {
-                        float top = lines[i - 1].bottom;
-                        AndroidUtilities.rectTmp.set(lines[i].left - rad * 2, top, lines[i].left, top + rad * 2);
-                        path.moveTo(AndroidUtilities.rectTmp.left, AndroidUtilities.rectTmp.top);
-                        path.arcTo(AndroidUtilities.rectTmp, -90, 90);
-                        path.lineTo(AndroidUtilities.rectTmp.right, AndroidUtilities.rectTmp.top);
-                        path.lineTo(AndroidUtilities.rectTmp.left, AndroidUtilities.rectTmp.top);
-                    } else {
-                        lines[i].left = lines[i - 1].left;
-                    }
-                }
-                if (i != 0 && lines[i].right < lines[i - 1].right) { // Right bottom arc corner
-                    if (lines[i - 1].right - lines[i].right > rad + cornersOffset) {
-                        float top = lines[i - 1].bottom;
-                        AndroidUtilities.rectTmp.set(lines[i].right, top, lines[i].right + rad * 2, top + rad * 2);
-                        path.moveTo(AndroidUtilities.rectTmp.right, AndroidUtilities.rectTmp.top);
-                        path.arcTo(AndroidUtilities.rectTmp, -90, -90);
-                        path.lineTo(AndroidUtilities.rectTmp.left, AndroidUtilities.rectTmp.top);
-                        path.lineTo(AndroidUtilities.rectTmp.right, AndroidUtilities.rectTmp.top);
-                    } else {
-                        lines[i].right = lines[i - 1].right;
-                    }
-                }
+                path.addRect(lines[i], Path.Direction.CW);
             }
-
-            float[] radii = new float[8];
-            for (int i = 0; i < lines.length; i++) {
-                Arrays.fill(radii, 0);
-
-                if (i == 0 || lines[i].left < lines[i - 1].left || lines[i - 1].width() == 0) {
-                    radii[0] = radii[1] = rad; // Top left corner
-                }
-                if (i == 0 || lines[i].right > lines[i - 1].right || lines[i - 1].width() == 0) {
-                    radii[2] = radii[3] = rad; // Top right corner
-                }
-                if (i == lines.length - 1 || lines[i + 1].left > lines[i].left || lines[i + 1].width() == 0) {
-                    radii[6] = radii[7] = rad; // Bottom left corner
-                }
-                if (i == lines.length - 1 || lines[i + 1].right < lines[i].right || lines[i + 1].width() == 0) {
-                    radii[4] = radii[5] = rad; // Bottom right corner
-                }
-
-                AndroidUtilities.rectTmp.set(lines[i]);
-                path.addRoundRect(AndroidUtilities.rectTmp, radii, Path.Direction.CW);
-            }
-            path.close();
-
+            path.closeRects();
+            setFrameRoundRadius(r);
             canvas.drawPath(path, paint);
+            canvas.restore();
+        } else {
+            framePadding = null;
         }
+        drawSpokenWord(canvas);
         super.onDraw(canvas);
+    }
+
+    // ---------------------------------------------------------------- the word being said (video captions)
+    // As in voice messages (ChatMessageCell.drawSpokenWord): a rounded highlight behind the word, scaling 0.75 → 1 as it
+    // fades in, and sliding to the next word of the line with a 1 → 0.8 → 1 bounce. Here it's a function of the video's
+    // time alone, so the preview (playing, paused, seeking) and the exported video's frames draw the same thing.
+
+    private static final long SPOKEN_APPEAR_MS = 220, SPOKEN_MOVE_MS = 240;
+    // the highlight goes around the word's letters (this much of the font's ascent and descent: its ascenders and
+    // descenders, not the room above and below them) with the same padding on all four sides; a frame keeps a gap from it
+    private static final float SPOKEN_ASCENT = .86f, SPOKEN_DESCENT = .9f, SPOKEN_PADDING = .14f, SPOKEN_FRAME_GAP = .12f;
+
+    private boolean tallFrame;
+
+    /** The frame (the framed styles) is as tall as the spoken word's highlight needs, for a text that has one. */
+    public void setTallFrame(boolean tall) {
+        if (tallFrame == tall) return;
+        tallFrame = tall;
+        isFrameDirty = true;
+        invalidate();
+    }
+    private static final int SPOKEN_NONE = -1, SPOKEN_ANIMATING = -2;
+
+    private int[] spokenWords; // 4 ints a word: char start, char end (in the text), start ms, end ms
+    private long spokenTime;
+    private int spokenDrawn = Integer.MIN_VALUE;
+    private Paint spokenPaint;
+    private final Path spokenPath = new Path();
+    private final RectF spokenRect = new RectF(), spokenFrom = new RectF();
+
+    /** The text's words with their times (null: no highlight). */
+    public void setSpokenWords(int[] words) {
+        if (spokenWords == words) return;
+        spokenWords = words;
+        spokenDrawn = Integer.MIN_VALUE;
+        invalidate();
+    }
+
+    /** The video's time now; true when what is drawn changes with it (the view is invalidated then). */
+    public boolean setSpokenTime(long ms) {
+        spokenTime = ms;
+        if (spokenWords == null) return false;
+        final int index = spokenIndex(ms);
+        final int state = index < 0 ? SPOKEN_NONE : ms - spokenWords[index * 4 + 2] < Math.max(SPOKEN_APPEAR_MS, SPOKEN_MOVE_MS) ? SPOKEN_ANIMATING : index;
+        if (state == spokenDrawn && state != SPOKEN_ANIMATING) return false;
+        spokenDrawn = state;
+        invalidate();
+        return true;
+    }
+
+    /** The last word begun: it stays lit through the pause after it. */
+    private int spokenIndex(long ms) {
+        int index = -1;
+        for (int i = 0; i * 4 + 3 < spokenWords.length; ++i) {
+            if (spokenWords[i * 4 + 2] > ms) break;
+            index = i;
+        }
+        return index;
+    }
+
+    private boolean spokenWordRect(Layout layout, int index, RectF out) {
+        final int start = spokenWords[index * 4], end = spokenWords[index * 4 + 1];
+        if (start < 0 || start >= end || end > layout.getText().length()) return false;
+        spokenPath.rewind();
+        layout.getSelectionPath(start, end, spokenPath);
+        spokenPath.computeBounds(out, false);
+        if (out.isEmpty()) return false;
+        final Paint.FontMetrics fm = getPaint().getFontMetrics();
+        final float base = layout.getLineBaseline(layout.getLineForOffset(start)), padding = getTextSize() * SPOKEN_PADDING;
+        out.set(out.left - padding, base + fm.ascent * SPOKEN_ASCENT - padding, out.right + padding, base + fm.descent * SPOKEN_DESCENT + padding);
+        return true;
+    }
+
+    private void drawSpokenWord(Canvas canvas) {
+        final Layout layout = getLayout();
+        if (spokenWords == null || layout == null) return;
+        final int index = spokenIndex(spokenTime);
+        if (index < 0 || !spokenWordRect(layout, index, spokenRect)) return;
+        final long dt = spokenTime - spokenWords[index * 4 + 2];
+        float scale = 1f, alpha = 1f;
+        if (index > 0 && spokenWordRect(layout, index - 1, spokenFrom) && Math.abs(spokenFrom.centerY() - spokenRect.centerY()) < 1f) {
+            // the next word of the line: slides there, shrinking to 0.8 halfway and back to 1 as it lands
+            if (dt < SPOKEN_MOVE_MS) {
+                final float t = dt / (float) SPOKEN_MOVE_MS;
+                final float e = CubicBezierInterpolator.EASE_OUT_QUINT.getInterpolation(t);
+                spokenRect.set(
+                    AndroidUtilities.lerp(spokenFrom.left, spokenRect.left, e),
+                    AndroidUtilities.lerp(spokenFrom.top, spokenRect.top, e),
+                    AndroidUtilities.lerp(spokenFrom.right, spokenRect.right, e),
+                    AndroidUtilities.lerp(spokenFrom.bottom, spokenRect.bottom, e)
+                );
+                scale = 1f - .2f * (float) Math.sin(Math.PI * e); // on the same curve as the slide
+            }
+        } else {
+            // the first word (of the caption, of a line): appears, 0.75 → 1 as it fades in
+            final float v = CubicBezierInterpolator.EASE_OUT_QUINT.getInterpolation(Math.min(1f, dt / (float) SPOKEN_APPEAR_MS));
+            scale = .75f + .25f * v;
+            alpha = v;
+        }
+        if (spokenPaint == null) spokenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        spokenPaint.setColor(Theme.multAlpha(getCurrentTextColor(), .3f * alpha));
+        final float r = getTextSize() * .25f;
+        canvas.save();
+        canvas.translate(getPaddingLeft(), getPaddingTop());
+        canvas.scale(scale, scale, spokenRect.centerX(), spokenRect.centerY());
+        canvas.drawRoundRect(spokenRect, r, r, spokenPaint);
+        canvas.restore();
+    }
+
+    @Override
+    public boolean onTextContextMenuItem(int id) {
+        return super.onTextContextMenuItem(id);
     }
 }

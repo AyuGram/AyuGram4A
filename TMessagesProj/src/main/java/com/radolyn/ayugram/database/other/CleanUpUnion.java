@@ -1,0 +1,20 @@
+/*
+ * This is the source code of AyuGram for Android.
+ *
+ * We do not and cannot prevent the use of our code,
+ * but be respectful and credit the original author.
+ *
+ * Copyright @Radolyn, 2026
+ *
+ * Licensed under the GNU GPL v. 3 or later, with the additional terms
+ * in ADDITIONAL_TERMS.md at the root of the repository.
+ */
+
+package com.radolyn.ayugram.database.other;
+
+public class CleanUpUnion {
+    public long fakeId;
+    public String mediaPath;
+    public long entityCreateDate;
+    public String msgType;
+}

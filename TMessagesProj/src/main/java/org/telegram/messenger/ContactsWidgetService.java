@@ -20,9 +20,10 @@ import android.widget.RemoteViewsService;
 
 import androidx.collection.LongSparseArray;
 
-import com.google.android.exoplayer2.util.Log;
+import com.exteragram.messenger.ExteraConfig;
 
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.EditWidgetActivity;
@@ -45,7 +46,7 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
     private AccountInstance accountInstance;
     private Paint roundPaint;
     private RectF bitmapRect;
-    private LongSparseArray<TLRPC.Dialog> dialogs = new LongSparseArray<>();
+    private LongSparseArray<TLGen_Dialog> dialogs = new LongSparseArray<>();
     private boolean deleted;
 
     public ContactsRemoteViewsFactory(Context context, Intent intent) {
@@ -79,11 +80,11 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
     public RemoteViews getViewAt(int position) {
         if (deleted) {
             RemoteViews rv = new RemoteViews(mContext.getPackageName(), R.layout.widget_deleted);
-            rv.setTextViewText(R.id.widget_deleted_text, LocaleController.getString("WidgetLoggedOff", R.string.WidgetLoggedOff));
+            rv.setTextViewText(R.id.widget_deleted_text, LocaleController.getString(R.string.WidgetLoggedOff));
             return rv;
         } else if (position >= getCount() - 1) {
             RemoteViews rv = new RemoteViews(mContext.getPackageName(), R.layout.widget_edititem);
-            rv.setTextViewText(R.id.widget_edititem_text, LocaleController.getString("TapToEditWidgetShort", R.string.TapToEditWidgetShort));
+            rv.setTextViewText(R.id.widget_edititem_text, LocaleController.getString(R.string.TapToEditWidgetShort));
             Bundle extras = new Bundle();
             extras.putInt("appWidgetId", appWidgetId);
             extras.putInt("appWidgetType", EditWidgetActivity.TYPE_CONTACTS);
@@ -105,16 +106,16 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
                 String name;
 
                 TLRPC.FileLocation photoPath = null;
-                TLRPC.User user = null;
-                TLRPC.Chat chat = null;
+                TLGen_User user = null;
+                TLGen_Chat chat = null;
                 if (DialogObject.isUserDialog(id)) {
                     user = accountInstance.getMessagesController().getUser(id);
                     if (UserObject.isUserSelf(user)) {
-                        name = LocaleController.getString("SavedMessages", R.string.SavedMessages);
+                        name = LocaleController.getString(R.string.SavedMessages);
                     } else if (UserObject.isReplyUser(user)) {
-                        name = LocaleController.getString("RepliesTitle", R.string.RepliesTitle);
+                        name = LocaleController.getString(R.string.RepliesTitle);
                     } else if (UserObject.isDeleted(user)) {
-                        name = LocaleController.getString("HiddenName", R.string.HiddenName);
+                        name = LocaleController.getString(R.string.HiddenName);
                     } else {
                         name = UserObject.getFirstName(user);
                     }
@@ -155,9 +156,11 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
                                 avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_SAVED);
                             }
                         } else {
-                            avatarDrawable = new AvatarDrawable(chat);
+                            avatarDrawable = new AvatarDrawable();
+                            avatarDrawable.setInfo(accountInstance.getCurrentAccount(), chat);
                         }
                         avatarDrawable.setBounds(0, 0, size, size);
+                        avatarDrawable.setRoundRadius(ExteraConfig.getAvatarCorners(size, true, chat != null && chat.forum));
                         avatarDrawable.draw(canvas);
                     } else {
                         BitmapShader shader = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
@@ -168,9 +171,10 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
                         float scale = size / (float) bitmap.getWidth();
                         canvas.save();
                         canvas.scale(scale, scale);
+                        float cornerRadius = ExteraConfig.getAvatarCorners(bitmap.getWidth(), true, chat != null && chat.forum);
                         roundPaint.setShader(shader);
                         bitmapRect.set(0, 0, bitmap.getWidth(), bitmap.getHeight());
-                        canvas.drawRoundRect(bitmapRect, bitmap.getWidth(), bitmap.getHeight(), roundPaint);
+                        canvas.drawRoundRect(bitmapRect, cornerRadius, cornerRadius, roundPaint);
                         canvas.restore();
                     }
                     canvas.setBitmap(null);
@@ -179,7 +183,7 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
                     FileLog.e(e);
                 }
 
-                TLRPC.Dialog dialog = dialogs.get(id);
+                TLGen_Dialog dialog = dialogs.get(id);
 
                 if (dialog != null && dialog.unread_count > 0) {
                     String count;
@@ -232,8 +236,8 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
         if (accountInstance == null || !accountInstance.getUserConfig().isClientActivated()) {
             return;
         }
-        ArrayList<TLRPC.User> users = new ArrayList<>();
-        ArrayList<TLRPC.Chat> chats = new ArrayList<>();
+        ArrayList<TLGen_User> users = new ArrayList<>();
+        ArrayList<TLGen_Chat> chats = new ArrayList<>();
         LongSparseArray<TLRPC.Message> messages = new LongSparseArray<>();
         accountInstance.getMessagesStorage().getWidgetDialogs(appWidgetId, 1, dids, dialogs, messages, users, chats);
         accountInstance.getMessagesController().putUsers(users, true);

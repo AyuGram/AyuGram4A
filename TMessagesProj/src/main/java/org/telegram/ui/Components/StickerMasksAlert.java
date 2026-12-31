@@ -33,33 +33,28 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.core.math.MathUtils;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearSmoothScroller;
-import androidx.recyclerview.widget.LinearSmoothScrollerCustom;
+import org.telegram.ui.recyclerview.LinearSmoothScrollerCustom;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.DocumentObject;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLoader;
-import org.telegram.messenger.ImageLocation;
-import org.telegram.messenger.ImageReceiver;
-import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
-import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
-import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.EmptyCell;
 import org.telegram.ui.Cells.StickerEmojiCell;
 import org.telegram.ui.Cells.StickerSetNameCell;
@@ -138,7 +133,7 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
 
     private ContentPreviewViewer.ContentPreviewViewerDelegate contentPreviewViewerDelegate = new ContentPreviewViewer.ContentPreviewViewerDelegate() {
         @Override
-        public void sendSticker(TLRPC.Document sticker, String query, Object parent, boolean notify, int scheduleDate) {
+        public void sendSticker(TLRPC.Document sticker, String query, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
             delegate.onStickerSelected(parent, sticker);
         }
 
@@ -158,7 +153,7 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
         }
 
         @Override
-        public void openSet(TLRPC.InputStickerSet set, boolean clearsInputField) {
+        public void openSet(TLGen_InputStickerSet set, boolean clearsInputField) {
 
         }
 
@@ -242,11 +237,11 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
             searchEditText.setSingleLine(true);
             searchEditText.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
             if (type == 0) {
-                searchEditText.setHint(LocaleController.getString("SearchStickersHint", R.string.SearchStickersHint));
+                searchEditText.setHint(LocaleController.getString(R.string.SearchStickersHint));
             } else if (type == 1) {
-                searchEditText.setHint(LocaleController.getString("SearchEmojiHint", R.string.SearchEmojiHint));
+                searchEditText.setHint(LocaleController.getString(R.string.SearchEmojiHint));
             } else if (type == 2) {
-                searchEditText.setHint(LocaleController.getString("SearchGifsTitle", R.string.SearchGifsTitle));
+                searchEditText.setHint(LocaleController.getString(R.string.SearchGifsTitle));
             }
             searchEditText.setCursorColor(0xffffffff);
             searchEditText.setCursorSize(AndroidUtilities.dp(20));
@@ -320,9 +315,9 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
 
         currentType = MediaDataController.TYPE_IMAGE;
 
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.stickersDidLoad);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.recentDocumentsDidLoad);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.stickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.recentDocumentsDidLoad);
         MediaDataController.getInstance(currentAccount).loadRecents(MediaDataController.TYPE_IMAGE, false, true, false);
         MediaDataController.getInstance(currentAccount).loadRecents(MediaDataController.TYPE_MASK, false, true, false);
         MediaDataController.getInstance(currentAccount).loadRecents(MediaDataController.TYPE_FAVE, false, true, false);
@@ -494,10 +489,8 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
             }
 
             SparseArray<ArrayList<ImageViewEmoji>> viewsGroupedByLines = new SparseArray<>();
-            ArrayList<DrawingInBackgroundLine> lineDrawables = new ArrayList<>();
-            ArrayList<DrawingInBackgroundLine> lineDrawablesTmp = new ArrayList<>();
             ArrayList<ArrayList<ImageViewEmoji>> unusedArrays = new ArrayList<>();
-            ArrayList<DrawingInBackgroundLine> unusedLineDrawables = new ArrayList<>();
+            EmojiLine emojiLine = new EmojiLine();
 
             @Override
             protected void dispatchDraw(Canvas canvas) {
@@ -526,55 +519,22 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
                     }
                 }
 
-                lineDrawablesTmp.clear();
-                lineDrawablesTmp.addAll(lineDrawables);
-                lineDrawables.clear();
-
                 long time = System.currentTimeMillis();
                 for (int i = 0; i < viewsGroupedByLines.size(); i++) {
                     ArrayList<ImageViewEmoji> arrayList = viewsGroupedByLines.valueAt(i);
                     ImageViewEmoji firstView = arrayList.get(0);
-                    int position = firstView.position;
-                    DrawingInBackgroundLine drawable = null;
-                    for (int k = 0; k < lineDrawablesTmp.size(); k++) {
-                        if (lineDrawablesTmp.get(k).position == position) {
-                            drawable = lineDrawablesTmp.get(k);
-                            lineDrawablesTmp.remove(k);
-                            break;
-                        }
-                    }
-                    if (drawable == null) {
-                        if (!unusedLineDrawables.isEmpty()) {
-                            drawable = unusedLineDrawables.remove(unusedLineDrawables.size() - 1);
-                        } else {
-                            drawable = new DrawingInBackgroundLine();
-                        }
-                        drawable.position = position;
-                        drawable.onAttachToWindow();
-                    }
-                    lineDrawables.add(drawable);
-                    drawable.imageViewEmojis = arrayList;
+                    emojiLine.imageViewEmojis = arrayList;
                     canvas.save();
                     canvas.translate(firstView.getLeft(), firstView.getY() + firstView.getPaddingTop());
-                    drawable.startOffset = firstView.getLeft();
+                    emojiLine.startOffset = firstView.getLeft();
                     int w = getMeasuredWidth() - firstView.getLeft() * 2;
                     int h = firstView.getMeasuredHeight() - firstView.getPaddingBottom();
                     if (w > 0 && h > 0) {
-                        drawable.draw(canvas, time, w, h, 1f);
+                        emojiLine.draw(canvas, time, 1f);
                     }
                     canvas.restore();
                 }
-
-                for (int i = 0; i < lineDrawablesTmp.size(); i++) {
-                    if (unusedLineDrawables.size() < 3) {
-                        unusedLineDrawables.add(lineDrawablesTmp.get(i));
-                        lineDrawablesTmp.get(i).imageViewEmojis = null;
-                        lineDrawablesTmp.get(i).reset();
-                    } else {
-                        lineDrawablesTmp.get(i).onDetachFromWindow();
-                    }
-                }
-                lineDrawablesTmp.clear();
+                emojiLine.imageViewEmojis = null;
             }
         };
         gridView.setLayoutManager(stickersLayoutManager = new GridLayoutManager(context, 5) {
@@ -666,7 +626,7 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
         gridView.setOnItemClickListener(stickersOnItemClickListener);
         containerView.addView(gridView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-        stickersTab = new ScrollSlidingTabStrip(context, resourcesProvider) {
+        stickersTab = new ScrollSlidingTabStrip(context, resourcesProvider, false) {
             @Override
             public boolean onInterceptTouchEvent(MotionEvent ev) {
                 if (getParent() != null) {
@@ -972,76 +932,13 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
         }
     }
 
-    private class DrawingInBackgroundLine extends DrawingInBackgroundThreadDrawable {
-        public int position;
+    private class EmojiLine {
         public int startOffset;
         ArrayList<ImageViewEmoji> imageViewEmojis;
-        ArrayList<ImageViewEmoji> drawInBackgroundViews = new ArrayList<>();
-
-        @Override
-        public void draw(Canvas canvas, long time, int w, int h, float alpha) {
-            if (imageViewEmojis == null) {
-                return;
-            }
-            boolean drawInUi = imageViewEmojis.size() <= 4 || SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_LOW || !LiteMode.isEnabled(LiteMode.FLAG_ANIMATED_EMOJI_KEYBOARD);
-            if (!drawInUi) {
-//                boolean animatedExpandIn = animateExpandStartTime > 0 && (SystemClock.elapsedRealtime() - animateExpandStartTime) < animateExpandDuration();
-                for (int i = 0; i < imageViewEmojis.size(); i++) {
-                    ImageViewEmoji img = imageViewEmojis.get(i);
-                    if (img.pressedProgress != 0 || img.backAnimator != null) {
-                        drawInUi = true;
-                        break;
-                    }
-                }
-            }
-            if (drawInUi) {
-                prepareDraw(System.currentTimeMillis());
-                drawInUiThread(canvas, alpha);
-                reset();
-            } else {
-                super.draw(canvas, time, w, h, alpha);
-            }
-        }
-
-        @Override
-        public void prepareDraw(long time) {
-            drawInBackgroundViews.clear();
-            for (int i = 0; i < imageViewEmojis.size(); i++) {
-                ImageViewEmoji imageView = imageViewEmojis.get(i);
-                AnimatedEmojiDrawable drawable = imageView.drawable;
-                if (drawable == null || drawable.getImageReceiver() == null) {
-                    continue;
-                }
-
-                drawable.update(time);
-                imageView.backgroundThreadDrawHolder[threadIndex] = drawable.getImageReceiver().setDrawInBackgroundThread(imageView.backgroundThreadDrawHolder[threadIndex], threadIndex);
-                imageView.backgroundThreadDrawHolder[threadIndex].time = time;
-                imageView.backgroundThreadDrawHolder[threadIndex].overrideAlpha = 1f;
-                drawable.setAlpha(255);
-                int topOffset = (int) (imageView.getHeight() * .03f);
-                AndroidUtilities.rectTmp2.set(imageView.getLeft() + imageView.getPaddingLeft() - startOffset, topOffset, imageView.getRight() - imageView.getPaddingRight() - startOffset, topOffset + imageView.getMeasuredHeight() - imageView.getPaddingTop() - imageView.getPaddingBottom());
-                imageView.backgroundThreadDrawHolder[threadIndex].setBounds(AndroidUtilities.rectTmp2);
-                imageView.drawable = drawable;
-    //                imageView.drawable.setColorFilter(animatedEmojiTextColorFilter);
-                imageView.imageReceiver = drawable.getImageReceiver();
-                drawInBackgroundViews.add(imageView);
-            }
-        }
-
-        @Override
-        public void drawInBackground(Canvas canvas) {
-            for (int i = 0; i < drawInBackgroundViews.size(); i++) {
-                ImageViewEmoji imageView = drawInBackgroundViews.get(i);
-                if (imageView.drawable != null) {
-                    imageView.drawable.draw(canvas, imageView.backgroundThreadDrawHolder[threadIndex], false);
-                }
-            }
-        }
 
         private OvershootInterpolator appearScaleInterpolator = new OvershootInterpolator(3f);
 
-        @Override
-        protected void drawInUiThread(Canvas canvas, float alpha) {
+        public void draw(Canvas canvas, long time, float alpha) {
             if (imageViewEmojis != null) {
                 canvas.save();
                 canvas.translate(-startOffset, 0);
@@ -1050,6 +947,9 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
                     AnimatedEmojiDrawable drawable = imageView.drawable;
                     if (drawable == null) {
                         continue;
+                    }
+                    if (drawable.getImageReceiver() != null) {
+                        drawable.update(time);
                     }
 
                     int topOffset = (int) (imageView.getHeight() * .03f);
@@ -1089,18 +989,6 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
                 canvas.restore();
             }
         }
-
-        @Override
-        public void onFrameReady() {
-            super.onFrameReady();
-            for (int i = 0; i < drawInBackgroundViews.size(); i++) {
-                ImageViewEmoji imageView = drawInBackgroundViews.get(i);
-                if (imageView.backgroundThreadDrawHolder != null) {
-                    imageView.backgroundThreadDrawHolder[threadIndex].release();
-                }
-            }
-            gridView.invalidate();
-        }
     }
 
     private void updateStickerTabs() {
@@ -1126,13 +1014,13 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
         if (currentType == MediaDataController.TYPE_IMAGE && !favouriteStickers.isEmpty()) {
             favTabBum = stickersTabOffset;
             stickersTabOffset++;
-            stickersTab.addIconTab(1, stickerIcons[1]).setContentDescription(LocaleController.getString("FavoriteStickers", R.string.FavoriteStickers));
+            stickersTab.addIconTab(1, stickerIcons[1]).setContentDescription(LocaleController.getString(R.string.FavoriteStickers));
         }
 
         if (!recentStickers[typeIndex(currentType)].isEmpty()) {
             recentTabBum = stickersTabOffset;
             stickersTabOffset++;
-            stickersTab.addIconTab(0, stickerIcons[0]).setContentDescription(LocaleController.getString("RecentStickers", R.string.RecentStickers));
+            stickersTab.addIconTab(0, stickerIcons[0]).setContentDescription(LocaleController.getString(R.string.RecentStickers));
         }
 
         stickerSets[typeIndex(currentType)].clear();
@@ -1151,7 +1039,7 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
             if (thumb == null) {
                 thumb = document;
             }
-            stickersTab.addStickerTab(thumb, document, stickerSet).setContentDescription(stickerSet.set.title + ", " + LocaleController.getString("AccDescrStickerSet", R.string.AccDescrStickerSet));
+            stickersTab.addStickerTab(thumb, document, stickerSet).setContentDescription(stickerSet.set.title + ", " + LocaleController.getString(R.string.AccDescrStickerSet));
         }
         stickersTab.commitUpdate();
         stickersTab.updateTabStyles();
@@ -1380,7 +1268,7 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
                     view = imageViewEmoji;
                     break;
                 case 0:
-                    StickerEmojiCell stickerEmojiCell = new StickerEmojiCell(context, false) {
+                    StickerEmojiCell stickerEmojiCell = new StickerEmojiCell(context, false, resourcesProvider) {
                         public void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                             if (currentType == MediaDataController.TYPE_EMOJIPACKS) {
                                 super.onMeasure(widthMeasureSpec, widthMeasureSpec);
@@ -1396,7 +1284,7 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
                     view = new EmptyCell(context);
                     break;
                 case 2:
-                    StickerSetNameCell cell = new StickerSetNameCell(context, false, resourcesProvider);
+                    StickerSetNameCell cell = new StickerSetNameCell(context, false, resourcesProvider, false);
                     cell.setTitleColor(0xff888888);
                     view = cell;
                     break;
@@ -1472,9 +1360,9 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
                             cell.setText(set.set.title, 0);
                         }
                     } else if (object == recentStickers[typeIndex(currentType)]) {
-                        cell.setText(LocaleController.getString("RecentStickers", R.string.RecentStickers), 0);
+                        cell.setText(LocaleController.getString(R.string.RecentStickers), 0);
                     } else if (object == favouriteStickers) {
-                        cell.setText(LocaleController.getString("FavoriteStickers", R.string.FavoriteStickers), 0);
+                        cell.setText(LocaleController.getString(R.string.FavoriteStickers), 0);
                     }
                     break;
                 }
@@ -1562,15 +1450,13 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
         public TLRPC.Document document;
         public boolean isRecent;
         public AnimatedEmojiDrawable drawable;
-        public ImageReceiver imageReceiver;
-        private ImageReceiver.BackgroundThreadDrawHolder[] backgroundThreadDrawHolder = new ImageReceiver.BackgroundThreadDrawHolder[DrawingInBackgroundThreadDrawable.THREAD_COUNT];
         float pressedProgress;
         ValueAnimator backAnimator;
 
         public ImageViewEmoji(Context context) {
             super(context);
             setPadding(AndroidUtilities.dp(3), AndroidUtilities.dp(3), AndroidUtilities.dp(3), AndroidUtilities.dp(3));
-            setBackground(Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector), AndroidUtilities.dp(2), AndroidUtilities.dp(2)));
+            ThemeBind.selectorBackground(this, Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector), AndroidUtilities.dp(2), AndroidUtilities.dp(2)), null, ThemeBind.of(Theme.key_listSelector), StickerMasksAlert.this.resourcesProvider);
         }
 
         private void setDrawable(AnimatedEmojiDrawable drawable) {
@@ -1795,17 +1681,17 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
                 boolean validEmoji;
                 if (validEmoji = Emoji.isValidEmoji(searchQuery)) {
                     stickersSearchField.progressDrawable.startAnimation();
-                    final TLRPC.TL_messages_getStickers req2 = new TLRPC.TL_messages_getStickers();
+                    final TLMethod_messages_getStickers req2 = new TLMethod_messages_getStickers();
                     req2.emoticon = searchQuery;
                     req2.hash = 0;
                     reqId2 = ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                         if (req2.emoticon.equals(searchQuery)) {
                             stickersSearchField.progressDrawable.stopAnimation();
                             reqId2 = 0;
-                            if (!(response instanceof TLRPC.TL_messages_stickers)) {
+                            if (!(response instanceof TLGen_messages_Stickers_stickers)) {
                                 return;
                             }
-                            TLRPC.TL_messages_stickers res = (TLRPC.TL_messages_stickers) response;
+                            TLGen_messages_Stickers_stickers res = (TLGen_messages_Stickers_stickers) response;
                             int oldCount = emojiStickersArray.size();
                             for (int a = 0, size = res.stickers.size(); a < size; a++) {
                                 TLRPC.Document document = res.stickers.get(a);
@@ -1910,7 +1796,7 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
                     view = imageViewEmoji;
                     break;
                 case 0:
-                    StickerEmojiCell cell = new StickerEmojiCell(context, false) {
+                    StickerEmojiCell cell = new StickerEmojiCell(context, false, resourcesProvider) {
                         public void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                             if (currentType == MediaDataController.TYPE_EMOJIPACKS) {
                                 super.onMeasure(widthMeasureSpec, widthMeasureSpec);
@@ -1926,7 +1812,7 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
                     view = new EmptyCell(context);
                     break;
                 case 2:
-                    view = new StickerSetNameCell(context, false, resourcesProvider);
+                    view = new StickerSetNameCell(context, false, resourcesProvider, false);
                     break;
                 case 4:
                     view = new View(context);
@@ -1948,7 +1834,7 @@ public class StickerMasksAlert extends BottomSheet implements NotificationCenter
                     frameLayout.addView(imageView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 0, 0, 0, 50));
 
                     TextView textView = new TextView(context);
-                    textView.setText(LocaleController.getString("NoStickersFound", R.string.NoStickersFound));
+                    textView.setText(LocaleController.getString(R.string.NoStickersFound));
                     textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
                     textView.setTextColor(0xff949ba1);
                     frameLayout.addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 0, 0, 0, 0));

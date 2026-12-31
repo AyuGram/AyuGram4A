@@ -8,6 +8,8 @@
 
 package org.telegram.ui.Components;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.annotation.SuppressLint;
@@ -15,46 +17,67 @@ import android.annotation.TargetApi;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.Rect;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.RoundRectShape;
 import android.os.Build;
+import android.os.Looper;
 import android.os.SystemClock;
 
 import androidx.annotation.Keep;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 
+import android.text.Editable;
 import android.text.Layout;
+import android.text.Spanned;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.method.MetaKeyKeyListener;
 import android.view.ActionMode;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.widget.EditText;
+import android.widget.OverScroller;
 import android.widget.TextView;
+
+import com.exteragram.messenger.ExteraConfig;
+import com.exteragram.messenger.inline.InlineMathController;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.Utilities;
 import org.telegram.messenger.XiaomiUtilities;
+import org.telegram.messenger.utils.Choreographer60FpsContent;
 import org.telegram.ui.ActionBar.FloatingActionMode;
 import org.telegram.ui.ActionBar.FloatingToolbar;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -62,6 +85,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class EditTextBoldCursor extends EditTextEffects {
+
+    private boolean showDisableMarkdown;
+
+    public void setShowDisableMarkdown(boolean show) {
+        showDisableMarkdown = show;
+    }
 
     private static Field mEditor;
     private static Field mShowCursorField;
@@ -77,16 +106,9 @@ public class EditTextBoldCursor extends EditTextEffects {
 
     private GradientDrawable gradientDrawable;
     private SubstringLayoutAnimator hintAnimator;
+    float rightHintOffset;
 
-    private Runnable invalidateRunnable = new Runnable() {
-        @Override
-        public void run() {
-            invalidate();
-            if (attachedToWindow != null) {
-                AndroidUtilities.runOnUIThread(this, 500);
-            }
-        }
-    };
+    private final Choreographer60FpsContent.FrameCallback invalidateCallback = d -> invalidate();
 
     private Paint linePaint;
     private Paint activeLinePaint;
@@ -99,6 +121,12 @@ public class EditTextBoldCursor extends EditTextEffects {
     private float lineSpacingExtra;
     private Rect rect = new Rect();
     private StaticLayout hintLayout;
+    public float hintLayoutX, hintLayoutY;
+    public boolean hintLayoutYFix;
+    public boolean lineYFix;
+    public Utilities.Callback2<Canvas, Runnable> drawHint;
+    private AnimatedTextView.AnimatedTextDrawable hintAnimatedDrawable;
+    private AnimatedTextView.AnimatedTextDrawable hintAnimatedDrawable2;
     private CharSequence hint;
     private StaticLayout errorLayout;
     private CharSequence errorText;
@@ -108,9 +136,11 @@ public class EditTextBoldCursor extends EditTextEffects {
     private float hintAlpha = 1.0f;
     private long hintLastUpdateTime;
     private boolean allowDrawCursor = true;
+    private boolean forceCursorEnd = false;
     private float cursorWidth = 2.0f;
     private boolean supportRtlHint;
 
+    public boolean ignoreClipTop;
     private boolean cursorDrawn;
 
     private boolean lineVisible = false;
@@ -126,6 +156,7 @@ public class EditTextBoldCursor extends EditTextEffects {
 
     private boolean nextSetTextAnimated;
     private boolean transformHintToHeader;
+    private boolean transformHintToHeaderOnFocus = true;
     private boolean currentDrawHintAsHeader;
     private AnimatorSet headerTransformAnimation;
     private float headerAnimationProgress;
@@ -147,6 +178,20 @@ public class EditTextBoldCursor extends EditTextEffects {
 
     private List<TextWatcher> registeredTextWatchers = new ArrayList<>();
     private boolean isTextWatchersSuppressed = false;
+
+    public void setHintText2(CharSequence text, boolean animated) {
+        if (hintAnimatedDrawable2 != null) {
+            hintAnimatedDrawable2.setText(text, !LocaleController.isRTL && animated);
+        }
+    }
+
+    public void setHintRightOffset(int rightHintOffset) {
+        if (this.rightHintOffset == rightHintOffset) {
+            return;
+        }
+        this.rightHintOffset = rightHintOffset;
+        invalidate();
+    }
 
     @TargetApi(23)
     private class ActionModeCallback2Wrapper extends ActionMode.Callback2 {
@@ -190,6 +235,28 @@ public class EditTextBoldCursor extends EditTextEffects {
             setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         }
         init();
+    }
+
+    public void useAnimatedTextDrawable() {
+        hintAnimatedDrawable = new AnimatedTextView.AnimatedTextDrawable() {
+            @Override
+            public void invalidateSelf() {
+                invalidate();
+            }
+        };
+        hintAnimatedDrawable.setEllipsizeByGradient(true);
+        hintAnimatedDrawable.setTextColor(hintColor);
+        hintAnimatedDrawable.setTextSize(getPaint().getTextSize());
+
+        hintAnimatedDrawable2 = new AnimatedTextView.AnimatedTextDrawable() {
+            @Override
+            public void invalidateSelf() {
+                invalidate();
+            }
+        };
+        hintAnimatedDrawable2.setGravity(Gravity.RIGHT);
+        hintAnimatedDrawable2.setTextColor(hintColor);
+        hintAnimatedDrawable2.setTextSize(getPaint().getTextSize());
     }
 
     @Override
@@ -282,7 +349,7 @@ public class EditTextBoldCursor extends EditTextEffects {
         linePaint = new Paint();
         activeLinePaint = new Paint();
         errorPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        errorPaint.setTextSize(AndroidUtilities.dp(11));
+        errorPaint.setTextSize(dp(11));
         if (Build.VERSION.SDK_INT >= 26) {
             setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         }
@@ -301,12 +368,12 @@ public class EditTextBoldCursor extends EditTextEffects {
 
                 @Override
                 public int getIntrinsicHeight() {
-                    return AndroidUtilities.dp(cursorSize + 20);
+                    return dp(cursorSize + 20);
                 }
 
                 @Override
                 public int getIntrinsicWidth() {
-                    return AndroidUtilities.dp(cursorWidth);
+                    return dp(cursorWidth);
                 }
             };
             cursorDrawable.setShape(new RoundRectShape(new float[]{AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10)}, null, null));
@@ -367,7 +434,7 @@ public class EditTextBoldCursor extends EditTextEffects {
 
             }
         }
-        cursorSize = AndroidUtilities.dp(24);
+        cursorSize = dp(24);
     }
 
     @SuppressLint("PrivateApi")
@@ -406,8 +473,19 @@ public class EditTextBoldCursor extends EditTextEffects {
         }
     }
 
+    public void setTransformHintToHeaderOnFocus(boolean value) {
+        if (transformHintToHeaderOnFocus == value) return;
+        transformHintToHeaderOnFocus = value;
+        checkHeaderVisibility(false);
+    }
+
     public void setAllowDrawCursor(boolean value) {
         allowDrawCursor = value;
+        invalidate();
+    }
+
+    public void setForceCursorEnd(boolean cursorEnd) {
+        this.forceCursorEnd = cursorEnd;
         invalidate();
     }
 
@@ -415,7 +493,14 @@ public class EditTextBoldCursor extends EditTextEffects {
         cursorWidth = width;
     }
 
+    private int cursorColor;
+
+    public int getCursorColor() {
+        return cursorColor;
+    }
+
     public void setCursorColor(int color) {
+        cursorColor = color;
         if (cursorDrawable != null) {
             cursorDrawable.getPaint().setColor(color);
         }
@@ -432,6 +517,30 @@ public class EditTextBoldCursor extends EditTextEffects {
     public void setErrorLineColor(int error) {
         errorLineColor = error;
         errorPaint.setColor(errorLineColor);
+        invalidate();
+    }
+
+    public int getLineColor() {
+        return lineColor;
+    }
+
+    public int getActiveLineColor() {
+        return activeLineColor;
+    }
+
+    public int getErrorLineColor() {
+        return errorLineColor;
+    }
+
+    /** recolors the line only (setLineColors also resets the padding) */
+    public void setLineColor(int color) {
+        lineColor = color;
+        invalidate();
+    }
+
+    public void setActiveLineColor(int color) {
+        activeLineColor = color;
+        activeLinePaint.setColor(activeLineColor);
         invalidate();
     }
 
@@ -460,14 +569,43 @@ public class EditTextBoldCursor extends EditTextEffects {
         invalidate();
     }
 
+    public int getHintColor() {
+        return hintColor;
+    }
+
+    public int getHeaderHintColor() {
+        return headerHintColor;
+    }
+
+    public int getHandlesColor() {
+        return mHandlesColor;
+    }
+
     public void setHintColor(int value) {
         hintColor = value;
+        if (hintAnimatedDrawable != null) {
+            hintAnimatedDrawable.setTextColor(hintColor);
+        }
+        if (hintAnimatedDrawable2 != null) {
+            hintAnimatedDrawable2.setTextColor(hintColor);
+        }
         invalidate();
     }
 
     public void setHeaderHintColor(int value) {
         headerHintColor = value;
         invalidate();
+    }
+
+    @Override
+    public void setTextSize(int unit, float size) {
+        if (hintAnimatedDrawable != null) {
+            hintAnimatedDrawable.setTextSize(dp(size));
+        }
+        if (hintAnimatedDrawable2 != null) {
+            hintAnimatedDrawable2.setTextSize(dp(size));
+        }
+        super.setTextSize(unit, size);
     }
 
     public void setNextSetTextAnimated(boolean value) {
@@ -521,46 +659,65 @@ public class EditTextBoldCursor extends EditTextEffects {
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         int currentSize = getMeasuredHeight() + (getMeasuredWidth() << 16);
-        if (hintLayout != null) {
+        if (hintAnimatedDrawable != null) {
+            hintAnimatedDrawable.setBounds(getPaddingLeft(), getPaddingTop(), getMeasuredWidth() - getPaddingRight(), getMeasuredHeight() - getPaddingBottom());
+        }
+        if (hintAnimatedDrawable2 != null) {
+            hintAnimatedDrawable2.setBounds(getPaddingLeft(), getPaddingTop(), getMeasuredWidth() - getPaddingRight(), getMeasuredHeight() - getPaddingBottom());
+        }
+        if (hintLayout != null && hintAnimatedDrawable == null) {
             if (lastSize != currentSize) {
-                setHintText(hint);
+                setHintText(hint, false, hintLayout.getPaint());
             }
-            lineY = (getMeasuredHeight() - hintLayout.getHeight()) / 2.0f + hintLayout.getHeight() + AndroidUtilities.dp(6);
+            if (hintLayoutYFix) {
+                lineY = getExtendedPaddingTop() + getPaddingTop() + (getMeasuredHeight() - getPaddingTop() - getPaddingBottom() - hintLayout.getHeight()) / 2.0f + hintLayout.getHeight() - dp(1);
+            } else {
+                lineY = (getMeasuredHeight() - hintLayout.getHeight()) / 2.0f + hintLayout.getHeight() + dp(6);
+            }
         } else {
-            lineY = getMeasuredHeight() - AndroidUtilities.dp(2);
+            lineY = getMeasuredHeight() - dp(2);
         }
         lastSize = currentSize;
     }
 
     public void setHintText(CharSequence text) {
-        setHintText(text, false);
+        setHintText(text, false, getPaint());
     }
 
     public void setHintText(CharSequence text, boolean animated) {
-        if (text == null) {
-            text = "";
-        }
-        if (getMeasuredWidth() == 0) {
-            animated = false;
-        }
-        if (animated) {
-            if (hintAnimator == null) {
-                hintAnimator = new SubstringLayoutAnimator(this);
-            }
-            hintAnimator.create(hintLayout, hint, text, getPaint());
+        setHintText(text, animated, getPaint());
+    }
+
+    public void setHintText(CharSequence text, boolean animated, TextPaint paint) {
+        if (hintAnimatedDrawable != null) {
+            hintAnimatedDrawable.setText(text, !LocaleController.isRTL);
         } else {
-            if (hintAnimator != null) {
-                hintAnimator.cancel();
+            if (text == null) {
+                text = "";
             }
-        }
-        hint = text;
-        if (getMeasuredWidth() != 0) {
-            text = TextUtils.ellipsize(text, getPaint(), getMeasuredWidth(), TextUtils.TruncateAt.END);
-            if (hintLayout != null && TextUtils.equals(hintLayout.getText(), text)) {
-                return;
+            if (getMeasuredWidth() == 0) {
+                animated = false;
             }
+            if (animated) {
+                if (hintAnimator == null) {
+                    hintAnimator = new SubstringLayoutAnimator(this);
+                }
+                hintAnimator.create(hintLayout, hint, text, paint);
+            } else {
+                if (hintAnimator != null) {
+                    hintAnimator.cancel();
+                }
+            }
+            hint = text;
+            if (getMeasuredWidth() != 0) {
+                text = TextUtils.ellipsize(text, paint, getMeasuredWidth(), TextUtils.TruncateAt.END);
+                if (hintLayout != null && TextUtils.equals(hintLayout.getText(), text)) {
+                    return;
+                }
+            }
+            hintLayout = new StaticLayout(text, paint, dp(1000), Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
+            invalidate();
         }
-        hintLayout = new StaticLayout(text, getPaint(), AndroidUtilities.dp(1000), Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
     }
 
     public Layout getHintLayoutEx() {
@@ -578,7 +735,8 @@ public class EditTextBoldCursor extends EditTextEffects {
     }
 
     private void checkHeaderVisibility(boolean animated) {
-        boolean newHintHeader = transformHintToHeader && (isFocused() || getText().length() > 0);
+        boolean newHintHeader = transformHintToHeader
+            && (getText().length() > 0 || transformHintToHeaderOnFocus && isFocused());
         if (currentDrawHintAsHeader != newHintHeader) {
             if (headerTransformAnimation != null) {
                 headerTransformAnimation.cancel();
@@ -595,6 +753,15 @@ public class EditTextBoldCursor extends EditTextEffects {
                 headerAnimationProgress = newHintHeader ? 1.0f : 0.0f;
             }
             invalidate();
+        }
+    }
+
+    @Override
+    protected void onTextChanged(CharSequence text, int start, int lengthBefore, int lengthAfter) {
+        super.onTextChanged(text, start, lengthBefore, lengthAfter);
+        stopFling();
+        if (transformHintToHeader && !transformHintToHeaderOnFocus) {
+            checkHeaderVisibility(true);
         }
     }
 
@@ -633,13 +800,125 @@ public class EditTextBoldCursor extends EditTextEffects {
         return super.getExtendedPaddingBottom();
     }
 
+    @Override
+    protected int getDrawScrollY() {
+        if (drawInMaim && mScrollYField != null && scrollY != Integer.MAX_VALUE) {
+            return scrollY;
+        }
+        return super.getDrawScrollY();
+    }
+
     private int lastTouchX = -1;
+    private VelocityTracker flingVelocityTracker;
+    private OverScroller flingScroller;
+    private boolean flinging;
+    private boolean flingBlocked;
+    private int flingDownScrollY;
+    private int flingDownSelectionStart;
+    private int flingDownSelectionEnd;
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_DOWN) {
+        final int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            clearStaleShiftState(event);
             lastTouchX = (int) event.getX();
+            stopFling();
+            flingBlocked = false;
+            flingDownScrollY = getScrollY();
+            flingDownSelectionStart = getSelectionStart();
+            flingDownSelectionEnd = getSelectionEnd();
+            if (flingVelocityTracker == null) {
+                flingVelocityTracker = VelocityTracker.obtain();
+            } else {
+                flingVelocityTracker.clear();
+            }
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            flingBlocked = true;
         }
-        return super.onTouchEvent(event);
+        if (flingVelocityTracker != null) {
+            flingVelocityTracker.addMovement(event);
+        }
+        float flingVelocity = 0;
+        if (action == MotionEvent.ACTION_UP && flingVelocityTracker != null && !flingBlocked && getScrollY() != flingDownScrollY && getSelectionStart() == flingDownSelectionStart && getSelectionEnd() == flingDownSelectionEnd) {
+            final ViewConfiguration configuration = ViewConfiguration.get(getContext());
+            flingVelocityTracker.computeCurrentVelocity(1000, configuration.getScaledMaximumFlingVelocity());
+            flingVelocity = -flingVelocityTracker.getYVelocity();
+            if (Math.abs(flingVelocity) < configuration.getScaledMinimumFlingVelocity()) {
+                flingVelocity = 0;
+            }
+        }
+        final boolean result = super.onTouchEvent(event);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            if (flingVelocityTracker != null) {
+                flingVelocityTracker.recycle();
+                flingVelocityTracker = null;
+            }
+            if (flingVelocity != 0) {
+                if (flingScroller == null) {
+                    flingScroller = new OverScroller(getContext());
+                }
+                flingScroller.fling(0, getScrollY(), 0, (int) flingVelocity, 0, 0, 0, getMaxFlingScrollY());
+                flinging = true;
+                postInvalidateOnAnimation();
+            }
+        }
+        return result;
+    }
+
+    private void clearStaleShiftState(MotionEvent event) {
+        if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) || (event.getMetaState() & KeyEvent.META_SHIFT_ON) != 0) {
+            return;
+        }
+        final Editable text = getText();
+        if (text != null && MetaKeyKeyListener.getMetaState(text, MetaKeyKeyListener.META_SHIFT_ON) != 0) {
+            MetaKeyKeyListener.clearMetaKeyState(text, MetaKeyKeyListener.META_SHIFT_ON);
+        }
+    }
+
+    @Override
+    public boolean performLongClick() {
+        flingBlocked = true;
+        return super.performLongClick();
+    }
+
+    @Override
+    public void computeScroll() {
+        super.computeScroll();
+        if (!flinging) {
+            return;
+        }
+        if (flingScroller.computeScrollOffset()) {
+            final int y = Math.max(0, Math.min(flingScroller.getCurrY(), getMaxFlingScrollY()));
+            if (y != getScrollY()) {
+                scrollTo(getScrollX(), y);
+            }
+            postInvalidateOnAnimation();
+        } else {
+            flinging = false;
+            moveCursorToVisibleOffset();
+        }
+    }
+
+    private int getMaxFlingScrollY() {
+        final Layout layout = getLayout();
+        if (layout == null) {
+            return 0;
+        }
+        return Math.max(0, layout.getHeight() - (getHeight() - super.getExtendedPaddingTop() - super.getExtendedPaddingBottom()));
+    }
+
+    private void stopFling() {
+        if (flinging) {
+            flinging = false;
+            flingScroller.abortAnimation();
+        }
+    }
+
+    @Override
+    protected void onSelectionChanged(int selStart, int selEnd) {
+        super.onSelectionChanged(selStart, selEnd);
+        stopFling();
     }
 
     public void invalidateForce() {
@@ -660,29 +939,90 @@ public class EditTextBoldCursor extends EditTextEffects {
         } catch (Exception ignore) {};
     }
 
-    @Override
-    protected void onDraw(Canvas canvas) {
-        if ((length() == 0 || transformHintToHeader) && hintLayout != null && (hintVisible || hintAlpha != 0)) {
-            if (hintVisible && hintAlpha != 1.0f || !hintVisible && hintAlpha != 0.0f) {
-                long newTime = System.currentTimeMillis();
-                long dt = newTime - hintLastUpdateTime;
-                if (dt < 0 || dt > 17) {
-                    dt = 17;
-                }
-                hintLastUpdateTime = newTime;
-                if (hintVisible) {
-                    hintAlpha += dt / 150.0f;
-                    if (hintAlpha > 1.0f) {
-                        hintAlpha = 1.0f;
-                    }
-                } else {
-                    hintAlpha -= dt / 150.0f;
-                    if (hintAlpha < 0.0f) {
-                        hintAlpha = 0.0f;
-                    }
-                }
-                invalidate();
+    public int hintLayoutOffset;
+    /** [DICTATION] optional shader for the (animated) hint text, e.g. the dictation palette on "Listening…". */
+    public android.graphics.Shader hintShaderOverride;
+
+    public Paint hintLayerPaint;
+
+    /** [DICTATION] a hint drawn on its own, over the field's: one line scaled down to the field's width (never
+     *  ellipsized), its changes animated — "Downloading model… 20 / 30 MB". null = none. */
+    private org.telegram.ui.Dictation.FitHintText fitHint;
+
+    public void setFitHint(CharSequence text, boolean animated) {
+        if (fitHint == null) {
+            if (TextUtils.isEmpty(text)) return;
+            fitHint = new org.telegram.ui.Dictation.FitHintText(this, getPaint().getTextSize());
+        }
+        fitHint.setText(text, animated);
+    }
+
+    private float drawFitHint(Canvas canvas) {
+        if (fitHint == null) return 0f;
+        final float k = fitHint.shown();
+        if (k <= 0f || !hintVisible && hintAlpha == 0) return k;
+        // where the field's own hint is: the padding box, centred vertically; its colour, alpha and shader
+        fitHint.draw(canvas, getPaddingLeft(), getMeasuredWidth() - getPaddingRight(),
+            (getPaddingTop() + getMeasuredHeight() - getPaddingBottom()) / 2f,
+            getPaint().getTextSize(), hintColor, hintShaderOverride, (int) (Color.alpha(hintColor) * hintAlpha));
+        return k;
+    }
+
+    private void drawHint(Canvas canvas) {
+        if (length() != 0 && !transformHintToHeader) {
+            return;
+        }
+        final float fitK = drawFitHint(canvas);
+        if (hintVisible && hintAlpha != 1.0f || !hintVisible && hintAlpha != 0.0f) {
+            long newTime = System.currentTimeMillis();
+            long dt = newTime - hintLastUpdateTime;
+            if (dt < 0 || dt > 17) {
+                dt = 17;
             }
+            hintLastUpdateTime = newTime;
+            if (hintVisible) {
+                hintAlpha += dt / 150.0f;
+                if (hintAlpha > 1.0f) {
+                    hintAlpha = 1.0f;
+                }
+            } else {
+                hintAlpha -= dt / 150.0f;
+                if (hintAlpha < 0.0f) {
+                    hintAlpha = 0.0f;
+                }
+            }
+            invalidate();
+        }
+        final float regularAlpha = hintAlpha * (1f - fitK);
+        if (regularAlpha <= 0f) {
+            return;
+        }
+        if (hintAnimatedDrawable != null && !TextUtils.isEmpty(hintAnimatedDrawable.getText()) && (hintVisible || hintAlpha != 0)) {
+            if (hintAnimatedDrawable2 != null) {
+                if (hintAnimatedDrawable.getCurrentWidth() + hintAnimatedDrawable2.getCurrentWidth() < getMeasuredWidth()) {
+                    canvas.save();
+                    canvas.translate(hintAnimatedDrawable2.getCurrentWidth() - getMeasuredWidth() + hintAnimatedDrawable.getCurrentWidth(), 0);
+                    hintAnimatedDrawable2.setAlpha((int) (Color.alpha(hintColor) * regularAlpha));
+                    hintAnimatedDrawable2.draw(canvas);
+                    canvas.restore();
+                    hintAnimatedDrawable.setRightPadding(0);
+                } else {
+                    canvas.save();
+                    canvas.translate(rightHintOffset, 0);
+                    hintAnimatedDrawable2.setAlpha((int) (Color.alpha(hintColor) * regularAlpha));
+                    hintAnimatedDrawable2.draw(canvas);
+                    canvas.restore();
+                    hintAnimatedDrawable.setRightPadding(hintAnimatedDrawable2.getCurrentWidth() + dp(2) - rightHintOffset);
+                }
+            } else {
+                hintAnimatedDrawable.setRightPadding(0);
+            }
+            hintAnimatedDrawable.setAlpha((int) (Color.alpha(hintColor) * regularAlpha));
+            final android.graphics.Shader prevShader = hintAnimatedDrawable.getPaint().getShader();
+            if (hintShaderOverride != null) hintAnimatedDrawable.getPaint().setShader(hintShaderOverride); // [DICTATION]
+            hintAnimatedDrawable.draw(canvas);
+            if (hintShaderOverride != null) hintAnimatedDrawable.getPaint().setShader(prevShader);
+        } else if (hintLayout != null && (hintVisible || hintAlpha != 0)) {
             int oldColor = getPaint().getColor();
 
             canvas.save();
@@ -694,9 +1034,9 @@ public class EditTextBoldCursor extends EditTextEffects {
             }
             if (supportRtlHint && LocaleController.isRTL) {
                 float offset = getMeasuredWidth() - hintWidth;
-                canvas.translate(left + getScrollX() + offset, lineY - hintLayout.getHeight() - AndroidUtilities.dp(7));
+                canvas.translate(hintLayoutX = left + getScrollX() + offset, hintLayoutY = lineY - hintLayout.getHeight() - dp(7));
             } else {
-                canvas.translate(left + getScrollX(), lineY - hintLayout.getHeight() - AndroidUtilities.dp2(7));
+                canvas.translate(hintLayoutX = left + getScrollX()+ hintLayoutOffset, hintLayoutY = lineY - hintLayout.getHeight() - AndroidUtilities.dp2(7));
             }
             if (transformHintToHeader) {
                 float scale = 1.0f - 0.3f * headerAnimationProgress;
@@ -707,26 +1047,52 @@ public class EditTextBoldCursor extends EditTextEffects {
                     canvas.translate(lineLeft * (1.0f - scale), 0);
                 }
                 canvas.scale(scale, scale);
-                canvas.translate(0, -AndroidUtilities.dp(22) * headerAnimationProgress);
+                canvas.translate(0, -dp(22) * headerAnimationProgress);
                 getPaint().setColor(ColorUtils.blendARGB(hintColor, headerHintColor, headerAnimationProgress));
             } else {
                 getPaint().setColor(hintColor);
-                getPaint().setAlpha((int) (255 * hintAlpha * (Color.alpha(hintColor) / 255.0f)));
+                getPaint().setAlpha((int) (255 * regularAlpha * (Color.alpha(hintColor) / 255.0f)));
             }
+            final android.graphics.Shader prevPaintShader = getPaint().getShader();
+            if (hintShaderOverride != null && !transformHintToHeader) getPaint().setShader(hintShaderOverride); // [DICTATION]
             if (hintAnimator != null && hintAnimator.animateTextChange) {
                 canvas.save();
                 canvas.clipRect(0, 0, getMeasuredWidth(), getMeasuredHeight());
                 hintAnimator.draw(canvas, getPaint());
                 canvas.restore();
             } else {
-                hintLayout.draw(canvas);
+                if (drawHint != null) {
+                    drawHint.run(canvas, () -> hintLayout.draw(canvas));
+                } else {
+                    hintLayout.draw(canvas);
+                }
             }
+            getPaint().setTypeface(AndroidUtilities.regular());
+            if (hintShaderOverride != null) getPaint().setShader(prevPaintShader);
             getPaint().setColor(oldColor);
-            getPaint().setTypeface(AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_REGULAR));
             canvas.restore();
+        }
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        final int hintLayer = hintLayerPaint != null && (length() == 0 || transformHintToHeader) ?
+            canvas.saveLayer(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight(), hintLayerPaint) : -1;
+        drawHint(canvas);
+        if (hintLayer >= 0) {
+            canvas.restoreToCount(hintLayer);
+        }
+
+        if (ellipsizeByGradient) {
+            canvas.saveLayerAlpha(getScrollX() + getPaddingLeft() - ellipsizeWidth, 0, getScrollX() + getWidth() - getPaddingRight() + ellipsizeWidth, getHeight(), 0xFF, Canvas.ALL_SAVE_FLAG);
         }
 
         int topPadding = getExtendedPaddingTop();
+        final InlineMathController inlineMath = getInlineMath();
+        final int inlineMathLeft = inlineMath == null ? 0 : getTotalPaddingLeft();
+        final int inlineMathTop = inlineMath == null ? 0 : getTotalPaddingTop();
+        final float inlineMathCursorX = inlineMath == null ? 0 : inlineMath.getCursorShiftX();
+        final float inlineMathCursorY = inlineMath == null ? 0 : inlineMath.getCursorShiftY();
         scrollY = Integer.MAX_VALUE;
         try {
             if (mScrollYField != null) {
@@ -743,6 +1109,9 @@ public class EditTextBoldCursor extends EditTextEffects {
         ignoreTopCount = 1;
         ignoreBottomCount = 1;
         canvas.save();
+        if (inlineMath != null) {
+            inlineMath.clipReplacedParagraph(canvas, inlineMathTop);
+        }
         canvas.translate(0, topPadding);
         try {
             drawInMaim = true;
@@ -785,14 +1154,14 @@ public class EditTextBoldCursor extends EditTextEffects {
                             voffsetCursor = getTotalPaddingTop() - getExtendedPaddingTop();
                         }
                     }
-                    canvas.translate(getPaddingLeft(), getExtendedPaddingTop() + voffsetCursor);
+                    canvas.translate(getPaddingLeft() + inlineMathCursorX, getExtendedPaddingTop() + voffsetCursor + inlineMathCursorY);
                     Layout layout = getLayout();
                     int line = layout.getLineForOffset(getSelectionStart());
                     int lineCount = layout.getLineCount();
                     updateCursorPosition();
                     Rect bounds = gradientDrawable.getBounds();
                     rect.left = bounds.left;
-                    rect.right = bounds.left + AndroidUtilities.dp(cursorWidth);
+                    rect.right = bounds.left + dp(cursorWidth);
                     rect.bottom = bounds.bottom;
                     rect.top = bounds.top;
                     if (lineSpacingExtra != 0 && line < lineCount - 1) {
@@ -801,7 +1170,8 @@ public class EditTextBoldCursor extends EditTextEffects {
                     rect.top = rect.centerY() - cursorSize / 2;
                     rect.bottom = rect.top + cursorSize;
                     gradientDrawable.setBounds(rect);
-                    gradientDrawable.draw(canvas);
+                    smoothCursor(canvas, rect);
+                    drawCursor(canvas, gradientDrawable);
                     canvas.restore();
                 }
             } catch (Throwable exception) {
@@ -810,7 +1180,7 @@ public class EditTextBoldCursor extends EditTextEffects {
                 }
             }
         } else {
-            if (cursorDrawn) {
+            if (cursorDrawn && allowDrawCursor) {
                 try {
                     canvas.save();
                     int voffsetCursor = 0;
@@ -823,14 +1193,14 @@ public class EditTextBoldCursor extends EditTextEffects {
                             voffsetCursor = getTotalPaddingTop() - getExtendedPaddingTop();
                         }
                     }
-                    canvas.translate(getPaddingLeft(), getExtendedPaddingTop() + voffsetCursor);
+                    canvas.translate(getPaddingLeft() + inlineMathCursorX, getExtendedPaddingTop() + voffsetCursor + inlineMathCursorY);
                     Layout layout = getLayout();
                     int line = layout.getLineForOffset(getSelectionStart());
                     int lineCount = layout.getLineCount();
                     updateCursorPosition();
                     Rect bounds = gradientDrawable.getBounds();
                     rect.left = bounds.left;
-                    rect.right = bounds.left + AndroidUtilities.dp(cursorWidth);
+                    rect.right = bounds.left + dp(cursorWidth);
                     rect.bottom = bounds.bottom;
                     rect.top = bounds.top;
                     if (lineSpacingExtra != 0 && line < lineCount - 1) {
@@ -839,7 +1209,8 @@ public class EditTextBoldCursor extends EditTextEffects {
                     rect.top = rect.centerY() - cursorSize / 2;
                     rect.bottom = rect.top + cursorSize;
                     gradientDrawable.setBounds(rect);
-                    gradientDrawable.draw(canvas);
+                    smoothCursor(canvas, rect);
+                    drawCursor(canvas, gradientDrawable);
                     canvas.restore();
                     cursorDrawn = false;
                 } catch (Throwable exception) {
@@ -849,12 +1220,15 @@ public class EditTextBoldCursor extends EditTextEffects {
                 }
             }
         }
+        if (inlineMath != null) {
+            inlineMath.draw(canvas, inlineMathLeft, inlineMathTop, getScrollY() - offsetY, getScrollY() + getMeasuredHeight() - offsetY);
+        }
         if (lineVisible && lineColor != 0) {
-            int lineWidth = AndroidUtilities.dp(1);
+            int lineWidth = dp(1);
             boolean wasLineActive = lineActive;
             if (!TextUtils.isEmpty(errorText)) {
                 linePaint.setColor(errorLineColor);
-                lineWidth = AndroidUtilities.dp(2);
+                lineWidth = dp(2);
                 lineActive = false;
             } else if (isFocused()) {
                 lineActive = true;
@@ -875,7 +1249,7 @@ public class EditTextBoldCursor extends EditTextEffects {
             }
 
             int scrollHeight = (getLayout() == null ? 0 : getLayout().getHeight()) - getMeasuredHeight() + getPaddingBottom() + getPaddingTop();
-            int bottom = (int) lineY + getScrollY() + Math.min(Math.max(0, scrollHeight - getScrollY()), AndroidUtilities.dp(2));
+            int bottom = lineYFix ? getMeasuredHeight() - dp(2) : (int) lineY + getScrollY() + Math.min(Math.max(0, scrollHeight - getScrollY()), dp(2));
             int centerX = lastTouchX < 0 ? getMeasuredWidth() / 2 : lastTouchX,
                     maxWidth = Math.max(centerX, getMeasuredWidth() - centerX) * 2;
             if (lineActiveness < 1f) {
@@ -886,7 +1260,7 @@ public class EditTextBoldCursor extends EditTextEffects {
                 if (lineActive) {
                     activeLineWidth = maxWidth * lineActivenessT;
                 }
-                int lineThickness = (int) ((lineActive ? 1 : lineActivenessT) * AndroidUtilities.dp(2));
+                int lineThickness = (int) ((lineActive ? 1 : lineActivenessT) * dp(2));
                 canvas.drawRect(
                         getScrollX() + Math.max(0, centerX - activeLineWidth / 2),
                         bottom - lineThickness,
@@ -896,6 +1270,22 @@ public class EditTextBoldCursor extends EditTextEffects {
                 );
             }
         }
+        if (ellipsizeByGradient) {
+            canvas.save();
+            canvas.translate(getScrollX(), 0);
+            ellipsizePaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
+            ellipsizeMatrix.reset();
+            ellipsizeGradient.setLocalMatrix(ellipsizeMatrix);
+            canvas.drawRect(getPaddingLeft() - ellipsizeWidth, 0, getPaddingLeft(), getHeight(), ellipsizePaint);
+
+            ellipsizeMatrix.reset();
+            ellipsizeMatrix.postScale(-1, 1, ellipsizeWidth / 2f, 0);
+            ellipsizeMatrix.postTranslate(getWidth() - getPaddingRight(), 0);
+            ellipsizeGradient.setLocalMatrix(ellipsizeMatrix);
+            canvas.drawRect(getWidth() - getPaddingRight(), 0, getWidth() - getPaddingRight() + ellipsizeWidth, getHeight(), ellipsizePaint);
+            canvas.restore();
+            canvas.restore();
+        }
         /*if (errorLayout != null) {
             canvas.save();
             canvas.translate(getScrollX(), lineY + AndroidUtilities.dp(3));
@@ -904,13 +1294,47 @@ public class EditTextBoldCursor extends EditTextEffects {
         }*/
     }
 
+    /** [DICTATION] the cursor glides to its new position instead of jumping (dictated text grows in bursts). */
+    public boolean smoothCursorEnabled;
+    private float cursorAnimX = Float.NaN, cursorAnimY;
+    private long cursorAnimTime;
+
+    /** Moves the canvas from the cursor's target {@code r} to where it is on its way there. */
+    private void smoothCursor(Canvas canvas, Rect r) {
+        if (!smoothCursorEnabled) {
+            cursorAnimX = Float.NaN;
+            return;
+        }
+        final long now = SystemClock.uptimeMillis();
+        if (Float.isNaN(cursorAnimX)) {
+            cursorAnimX = r.left;
+            cursorAnimY = r.top;
+        } else {
+            final float k = 1f - (float) Math.exp(-Math.min(64, now - cursorAnimTime) / 60f);
+            cursorAnimX += (r.left - cursorAnimX) * k;
+            cursorAnimY += (r.top - cursorAnimY) * k;
+            if (Math.abs(r.left - cursorAnimX) < .5f && Math.abs(r.top - cursorAnimY) < .5f) {
+                cursorAnimX = r.left;
+                cursorAnimY = r.top;
+            } else {
+                postInvalidateOnAnimation();
+            }
+        }
+        cursorAnimTime = now;
+        canvas.translate(cursorAnimX - r.left, cursorAnimY - r.top);
+    }
+
+    protected void drawCursor(Canvas canvas, GradientDrawable drawable) {
+        drawable.draw(canvas);
+    }
+
     public void setWindowView(View view) {
         windowView = view;
     }
 
     private boolean updateCursorPosition() {
         final Layout layout = getLayout();
-        final int offset = getSelectionStart();
+        final int offset = forceCursorEnd ? layout.getText().length() : getSelectionStart();
         final int line = layout.getLineForOffset(offset);
         final int top = layout.getLineTop(line);
         final int bottom = layout.getLineTop(line + 1);
@@ -923,7 +1347,7 @@ public class EditTextBoldCursor extends EditTextEffects {
 
     private Rect mTempRect;
 
-    private int clampHorizontalPosition(final Drawable drawable, float horizontal) {
+    private int clampHorizontalPosition(final Drawable drawable, float horizontal, boolean snapToEdges) {
         horizontal = Math.max(0.5f, horizontal - 0.5f);
         if (mTempRect == null) {
             mTempRect = new Rect();
@@ -939,9 +1363,9 @@ public class EditTextBoldCursor extends EditTextEffects {
         float horizontalDiff = horizontal - scrollX;
         int viewClippedWidth = getWidth() - getCompoundPaddingLeft() - getCompoundPaddingRight();
         final int left;
-        if (horizontalDiff >= (viewClippedWidth - 1f)) {
+        if (snapToEdges && horizontalDiff >= (viewClippedWidth - 1f)) {
             left = viewClippedWidth + scrollX - (drawableWidth - mTempRect.right);
-        } else if (Math.abs(horizontalDiff) <= 1f || (TextUtils.isEmpty(getText()) && (1024 * 1024 - scrollX) <= (viewClippedWidth + 1f) && horizontal <= 1f)) {
+        } else if (snapToEdges && (Math.abs(horizontalDiff) <= 1f || (TextUtils.isEmpty(getText()) && (1024 * 1024 - scrollX) <= (viewClippedWidth + 1f) && horizontal <= 1f))) {
             left = scrollX - mTempRect.left;
         } else {
             left = (int) horizontal - mTempRect.left;
@@ -950,8 +1374,9 @@ public class EditTextBoldCursor extends EditTextEffects {
     }
 
     private void updateCursorPosition(int top, int bottom, float horizontal) {
-        final int left = clampHorizontalPosition(gradientDrawable, horizontal);
-        final int width = AndroidUtilities.dp(cursorWidth);
+        final InlineMathController inlineMath = getInlineMath();
+        final int left = clampHorizontalPosition(gradientDrawable, horizontal, inlineMath == null || !inlineMath.hasCursorShift());
+        final int width = dp(cursorWidth);
         gradientDrawable.setBounds(left, top - mTempRect.top, left + width, bottom + mTempRect.bottom);
     }
 
@@ -979,14 +1404,53 @@ public class EditTextBoldCursor extends EditTextEffects {
             FileLog.e(e);
         }
         attachedToWindow = getRootView();
-        AndroidUtilities.runOnUIThread(invalidateRunnable);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            Choreographer60FpsContent.getInstance().addFrameCallback(invalidateCallback, 2);
+        }
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         attachedToWindow = null;
-        AndroidUtilities.cancelRunOnUIThread(invalidateRunnable);
+        stopFling();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            Choreographer60FpsContent.getInstance().removeFrameCallback(invalidateCallback);
+        }
+    }
+
+    private static final String BLINK_CLASS = "android.widget.Editor$Blink";
+
+    @Override
+    public boolean postDelayed(Runnable action, long delayMillis) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && action != null && delayMillis == 500
+                && BLINK_CLASS.equals(action.getClass().getName())
+                && Looper.myLooper() == Looper.getMainLooper()) {
+            Choreographer60FpsContent.getInstance().addFrameCallbackOnce(action, 2);
+            return true;
+        }
+        return super.postDelayed(action, delayMillis);
+    }
+
+    @Override
+    public boolean removeCallbacks(Runnable action) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Choreographer60FpsContent.getInstance().removeFrameCallbackOnce(action);
+        }
+        return super.removeCallbacks(action);
+    }
+
+    BlurredBackgroundDrawableViewFactory blurredBackgroundDrawableViewFactory;
+
+    public void setBlurredBackgroundDrawableViewFactory(BlurredBackgroundDrawableViewFactory factory) {
+        blurredBackgroundDrawableViewFactory = factory;
+    }
+
+    private void addMarkdownToggle(Menu menu) {
+        if (showDisableMarkdown) {
+            menu.add(R.id.menu_groupbolditalic, R.id.menu_markdown, 20, LocaleController.getString(ExteraConfig.getDisableMarkdown() ? R.string.EnableMarkdown : R.string.DisableMarkdown));
+        }
     }
 
     @Override
@@ -996,7 +1460,9 @@ public class EditTextBoldCursor extends EditTextEffects {
                 floatingActionMode.finish();
             }
             cleanupFloatingActionModeViews();
-            floatingToolbar = new FloatingToolbar(getContext(), windowView != null ? windowView : attachedToWindow, getActionModeStyle(), getResourcesProvider());
+            floatingToolbar = new FloatingToolbar(getContext(), windowView != null ? windowView : attachedToWindow, getActionModeStyle(), getResourcesProvider(), blurredBackgroundDrawableViewFactory);
+            floatingToolbar.setOnPremiumLockClick(onPremiumMenuLockClickListener);
+            floatingToolbar.setQuoteShowVisible(this::shouldShowQuoteButton);
             floatingActionMode = new FloatingActionMode(getContext(), new ActionModeCallback2Wrapper(callback), this, floatingToolbar);
             floatingToolbarPreDrawListener = () -> {
                 if (floatingActionMode != null) {
@@ -1006,6 +1472,7 @@ public class EditTextBoldCursor extends EditTextEffects {
             };
             callback.onCreateActionMode(floatingActionMode, floatingActionMode.getMenu());
             extendActionMode(floatingActionMode, floatingActionMode.getMenu());
+            addMarkdownToggle(floatingActionMode.getMenu());
             floatingActionMode.invalidate();
             getViewTreeObserver().addOnPreDrawListener(floatingToolbarPreDrawListener);
             invalidate();
@@ -1013,6 +1480,30 @@ public class EditTextBoldCursor extends EditTextEffects {
         } else {
             return super.startActionMode(callback);
         }
+    }
+
+    @Override
+    public boolean onTextContextMenuItem(int id) {
+        if (id == R.id.menu_markdown) {
+            ExteraConfig.setDisableMarkdown(!ExteraConfig.getDisableMarkdown());
+            if (floatingActionMode != null) {
+                floatingActionMode.finish();
+            }
+            return true;
+        }
+        return super.onTextContextMenuItem(id);
+    }
+
+    public boolean shouldShowQuoteButton() {
+        if (!hasSelection() || getSelectionStart() < 0 || getSelectionEnd() < 0 || getSelectionStart() == getSelectionEnd()) {
+            return false;
+        }
+        Editable text = getText();
+        if (text == null) {
+            return false;
+        }
+        QuoteSpan.QuoteStyleSpan[] spans = ((Spanned) text).getSpans(getSelectionStart(), getSelectionEnd(), QuoteSpan.QuoteStyleSpan.class);
+        return spans == null || spans.length == 0;
     }
 
     @Override
@@ -1071,22 +1562,106 @@ public class EditTextBoldCursor extends EditTextEffects {
         return null;
     }
 
+    private Drawable mTextSelectHandleLeft;
+    private Drawable mTextSelectHandleRight;
+    private Drawable mTextSelectHandle;
+    private ColorFilter mHandlesColorFilter;
+    private int mHandlesColor;
+
+    private Drawable updateHandleDrawable(Drawable d, boolean mutate) {
+        if (d != null) {
+            if (mutate) {
+                d = d.mutate();
+            }
+            if (mHandlesColorFilter != null) {
+                d.setColorFilter(mHandlesColorFilter);
+            }
+        }
+
+        return d;
+    }
+
     public void setHandlesColor(int color) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || XiaomiUtilities.isMIUI()) {
             return;
         }
-        try {
-            Drawable left = getTextSelectHandleLeft();
-            left.setColorFilter(color, PorterDuff.Mode.SRC_IN);
-            setTextSelectHandleLeft(left);
+        if (mHandlesColor != color) {
+            mHandlesColor = color;
+            mHandlesColorFilter = new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN);
 
-            Drawable middle = getTextSelectHandle();
-            middle.setColorFilter(color, PorterDuff.Mode.SRC_IN);
-            setTextSelectHandle(middle);
-
-            Drawable right = getTextSelectHandleRight();
-            right.setColorFilter(color, PorterDuff.Mode.SRC_IN);
-            setTextSelectHandleRight(right);
-        } catch (Exception ignore) {}
+            updateHandleDrawable(mTextSelectHandleLeft, false);
+            updateHandleDrawable(mTextSelectHandleRight, false);
+            updateHandleDrawable(mTextSelectHandle, false);
+        }
     }
+
+    @Nullable
+    @Override
+    public Drawable getTextSelectHandleLeft() {
+        if (mTextSelectHandleLeft == null) {
+            mTextSelectHandleLeft = updateHandleDrawable(super.getTextSelectHandleLeft(), true);
+        }
+        return mTextSelectHandleLeft;
+    }
+
+    @Nullable
+    @Override
+    public Drawable getTextSelectHandleRight() {
+        if (mTextSelectHandleRight == null) {
+            mTextSelectHandleRight = updateHandleDrawable(super.getTextSelectHandleRight(), true);
+        }
+        return mTextSelectHandleRight;
+    }
+
+    @Nullable
+    @Override
+    public Drawable getTextSelectHandle() {
+        if (mTextSelectHandle == null) {
+            mTextSelectHandle = updateHandleDrawable(super.getTextSelectHandle(), true);
+        }
+        return mTextSelectHandle;
+    }
+
+    @Override
+    public void setTextSelectHandleLeft(@NonNull Drawable drawable) {
+        mTextSelectHandleLeft = updateHandleDrawable(drawable, true);
+        super.setTextSelectHandleLeft(mTextSelectHandleLeft);
+    }
+
+    @Override
+    public void setTextSelectHandleRight(@NonNull Drawable drawable) {
+        mTextSelectHandleRight = updateHandleDrawable(drawable, true);
+        super.setTextSelectHandleRight(mTextSelectHandleRight);
+    }
+
+    @Override
+    public void setTextSelectHandle(@NonNull Drawable drawable) {
+        mTextSelectHandle = updateHandleDrawable(drawable, true);
+        super.setTextSelectHandle(mTextSelectHandle);
+    }
+
+    private Runnable onPremiumMenuLockClickListener;
+    public void setOnPremiumMenuLockClickListener(Runnable listener) {
+        onPremiumMenuLockClickListener = listener;
+    }
+
+    public Runnable getOnPremiumMenuLockClickListener() {
+        return onPremiumMenuLockClickListener;
+    }
+
+    public boolean ellipsizeByGradient;
+    private Paint ellipsizePaint;
+    private LinearGradient ellipsizeGradient;
+    private Matrix ellipsizeMatrix;
+    private int ellipsizeWidth;
+    public void setEllipsizeByGradient(boolean value) {
+        if (ellipsizeByGradient = value) {
+            ellipsizeWidth = dp(12);
+            ellipsizePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ellipsizeGradient = new LinearGradient(0, 0, ellipsizeWidth, 0, new int[] {0xFFFFFFFF, 0x00FFFFFF}, new float[] {0.4f, 1}, Shader.TileMode.CLAMP);
+            ellipsizePaint.setShader(ellipsizeGradient);
+            ellipsizeMatrix = new Matrix();
+        }
+    }
+
 }

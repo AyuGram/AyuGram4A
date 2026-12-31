@@ -8,15 +8,22 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.core.view.ViewCompat;
 import androidx.dynamicanimation.animation.FloatValueHolder;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
+
+import com.exteragram.messenger.utils.AppUtils;
+import com.exteragram.messenger.utils.ui.MonetUtils;
+import com.exteragram.messenger.utils.ui.predictiveback.PredictiveBackAnimationHelper;
+import com.exteragram.messenger.utils.ui.predictiveback.PredictiveBackHandler;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
@@ -60,7 +67,7 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
         if (fragment.onFragmentCreate()) {
             fragment.setInPreviewMode(true);
             fragment.setParentLayout(navigationLayout);
-            View view = fragment.createView(getContext());
+            View view = fragment.performCreateView(getContext());
 
             fragment.onResume();
             addView(currentFragmentView = view);
@@ -91,7 +98,7 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
                     fragment.onTransitionAnimationEnd(true, false);
                     openedProgress = 1f;
                     updateOpenAnimationProgress();
-                    openAnimationFinished();
+                    openAnimationFinished(false);
                     return;
                 }
                 notificationsLocker.lock();
@@ -115,7 +122,7 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
                         fragment.onTransitionAnimationEnd(true, false);
                         openedProgress = 1f;
                         updateOpenAnimationProgress();
-                        openAnimationFinished();
+                        openAnimationFinished(false);
                     }
                 });
                 openAnimator.setDuration(250);
@@ -125,6 +132,7 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
             }
 
             fragment.setPreviewDelegate(() -> finishPreview());
+            ViewCompat.requestApplyInsets(this);
         }
     }
 
@@ -145,6 +153,9 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
             oldFragment.onFragmentDestroy();
             removeView(oldFragment.getFragmentView());
             removeView(oldFragment.getActionBar());
+            if (oldFragment instanceof BaseFragmentWithFullscreen) {
+                removeView(((BaseFragmentWithFullscreen) oldFragment).getFullscreenView());
+            }
             notificationsLocker.unlock();
             return;
         }
@@ -178,6 +189,9 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
             oldFragment.onFragmentDestroy();
             removeView(oldFragment.getFragmentView());
             removeView(oldFragment.getActionBar());
+            if (oldFragment instanceof BaseFragmentWithFullscreen) {
+                removeView(((BaseFragmentWithFullscreen) oldFragment).getFullscreenView());
+            }
             notificationsLocker.unlock();
         });
         replaceAnimation.start();
@@ -237,6 +251,10 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
             layoutParams.leftMargin = AndroidUtilities.dp(getRightPaddingSize());
             layoutParams.topMargin = ActionBar.getCurrentActionBarHeight() + stausBarHeight + fragmentViewPadding;
         }
+        if (currentFragmentFullscreenView != null) {
+            LayoutParams layoutParams = (LayoutParams) currentFragmentFullscreenView.getLayoutParams();
+            layoutParams.topMargin = ActionBar.getCurrentActionBarHeight() + stausBarHeight;
+        }
         if (currentActionBarView != null) {
             LayoutParams layoutParams = (LayoutParams) currentActionBarView.getLayoutParams();
             layoutParams.topMargin = stausBarHeight;
@@ -270,15 +288,9 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
         if (!SharedConfig.animationsEnabled()) {
             openedProgress = 0;
             updateOpenAnimationProgress();
-            if (currentFragment != null) {
-                currentFragment.onPause();
-                currentFragment.onFragmentDestroy();
-                removeAllViews();
-                currentFragment = null;
-                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needCheckSystemBarColors);
-            }
+            destroyCurrentFragment();
 
-            openAnimationFinished();
+            openAnimationFinished(false);
 
             return;
         }
@@ -298,21 +310,34 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
                 openedProgress = 0;
                 updateOpenAnimationProgress();
                 notificationsLocker.unlock();
-                if (currentFragment != null) {
-                    currentFragment.onPause();
-                    currentFragment.onFragmentDestroy();
-                    removeAllViews();
-                    currentFragment = null;
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needCheckSystemBarColors);
-                }
+                destroyCurrentFragment();
 
-                openAnimationFinished();
+                openAnimationFinished(false);
 
             }
         });
         openAnimator.setDuration(250);
         openAnimator.setInterpolator(CubicBezierInterpolator.DEFAULT);
         openAnimator.start();
+    }
+
+    private void destroyCurrentFragment() {
+        if (currentFragment == null) {
+            return;
+        }
+        currentFragment.onPause();
+        currentFragment.onFragmentDestroy();
+        currentFragment.setPreviewDelegate(null);
+        if (currentActionBarView != null) {
+            currentActionBarView.listenToBackgroundUpdate(null);
+        }
+        removeAllViews();
+        currentFragment = null;
+        currentFragmentView = null;
+        currentFragmentFullscreenView = null;
+        currentActionBarView = null;
+        fragmentDialogId = 0;
+        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needCheckSystemBarColors);
     }
 
     public interface BaseFragmentWithFullscreen {
@@ -338,6 +363,9 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
         if (navigationLayout != null && navigationLayout.isInPreviewMode()) {
             return false;
         }
+        if (predictiveBackInProgress) {
+            return false;
+        }
         if (hasFragment() && enabled) {
             if (ev != null && ev.getAction() == MotionEvent.ACTION_DOWN) {
                 startedTrackingPointerId = ev.getPointerId(0);
@@ -354,7 +382,7 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
                 int dx = Math.max(0, (int) (ev.getX() - startedTrackingX));
                 int dy = Math.abs((int) ev.getY() - startedTrackingY);
                 velocityTracker.addMovement(ev);
-                if (maybeStartTracking && !startedTracking && dx >= AndroidUtilities.getPixelsInCM(0.4f, true) && Math.abs(dx) / 3 > dy) {
+                if (maybeStartTracking && !startedTracking && dx >= AndroidUtilities.getPixelsInCM(.15f, true) && Math.abs(dx) / 3 > dy) {
 //                    BaseFragment currentFragment = fragmentsStack.get(fragmentsStack.size() - 1);
                     if (findScrollingChild(this, ev.getX(), ev.getY()) == null) {
                         prepareForMoving(ev);
@@ -386,29 +414,12 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
                     float x = swipeBackX;
                     float velX = velocityTracker.getXVelocity();
                     float velY = velocityTracker.getYVelocity();
-                    final boolean backAnimation = x < getMeasuredWidth() / 3.0f && (velX < 3500 || velX < velY);
+                    final boolean backAnimation = x < getMeasuredWidth() / 3.0f && (velX < AppUtils.getSwipeVelocity() || velX < velY);
 
                     if (!backAnimation) {
                         finishPreviewInernal();
                     } else {
-                        openAnimator = ValueAnimator.ofFloat(openedProgress, 1f);
-                        openAnimator.addUpdateListener(animation -> {
-                            openedProgress = (float) animation.getAnimatedValue();
-                            updateOpenAnimationProgress();
-                        });
-                        openAnimator.addListener(new AnimatorListenerAdapter() {
-                            @Override
-                            public void onAnimationEnd(Animator animation) {
-                                if (openAnimator == null) {
-                                    return;
-                                }
-                                openAnimator = null;
-                                openAnimationFinished();
-                            }
-                        });
-                        openAnimator.setDuration(250);
-                        openAnimator.setInterpolator(CubicBezierInterpolator.DEFAULT);
-                        openAnimator.start();
+                        animateSwipeBack();
                     }
                 }
                 maybeStartTracking = false;
@@ -431,6 +442,82 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
         return false;
     }
 
+    private void animateSwipeBack() {
+        openAnimator = ValueAnimator.ofFloat(openedProgress, 1f);
+        openAnimator.addUpdateListener(animation -> {
+            openedProgress = (float) animation.getAnimatedValue();
+            updateOpenAnimationProgress();
+        });
+        openAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (openAnimator == null) {
+                    return;
+                }
+                openAnimator = null;
+                openAnimationFinished(true);
+            }
+        });
+        openAnimator.setDuration(250);
+        openAnimator.setInterpolator(CubicBezierInterpolator.DEFAULT);
+        openAnimator.start();
+    }
+
+    private static final float PREDICTIVE_BACK_TRAVEL = 0.35f;
+    private boolean predictiveBackInProgress;
+
+    public boolean canCloseByPredictiveBack() {
+        return hasFragment() && enabled && isOpenned && !isPaused && openAnimator == null && !replaceAnimationInProgress
+                && !startedTracking && (navigationLayout == null || !navigationLayout.isInPreviewMode());
+    }
+
+    public final PredictiveBackHandler predictiveBackHandler = new PredictiveBackHandler() {
+        @Override
+        public void onBackProgress(float progress) {
+            if (!predictiveBackInProgress) {
+                if (!canCloseByPredictiveBack()) {
+                    return;
+                }
+                predictiveBackInProgress = true;
+                maybeStartTracking = false;
+                openAnimationStarted(false);
+            } else if (!hasFragment() || !isOpenned || openAnimator != null) {
+                return;
+            }
+            openedProgress = 1f - PREDICTIVE_BACK_TRAVEL * PredictiveBackAnimationHelper.getGestureProgress(progress);
+            updateOpenAnimationProgress();
+        }
+
+        @Override
+        public void onBackCancelled() {
+            if (!predictiveBackInProgress) {
+                return;
+            }
+            predictiveBackInProgress = false;
+            if (hasFragment() && isOpenned && openAnimator == null) {
+                animateSwipeBack();
+            }
+        }
+
+        @Override
+        public boolean onBackInvoked() {
+            if (!predictiveBackInProgress) {
+                return false;
+            }
+            if (!hasFragment() || !isOpenned || openAnimator != null) {
+                predictiveBackInProgress = false;
+                return true;
+            }
+            if (!currentFragment.onBackPressed(false)) {
+                onBackCancelled();
+                return false;
+            }
+            predictiveBackInProgress = false;
+            finishPreviewInernal();
+            return true;
+        }
+    };
+
     private void prepareForMoving(MotionEvent ev) {
         maybeStartTracking = false;
         startedTracking = true;
@@ -449,7 +536,7 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
         }
     }
 
-    public void openAnimationFinished() {
+    public void openAnimationFinished(boolean backward) {
 
     }
 
@@ -485,6 +572,29 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
         }
     }
 
+    public void onDestroy() {
+        if (openAnimator != null) {
+            ValueAnimator animator = openAnimator;
+            openAnimator = null;
+            animator.cancel();
+        }
+        if (replaceAnimation != null) {
+            SpringAnimation animation = replaceAnimation;
+            replaceAnimation = null;
+            animation.cancel();
+        }
+        if (replacingFragment != null) {
+            replacingFragment.onPause();
+            replacingFragment.onFragmentDestroy();
+            replacingFragment = null;
+        }
+        replaceAnimationInProgress = false;
+        predictiveBackInProgress = false;
+        isOpenned = false;
+        destroyCurrentFragment();
+        notificationsLocker.unlock();
+    }
+
     public BaseFragment getFragment() {
         return currentFragment;
     }
@@ -511,7 +621,8 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
             if (actionModePaint == null) {
                 actionModePaint = new Paint();
             }
-            actionModePaint.setColor(Theme.getColor(Theme.key_actionBarActionModeDefault));
+            final boolean isActionMode = currentActionBarView.getActionMode() != null && currentActionBarView.getActionMode().getAlpha() > 0;
+            actionModePaint.setColor(Theme.getColor(isActionMode ? Theme.key_actionBarActionModeDefault : MonetUtils.dialogsBackgroundKey()));
             if (alpha == 1) {
                 canvas.save();
             } else {

@@ -1,0 +1,266 @@
+<animation-list xmlns:android="http://schemas.android.com/apk/res/android" android:oneshot="false">
+    <item android:duration="954">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.5,17.5 L3.5,18.5 Q3.5,21 6,21 Q12,21 18,21 Q20.5,21 20.5,18.5 L20.5,17.5" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,4 L12,15 M6.8,9.8 L12,15 L17.2,9.8 M12,-17 L12,-6 M6.8,-11.2 L12,-6 L17.2,-11.2 " />
+        </vector>
+    </item>
+    <item android:duration="88">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.5,17.5 L3.5,18.5 Q3.5,21 6,21 Q12,21 18,21 Q20.5,21 20.5,18.5 L20.5,17.5" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,3.26 L12,14.26 M6.8,9.06 L12,14.26 L17.2,9.06 M12,-17.74 L12,-6.74 M6.8,-11.94 L12,-6.74 L17.2,-11.94 " />
+        </vector>
+    </item>
+    <item android:duration="51">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.5,17.5 L3.5,18.5 Q3.5,21 6,21 Q12,21 18,21 Q20.5,21 20.5,18.5 L20.5,17.5" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,3.13 L12,14.13 M6.8,8.93 L12,14.13 L17.2,8.93 M12,-17.87 L12,-6.87 M6.8,-12.07 L12,-6.87 L17.2,-12.07 " />
+        </vector>
+    </item>
+    <item android:duration="44">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.5,17.5 L3.5,18.5 Q3.5,21 6,21 Q12,21 18,21 Q20.5,21 20.5,18.5 L20.5,17.5" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,4.04 L12,15.06 M6.8,9.86 L12,15.06 L17.2,9.86 M12,-16.94 L12,-5.94 M6.8,-11.14 L12,-5.94 L17.2,-11.14 " />
+        </vector>
+    </item>
+    <item android:duration="44">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.5,17.5 L3.5,18.5 Q3.5,21 6,21 Q12,21 18,21 Q20.5,21 20.5,18.5 L20.5,17.5" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,4.95 L12,16.41 M6.8,11.21 L12,16.41 L17.2,11.21 M12,-15.59 L12,-4.59 M6.8,-9.79 L12,-4.59 L17.2,-9.79 " />
+        </vector>
+    </item>
+    <item android:duration="45">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.46,17.51 L3.46,18.5 Q3.46,21.03 6,21.03 Q12,21.11 18,21.03 Q20.54,21.03 20.54,18.5 L20.54,17.51" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,6.06 L12,18.02 M6.8,12.82 L12,18.02 L17.2,12.82 M12,-13.98 L12,-2.98 M6.8,-8.18 L12,-2.98 L17.2,-8.18 " />
+        </vector>
+    </item>
+    <item android:duration="44">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.35,17.55 L3.35,18.5 Q3.35,21.13 6,21.13 Q12,21.46 18,21.13 Q20.65,21.13 20.65,18.5 L20.65,17.55" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,7.27 L12,19.69 M6.8,14.49 L12,19.69 L17.2,14.49 M12,-12.31 L12,-1.31 M6.8,-6.51 L12,-1.31 L17.2,-6.51 " />
+        </vector>
+    </item>
+    <item android:duration="38">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.21,17.6 L3.21,18.5 Q3.21,21.26 6,21.26 Q12,21.9 18,21.26 Q20.79,21.26 20.79,18.5 L20.79,17.6" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,8.45 L12,21.22 M6.8,16.02 L12,21.22 L17.2,16.02 M12,-10.78 L12,0.22 M6.8,-4.98 L12,0.22 L17.2,-4.98 " />
+        </vector>
+    </item>
+    <item android:duration="44">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.09,17.65 L3.09,18.5 Q3.09,21.37 6,21.37 Q12,22.26 18,21.37 Q20.91,21.37 20.91,18.5 L20.91,17.65" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,9.3 L12,22.24 M6.8,17.04 L12,22.24 L17.2,17.04 M12,-9.76 L12,1.24 M6.8,-3.96 L12,1.24 L17.2,-3.96 " />
+        </vector>
+    </item>
+    <item android:duration="45">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.01,17.68 L3.01,18.5 Q3.01,21.44 6,21.44 Q12,22.52 18,21.44 Q20.99,21.44 20.99,18.5 L20.99,17.68" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,9.89 L12,22.93 M6.8,17.73 L12,22.93 L17.2,17.73 M12,-9.07 L12,1.93 M6.8,-3.27 L12,1.93 L17.2,-3.27 " />
+        </vector>
+    </item>
+    <item android:duration="44">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.02,17.67 L3.02,18.5 Q3.02,21.43 6,21.43 Q12,22.49 18,21.43 Q20.98,21.43 20.98,18.5 L20.98,17.67" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,10.09 L12,23.16 M6.8,17.96 L12,23.16 L17.2,17.96 M12,-8.84 L12,2.16 M6.8,-3.04 L12,2.16 L17.2,-3.04 " />
+        </vector>
+    </item>
+    <item android:duration="44">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.13,17.63 L3.13,18.5 Q3.13,21.33 6,21.33 Q12,22.13 18,21.33 Q20.87,21.33 20.87,18.5 L20.87,17.63" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,10.95 L12,24.1 M6.8,18.9 L12,24.1 L17.2,18.9 M12,-7.9 L12,3.1 M6.8,-2.1 L12,3.1 L17.2,-2.1 " />
+        </vector>
+    </item>
+    <item android:duration="45">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.31,17.57 L3.31,18.5 Q3.31,21.17 6,21.17 Q12,21.59 18,21.17 Q20.69,21.17 20.69,18.5 L20.69,17.57" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,12.5 L12,25.7 M6.8,20.5 L12,25.7 L17.2,20.5 M12,-6.3 L12,4.7 M6.8,-0.5 L12,4.7 L17.2,-0.5 " />
+        </vector>
+    </item>
+    <item android:duration="44">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.5,17.5 L3.5,18.5 Q3.5,21 6,21 Q12,21.01 18,21 Q20.5,21 20.5,18.5 L20.5,17.5" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,14.66 L12,27.74 M6.8,22.54 L12,27.74 L17.2,22.54 M12,-4.26 L12,6.74 M6.8,1.54 L12,6.74 L17.2,1.54 " />
+        </vector>
+    </item>
+    <item android:duration="44">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.65,17.45 L3.65,18.5 Q3.65,20.87 6,20.87 Q12,20.54 18,20.87 Q20.35,20.87 20.35,18.5 L20.35,17.45" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,17.28 L12,30 M6.8,24.8 L12,30 L17.2,24.8 M12,-2 L12,9 M6.8,3.8 L12,9 L17.2,3.8 " />
+        </vector>
+    </item>
+    <item android:duration="44">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.72,17.42 L3.72,18.5 Q3.72,20.8 6,20.8 Q12,20.31 18,20.8 Q20.28,20.8 20.28,18.5 L20.28,17.42" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,20.09 L12,32.26 M6.8,27.06 L12,32.26 L17.2,27.06 M12,0.26 L12,11.26 M6.8,6.06 L12,11.26 L17.2,6.06 " />
+        </vector>
+    </item>
+    <item android:duration="51">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.71,17.43 L3.71,18.5 Q3.71,20.81 6,20.81 Q12,20.35 18,20.81 Q20.29,20.81 20.29,18.5 L20.29,17.43" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,22.75 L12,34.3 M6.8,29.1 L12,34.3 L17.2,29.1 M12,2.3 L12,13.3 M6.8,8.1 L12,13.3 L17.2,8.1 " />
+        </vector>
+    </item>
+    <item android:duration="57">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.65,17.45 L3.65,18.5 Q3.65,20.87 6,20.87 Q12,20.54 18,20.87 Q20.35,20.87 20.35,18.5 L20.35,17.45" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,25.08 L12,36.08 M6.8,30.88 L12,36.08 L17.2,30.88 M12,4.05 L12,15.08 M6.8,9.88 L12,15.08 L17.2,9.88 " />
+        </vector>
+    </item>
+    <item android:duration="70">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.57,17.48 L3.57,18.5 Q3.57,20.94 6,20.94 Q12,20.79 18,20.94 Q20.43,20.94 20.43,18.5 L20.43,17.48" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,25.99 L12,36.99 M6.8,31.79 L12,36.99 L17.2,31.79 M12,4.67 L12,15.99 M6.8,10.79 L12,15.99 L17.2,10.79 " />
+        </vector>
+    </item>
+    <item android:duration="76">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.5,17.5 L3.5,18.5 Q3.5,21 6,21 Q12,20.99 18,21 Q20.5,21 20.5,18.5 L20.5,17.5" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,25.66 L12,36.66 M6.8,31.46 L12,36.66 L17.2,31.46 M12,4.45 L12,15.66 M6.8,10.46 L12,15.66 L17.2,10.46 " />
+        </vector>
+    </item>
+    <item android:duration="76">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.5,17.5 L3.5,18.5 Q3.5,21 6,21 Q12,21 18,21 Q20.5,21 20.5,18.5 L20.5,17.5" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,24.85 L12,35.89 M6.8,30.69 L12,35.89 L17.2,30.69 M12,3.89 L12,14.89 M6.8,9.69 L12,14.89 L17.2,9.69 " />
+        </vector>
+    </item>
+    <item android:duration="88">
+        <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path
+                android:strokeColor="@android:color/white"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M3.5,17.5 L3.5,18.5 Q3.5,21 6,21 Q12,21 18,21 Q20.5,21 20.5,18.5 L20.5,17.5" />
+            <clip-path android:pathData="M0,0.15 H24 V17.75 H0 Z" />
+            <path android:strokeColor="@android:color/white" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,24.41 L12,35.56 M6.8,30.36 L12,35.56 L17.2,30.36 M12,3.56 L12,14.56 M6.8,9.36 L12,14.56 L17.2,9.36 " />
+        </vector>
+    </item>
+</animation-list>

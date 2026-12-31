@@ -18,6 +18,8 @@ import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.LayoutHelper;
 
 public class TextColorThemeCell extends FrameLayout {
@@ -37,7 +39,7 @@ public class TextColorThemeCell extends FrameLayout {
         }
 
         textView = new TextView(context);
-        textView.setTextColor(0xff212121);
+        ThemeBind.textColor(textView, Theme.key_dialogTextBlack);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         textView.setLines(1);
         textView.setMaxLines(1);

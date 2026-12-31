@@ -1,5 +1,12 @@
 package org.telegram.messenger;
 
+import com.radolyn.ayugram.controllers.AyuFilterCacheController;
+import com.radolyn.ayugram.controllers.AyuFilterController;
+import com.radolyn.ayugram.controllers.AyuGhostController;
+import com.radolyn.ayugram.controllers.AyuMessagesController;
+import com.radolyn.ayugram.controllers.AyuAttachments;
+import com.radolyn.ayugram.controllers.AyuMapper;
+import com.radolyn.ayugram.controllers.AyuSpyController;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.Components.Paint.PersistColorPalette;
 
@@ -15,6 +22,10 @@ public class BaseController {
 
     protected final AccountInstance getAccountInstance() {
         return parentAccountInstance;
+    }
+
+    protected final AppGlobalConfig getAppGlobalConfig() {
+        return getMessagesController().config;
     }
 
     protected final MessagesController getMessagesController() {
@@ -83,5 +94,33 @@ public class BaseController {
 
     protected final MemberRequestsController getMemberRequestsController() {
         return parentAccountInstance.getMemberRequestsController();
+    }
+
+    protected final AyuMessagesController getAyuMessagesController() {
+        return parentAccountInstance.getAyuMessagesController();
+    }
+
+    protected final AyuMapper getAyuMapper() {
+        return parentAccountInstance.getAyuMapper();
+    }
+
+    protected final AyuAttachments getAyuAttachments() {
+        return parentAccountInstance.getAyuAttachments();
+    }
+
+    protected final AyuFilterController getAyuFilterController() {
+        return parentAccountInstance.getAyuFilterController();
+    }
+
+    protected final AyuFilterCacheController getAyuFilterCacheController() {
+        return parentAccountInstance.getAyuFilterCacheController();
+    }
+
+    protected final AyuSpyController getAyuSpyController() {
+        return parentAccountInstance.getAyuSpyController();
+    }
+
+    protected final AyuGhostController getAyuGhostController() {
+        return parentAccountInstance.getAyuGhostController();
     }
 }

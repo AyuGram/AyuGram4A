@@ -1,15 +1,20 @@
 package org.telegram.messenger;
 
-import org.telegram.tgnet.TLRPC;
+import androidx.collection.LongSparseArray;
+
+import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ChatActivity;
+import org.telegram.ui.Stories.StoriesStorage;
 
 import java.util.ArrayList;
 
 public class ChatMessagesMetadataController {
 
     final ChatActivity chatActivity;
-    private ArrayList<MessageObject> reactionsToCheck = new ArrayList<>(10);
-    private ArrayList<MessageObject> extendedMediaToCheck = new ArrayList<>(10);
+    private final ArrayList<MessageObject> reactionsToCheck = new ArrayList<>(10);
+    private final LongSparseArray<ArrayList<MessageObject>> extendedMediaToCheck = new LongSparseArray<>();
+    private final ArrayList<MessageObject> storiesToCheck = new ArrayList<>(10);
 
     ArrayList<Integer> reactionsRequests = new ArrayList<>();
     ArrayList<Integer> extendedMediaRequests = new ArrayList<>();
@@ -20,8 +25,9 @@ public class ChatMessagesMetadataController {
     }
 
     public void checkMessages(ChatActivity.ChatActivityAdapter chatAdapter, int maxAdapterPosition, int minAdapterPosition, long currentTime) {
-        ArrayList<MessageObject> messages = chatActivity.messages;
+        ArrayList<MessageObject> messages = chatAdapter.getMessages();
         if (!chatActivity.isInScheduleMode() && maxAdapterPosition >= 0 && minAdapterPosition >= 0) {
+            final boolean feedSearch = chatActivity.isFeedSearch();
             int from = minAdapterPosition - chatAdapter.messagesStartRow - 10;
             int to = maxAdapterPosition - chatAdapter.messagesStartRow + 10;
             if (from < 0) {
@@ -32,19 +38,96 @@ public class ChatMessagesMetadataController {
             }
             reactionsToCheck.clear();
             extendedMediaToCheck.clear();
+            storiesToCheck.clear();
             for (int i = from; i < to; i++) {
                 MessageObject messageObject = messages.get(i);
-                if (chatActivity.getThreadMessage() != messageObject && messageObject.getId() > 0 && messageObject.messageOwner.action == null && (currentTime - messageObject.reactionsLastCheckTime) > 15000L) {
+                if (!feedSearch && chatActivity.getThreadMessage() != messageObject && messageObject.getId() > 0 && (messageObject.messageOwner.action == null || messageObject.canSetReaction()) && (currentTime - messageObject.reactionsLastCheckTime) > 15000L) {
                     messageObject.reactionsLastCheckTime = currentTime;
                     reactionsToCheck.add(messageObject);
                 }
-                if (chatActivity.getThreadMessage() != messageObject && messageObject.getId() > 0 && messageObject.hasExtendedMediaPreview() && (currentTime - messageObject.extendedMediaLastCheckTime) > 30000L) {
+                if (chatActivity.getThreadMessage() != messageObject && messageObject.getId() > 0 && (messageObject.hasExtendedMediaPreview() || messageObject.hasPaidMediaPreview()) && (currentTime - messageObject.extendedMediaLastCheckTime) > 30000L) {
                     messageObject.extendedMediaLastCheckTime = currentTime;
-                    extendedMediaToCheck.add(messageObject);
+                    ArrayList<MessageObject> dialogObjects = extendedMediaToCheck.get(messageObject.getDialogId());
+                    if (dialogObjects == null) {
+                        dialogObjects = new ArrayList<>();
+                        extendedMediaToCheck.put(messageObject.getDialogId(), dialogObjects);
+                    }
+                    dialogObjects.add(messageObject);
+                }
+                if (messageObject.type == MessageObject.TYPE_STORY || messageObject.type == MessageObject.TYPE_STORY_MENTION || messageObject.messageOwner.replyStory != null) {
+                    TL_stories.StoryItem storyItem = messageObject.type == MessageObject.TYPE_STORY || messageObject.type == MessageObject.TYPE_STORY_MENTION ? messageObject.messageOwner.media.storyItem : messageObject.messageOwner.replyStory;
+                    if (storyItem == null || storyItem instanceof TL_stories.TL_storyItemDeleted) {
+                        continue;
+                    }
+                    if (currentTime - storyItem.lastUpdateTime > 1000 * 5 * 60) {
+                        storyItem.lastUpdateTime = currentTime;
+                        storiesToCheck.add(messageObject);
+                    }
                 }
             }
             loadReactionsForMessages(chatActivity.getDialogId(), reactionsToCheck);
-            loadExtendedMediaForMessages(chatActivity.getDialogId(), extendedMediaToCheck);
+            for (int i = 0; i < extendedMediaToCheck.size(); i++) {
+                loadExtendedMediaForMessages(extendedMediaToCheck.keyAt(i), extendedMediaToCheck.valueAt(i));
+            }
+            loadStoriesForMessages(chatActivity.getDialogId(), storiesToCheck);
+        }
+    }
+
+    private void loadStoriesForMessages(long dialogId, ArrayList<MessageObject> visibleObjects) {
+        if (visibleObjects.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < visibleObjects.size(); i++) {
+            TLMethod_stories_getStoriesByID req = new TLMethod_stories_getStoriesByID();
+            MessageObject messageObject = visibleObjects.get(i);
+            TL_stories.StoryItem storyItem = new TL_stories.TL_storyItem();
+            if (messageObject.type == MessageObject.TYPE_STORY || messageObject.type == MessageObject.TYPE_STORY_MENTION) {
+                storyItem = messageObject.messageOwner.media.storyItem;
+                storyItem.dialogId = messageObject.messageOwner.media.user_id;
+            } else if (messageObject.messageOwner.reply_to != null) {
+                storyItem = messageObject.messageOwner.replyStory;
+                storyItem.dialogId = DialogObject.getPeerDialogId(messageObject.messageOwner.reply_to.peer);
+            } else {
+                continue;
+            }
+            long storyDialogId = storyItem.dialogId;
+            req.peer = chatActivity.getMessagesController().getInputPeer(storyDialogId);
+            req.id.add(storyItem.id);
+            int storyId = storyItem.id;
+            int reqId = chatActivity.getConnectionsManager().sendRequest(req, (response, error) -> {
+                TL_stories.StoryItem newStoryItem = null;
+                if (response != null) {
+                    TLGen_stories_Stories stories = (TLGen_stories_Stories) response;
+                    if (stories.stories.size() > 0) {
+                        newStoryItem = stories.stories.get(0);
+                    }
+                    if (newStoryItem == null) {
+                        newStoryItem = new TL_stories.TL_storyItemDeleted();
+                    }
+                    newStoryItem.lastUpdateTime = System.currentTimeMillis();
+                    newStoryItem.id = storyId;
+                    TL_stories.StoryItem finalNewStoryItem = newStoryItem;
+                    AndroidUtilities.runOnUIThread(() -> {
+                        boolean wasExpired = messageObject.isExpiredStory();
+                        StoriesStorage.applyStory(chatActivity.getCurrentAccount(), storyDialogId, messageObject, finalNewStoryItem);
+                        ArrayList<MessageObject> messageObjects = new ArrayList<>();
+                        messageObject.forceUpdate = true;
+                        messageObjects.add(messageObject);
+                        chatActivity.getMessagesStorage().getStorageQueue().postRunnable(() -> {
+                            chatActivity.getMessagesController().getStoriesController().getStoriesStorage().updateMessagesWithStories(messageObjects);
+                        });
+                        if (!wasExpired && messageObject.isExpiredStory() && messageObject.type == MessageObject.TYPE_STORY_MENTION) {
+                            chatActivity.updateMessages(messageObjects, true);
+                        } else {
+                            chatActivity.updateMessages(messageObjects, false);
+                        }
+                    });
+                }
+            });
+            extendedMediaRequests.add(reqId);
+        }
+        if (extendedMediaRequests.size() > 10) {
+            chatActivity.getConnectionsManager().cancelRequest(extendedMediaRequests.remove(0), false);
         }
     }
 
@@ -52,7 +135,7 @@ public class ChatMessagesMetadataController {
         if (visibleObjects.isEmpty()) {
             return;
         }
-        TLRPC.TL_messages_getMessagesReactions req = new TLRPC.TL_messages_getMessagesReactions();
+        TLMethod_messages_getMessagesReactions req = new TLMethod_messages_getMessagesReactions();
         req.peer = chatActivity.getMessagesController().getInputPeer(dialogId);
         for (int i = 0; i < visibleObjects.size(); i++) {
             MessageObject messageObject = visibleObjects.get(i);
@@ -60,10 +143,10 @@ public class ChatMessagesMetadataController {
         }
         int reqId = chatActivity.getConnectionsManager().sendRequest(req, (response, error) -> {
             if (error == null) {
-                TLRPC.Updates updates = (TLRPC.Updates) response;
+                TLGen_Updates updates = (TLGen_Updates) response;
                 for (int i = 0; i < updates.updates.size(); i++) {
-                    if (updates.updates.get(i) instanceof TLRPC.TL_updateMessageReactions) {
-                        ((TLRPC.TL_updateMessageReactions) updates.updates.get(i)).updateUnreadState = false;
+                    if (updates.updates.get(i) instanceof TLGen_Update_updateMessageReactions) {
+                        ((TLGen_Update_updateMessageReactions) updates.updates.get(i)).updateUnreadState = false;
                     }
                 }
                 chatActivity.getMessagesController().processUpdates(updates, false);
@@ -71,7 +154,7 @@ public class ChatMessagesMetadataController {
         });
         reactionsRequests.add(reqId);
         if (reactionsRequests.size() > 5) {
-            chatActivity.getConnectionsManager().cancelRequest(reactionsRequests.remove(0), false);
+            chatActivity.getConnectionsManager().cancelRequest(reactionsRequests.remove(0), true);
         }
     }
 
@@ -79,7 +162,7 @@ public class ChatMessagesMetadataController {
         if (visibleObjects.isEmpty()) {
             return;
         }
-        TLRPC.TL_messages_getExtendedMedia req = new TLRPC.TL_messages_getExtendedMedia();
+        TLMethod_messages_getExtendedMedia req = new TLMethod_messages_getExtendedMedia();
         req.peer = chatActivity.getMessagesController().getInputPeer(dialogId);
         for (int i = 0; i < visibleObjects.size(); i++) {
             MessageObject messageObject = visibleObjects.get(i);
@@ -87,22 +170,22 @@ public class ChatMessagesMetadataController {
         }
         int reqId = chatActivity.getConnectionsManager().sendRequest(req, (response, error) -> {
             if (error == null) {
-                chatActivity.getMessagesController().processUpdates((TLRPC.Updates) response, false);
+                chatActivity.getMessagesController().processUpdates((TLGen_Updates) response, false);
             }
         });
         extendedMediaRequests.add(reqId);
-        if (extendedMediaRequests.size() > 5) {
+        if (extendedMediaRequests.size() > 10) {
             chatActivity.getConnectionsManager().cancelRequest(extendedMediaRequests.remove(0), false);
         }
     }
 
     public void onFragmentDestroy() {
         for (int i = 0; i < reactionsRequests.size(); i++) {
-            chatActivity.getConnectionsManager().cancelRequest(reactionsRequests.remove(i), false);
+            chatActivity.getConnectionsManager().cancelRequest(reactionsRequests.get(i), false);
         }
         reactionsRequests.clear();
         for (int i = 0; i < extendedMediaRequests.size(); i++) {
-            chatActivity.getConnectionsManager().cancelRequest(extendedMediaRequests.remove(i), false);
+            chatActivity.getConnectionsManager().cancelRequest(extendedMediaRequests.get(i), false);
         }
         extendedMediaRequests.clear();
     }

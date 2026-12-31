@@ -8,15 +8,20 @@
 
 package org.telegram.ui.Cells;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.LocaleController.formatString;
+import static org.telegram.messenger.LocaleController.getString;
+
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.Rect;
 import android.os.Build;
 import android.text.Layout;
 import android.text.Spannable;
@@ -28,108 +33,79 @@ import android.text.TextUtils;
 import android.text.style.CharacterStyle;
 import android.text.style.ClickableSpan;
 import android.text.style.URLSpan;
-import android.util.TypedValue;
-import android.view.HapticFeedbackConstants;
+import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.SoundEffectConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.graphics.ColorUtils;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
-import org.telegram.messenger.DocumentObject;
-import org.telegram.messenger.DownloadController;
-import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
-import org.telegram.messenger.ImageLoader;
-import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.messenger.SharedConfig;
-import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
-import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
+import org.telegram.messenger.utils.tlutils.TlUtils;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.tgnet.tl.TL_keyboard;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.ServiceType;
+import org.telegram.ui.ActionBar.ServiceFill;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ChatBackgroundDrawable;
-import org.telegram.ui.Components.AnimatedEmojiDrawable;
+import org.telegram.ui.Cells.Messages.ChatBirthdayActionCell;
+import org.telegram.ui.Cells.Messages.ChatGiftActionCell;
+import org.telegram.ui.Cells.Messages.ChatItemType;
+import org.telegram.ui.Cells.Messages.ChatNoticeActionCell;
+import org.telegram.ui.Cells.Messages.ChatOfferActionCell;
+import org.telegram.ui.Cells.Messages.ChatPhotoActionCell;
+import org.telegram.ui.Cells.Messages.ChatPostApprovalActionCell;
+import org.telegram.ui.Cells.Messages.ChatUniqueGiftActionCell;
+import org.telegram.ui.Cells.Messages.ChatWalletActionCell;
+import org.telegram.ui.Cells.Messages.ServiceMessageLayout;
+import org.telegram.ui.ChannelAdminLogActivity;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
-import org.telegram.ui.Components.AvatarDrawable;
+import org.telegram.ui.Components.ButtonBounce;
+import org.telegram.ui.Components.ColoredImageSpan;
 import org.telegram.ui.Components.Forum.ForumUtilities;
-import org.telegram.ui.Components.ImageUpdater;
-import org.telegram.ui.Components.MediaActionDrawable;
-import org.telegram.ui.Components.Premium.StarParticlesView;
-import org.telegram.ui.Components.RLottieDrawable;
-import org.telegram.ui.Components.RadialProgress2;
-import org.telegram.ui.Components.RadialProgressView;
-import org.telegram.ui.Components.TypefaceSpan;
+import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
+import org.telegram.ui.Components.ScaleStateListAnimator;
+import org.telegram.ui.Components.TopicSeparator;
 import org.telegram.ui.Components.URLSpanNoUnderline;
-import org.telegram.ui.Components.spoilers.SpoilerEffect;
-import org.telegram.ui.LaunchActivity;
-import org.telegram.ui.PhotoViewer;
+import org.telegram.ui.ProfileActivity;
+import org.telegram.ui.Stories.StoriesUtilities;
+import org.telegram.ui.Stories.recorder.HintView2;
+import org.telegram.utils.glass.source.GlassSourcePaint;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Stack;
+import com.exteragram.messenger.utils.chats.ChatUtils;
 
-import com.exteragram.messenger.ExteraConfig;
-
-public class ChatActionCell extends BaseCell implements DownloadController.FileDownloadProgressListener, NotificationCenter.NotificationCenterDelegate {
-    private final static boolean USE_PREMIUM_GIFT_LOCAL_STICKER = false;
-    private final static boolean USE_PREMIUM_GIFT_MONTHS_AS_EMOJI_NUMBERS = false;
-
-    private static Map<Integer, String> monthsToEmoticon = new HashMap<>();
-
-    static {
-        monthsToEmoticon.put(1, 1 + "\u20E3");
-        monthsToEmoticon.put(3, 2 + "\u20E3");
-        monthsToEmoticon.put(6, 3 + "\u20E3");
-        monthsToEmoticon.put(12, 4 + "\u20E3");
-        monthsToEmoticon.put(24, 5 + "\u20E3");
-    }
-
-    private int backgroundRectHeight;
-    private int backgroundButtonTop;
+public class ChatActionCell extends BaseCell implements NotificationCenter.NotificationCenterDelegate, IMessageCell {
+    protected final ButtonBounce bounce = new ButtonBounce(this);
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.startSpoilers) {
             setSpoilersSuppressed(false);
+        } else if (id == NotificationCenter.emojiLoaded) {
+            invalidate();
         } else if (id == NotificationCenter.stopSpoilers) {
             setSpoilersSuppressed(true);
-        } else if (id == NotificationCenter.didUpdatePremiumGiftStickers) {
-            MessageObject messageObject = currentMessageObject;
-            if (messageObject != null) {
-                setMessageObject(messageObject, true);
-            }
-        } else if (id == NotificationCenter.diceStickersDidLoad) {
-            if (Objects.equals(args[0], UserConfig.getInstance(currentAccount).premiumGiftsStickerPack)) {
-                MessageObject messageObject = currentMessageObject;
-                if (messageObject != null) {
-                    setMessageObject(messageObject, true);
-                }
-            }
         }
     }
 
     public void setSpoilersSuppressed(boolean s) {
-        for (SpoilerEffect eff : spoilers) {
-            eff.setSuppressUpdates(s);
-        }
+        serviceText.setSpoilersSuppressed(s);
     }
 
     private boolean canDrawInParent;
@@ -139,15 +115,26 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         invalidateWithParent = viewToInvalidate;
     }
 
+    public float getWalletActionRight() {
+        return getWidth() / 2f;
+    }
+
+    /** The card under the text has a button: a gift, an offer or a notice. */
     public boolean hasButton() {
-        return currentMessageObject != null && isButtonLayout(currentMessageObject) && giftPremiumButtonLayout != null;
+        return false;
     }
 
     public interface ChatActionCellDelegate {
         default void didClickImage(ChatActionCell cell) {
         }
 
-        default void didOpenPremiumGift(ChatActionCell cell, TLRPC.TL_premiumGiftOption giftOption, boolean animateConfetti) {
+        default void didClickButton(ChatActionCell cell) {
+        }
+
+        default void didOpenPremiumGift(ChatActionCell cell, TLRPC.TL_premiumGiftOption giftOption, String slug, boolean animateConfetti) {
+        }
+
+        default void didOpenPremiumGiftChannel(ChatActionCell cell, String slug, boolean animateConfetti) {
         }
 
         default boolean didLongPress(ChatActionCell cell, float x, float y) {
@@ -157,16 +144,26 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         default void needOpenUserProfile(long uid) {
         }
 
-        default void didPressBotButton(MessageObject messageObject, TLRPC.KeyboardButton button) {
+        default void didPressBotButton(MessageObject messageObject, TL_keyboard.KeyboardButtonProto button) {
         }
 
         default void didPressReplyMessage(ChatActionCell cell, int id) {
         }
 
-        default void needOpenInviteLink(TLRPC.TL_chatInviteExported invite) {
+        default void didPressTaskLink(ChatActionCell cell, int id, int taskId) {
+        }
+
+        default void didPressReaction(ChatActionCell cell, TLRPC.ReactionCount reaction, boolean longpress, float x, float y) {
+        }
+
+        default void needOpenInviteLink(TLGen_ExportedChatInvite invite) {
         }
 
         default void needShowEffectOverlay(ChatActionCell cell, TLRPC.Document document, TLRPC.VideoSize videoSize) {
+        }
+
+        default void onTopicClick(ChatActionCell cell) {
+
         }
 
         default BaseFragment getBaseFragment() {
@@ -177,13 +174,18 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
             return 0;
         }
 
-        default int getTopicId() {
+        default long getTopicId() {
             return 0;
         }
 
         default boolean canDrawOutboundsContent() {
             return true;
         }
+
+        default void forceUpdate(ChatActionCell cell, boolean anchorScroll) {}
+
+        /** The cell got a message of another kind than its own: the list binds the row again, in a cell of its kind. */
+        default void rebindCell(ChatActionCell cell) {}
     }
 
     public interface ThemeDelegate extends Theme.ResourcesProvider {
@@ -191,37 +193,37 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         int getCurrentColor();
     }
 
-    private int TAG;
-
     private URLSpan pressedLink;
+    private boolean textPressed;
+    private boolean actionPressed;
     private int currentAccount = UserConfig.selectedAccount;
-    private ImageReceiver imageReceiver;
-    private AvatarDrawable avatarDrawable;
-    private StaticLayout textLayout;
-    private int textWidth;
-    private int textHeight;
-    private int textX;
-    private int textY;
-    private int textXLeft;
+    private final ServiceMessageLayout serviceText = new ServiceMessageLayout(this);
     private int previousWidth;
-    private boolean imagePressed;
-    private boolean giftButtonPressed;
-    RadialProgressView progressView;
-    float progressToProgress;
+    public boolean isAllChats;
+    public boolean isForum;
+    public boolean isMonoForum;
+    public boolean isBotForum;
+    public boolean isSideMenued;
+    public int sideMenuWidth;
+    public boolean firstInChat;
+    private int topicSeparatorTopPadding;
+    public boolean showTopicSeparator = true;
+    public TopicSeparator topicSeparator;
+    public MessageObject topicSeparatorMessage;
 
-    private RectF giftButtonRect = new RectF();
+    public void setShowTopic(boolean show) {
+        if (showTopicSeparator != show) {
+            showTopicSeparator = show;
+            invalidateOutbounds();
+            invalidate();
+        }
+    }
 
-    public List<SpoilerEffect> spoilers = new ArrayList<>();
-    private Stack<SpoilerEffect> spoilersPool = new Stack<>();
-    private AnimatedEmojiSpan.EmojiGroupedSpans animatedEmojiStack;
-
-    TextPaint textPaint;
 
     private float viewTop;
+    private float viewTranslationX;
     private int backgroundHeight;
     private boolean visiblePartSet;
-
-    private ImageLocation currentVideoLocation;
 
     private float lastTouchX;
     private float lastTouchY;
@@ -230,124 +232,249 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
 
     private boolean hasReplyMessage;
 
+    /** Created before the parts that fill with it; the provider is set in the constructor. */
+    private final ServiceFill serviceFill = new ServiceFill(null);
+    public final ReactionsLayoutInBubble reactionsLayoutInBubble = new ReactionsLayoutInBubble(this, serviceFill);
+    private boolean alwaysVisibleToUser;
+    @Nullable
+    private PaintsOverride paintsOverride;
+
     private MessageObject currentMessageObject;
+    @Nullable
+    private MessageObject rebindRequested;
+    private boolean showsOwnKind;
     private int customDate;
     private CharSequence customText;
 
     private int overrideBackground = -1;
-    private int overrideText = -1;
+    @Nullable
     private Paint overrideBackgroundPaint;
-    private TextPaint overrideTextPaint;
-    private int overrideColor;
-    private ArrayList<Integer> lineWidths = new ArrayList<>();
-    private ArrayList<Integer> lineHeights = new ArrayList<>();
-    private Path backgroundPath = new Path();
-    private RectF rect = new RectF();
-    private boolean invalidatePath = true;
     private boolean invalidateColors = false;
 
     private ChatActionCellDelegate delegate;
-    private ThemeDelegate themeDelegate;
+    private Theme.ResourcesProvider themeDelegate;
 
-    private int stickerSize;
-    private int giftRectSize;
-    private StaticLayout giftPremiumTitleLayout;
-    private StaticLayout giftPremiumSubtitleLayout;
-    private StaticLayout giftPremiumButtonLayout;
-    TextPaint settingWallpaperPaint;
-    private StaticLayout settingWallpaperLayout;
-    private float settingWallpaperProgress;
-    private StaticLayout settingWallpaperProgressTextLayout;
-    private float giftPremiumButtonWidth;
-
-    private TextPaint giftTitlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-    private TextPaint giftSubtitlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-
-    private TLRPC.Document giftSticker;
-    private TLRPC.VideoSize giftEffectAnimation;
-    private RadialProgress2 radialProgress = new RadialProgress2(this);
-    private int giftPremiumAdditionalHeight;
-    private boolean forceWasUnread;
-    private RectF backroundRect;
-    private ImageReceiver.ImageReceiverDelegate giftStickerDelegate = (imageReceiver1, set, thumb, memCache) -> {
-        if (set) {
-            RLottieDrawable drawable = imageReceiver.getLottieAnimation();
-            if (drawable != null) {
-                MessageObject messageObject = currentMessageObject;
-                if (messageObject != null && !messageObject.playedGiftAnimation) {
-                    messageObject.playedGiftAnimation = true;
-                    drawable.setCurrentFrame(0, false);
-                    AndroidUtilities.runOnUIThread(drawable::start);
-
-                    if (messageObject != null && messageObject.wasUnread || forceWasUnread) {
-                        forceWasUnread = messageObject.wasUnread = false;
-
-                        try {
-                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                        } catch (Exception ignored) {
-                        }
-
-                        if (getContext() instanceof LaunchActivity) {
-                            ((LaunchActivity) getContext()).getFireworksOverlay().start();
-                        }
-
-                        if (giftEffectAnimation != null && delegate != null) {
-                            delegate.needShowEffectOverlay(ChatActionCell.this, giftSticker, giftEffectAnimation);
-                        }
-                    }
-                } else {
-                    drawable.stop();
-                    drawable.setCurrentFrame(drawable.getFramesCount() - 1, false);
-                }
-            }
+    /** A cell for a row of a chat-like list: the plain service message, or the cell of a card's kind. */
+    @NonNull
+    public static ChatActionCell create(@NonNull Context context, @NonNull ChatItemType type, boolean canDrawInParent, @Nullable Theme.ResourcesProvider resourcesProvider) {
+        switch (type) {
+            case ACTION_GIFT: return new ChatGiftActionCell(context, canDrawInParent, resourcesProvider);
+            case ACTION_OFFER: return new ChatOfferActionCell(context, canDrawInParent, resourcesProvider);
+            case ACTION_NOTICE: return new ChatNoticeActionCell(context, canDrawInParent, resourcesProvider);
+            case ACTION_UNIQUE_GIFT: return new ChatUniqueGiftActionCell(context, canDrawInParent, resourcesProvider);
+            case ACTION_WALLET: return new ChatWalletActionCell(context, canDrawInParent, resourcesProvider);
+            case ACTION_BIRTHDAY: return new ChatBirthdayActionCell(context, canDrawInParent, resourcesProvider);
+            case ACTION_PHOTO: return new ChatPhotoActionCell(context, canDrawInParent, resourcesProvider);
+            case ACTION_POST_APPROVAL: return new ChatPostApprovalActionCell(context, canDrawInParent, resourcesProvider);
+            default: return new ChatActionCell(context, canDrawInParent, resourcesProvider);
         }
-    };
+    }
 
-    private View rippleView;
+    /** Paints a host draws the cell with in place of the theme's, e.g. a story repost's white text on a blur. */
+    public interface PaintsOverride {
+        @Nullable
+        Paint getThemedPaint(@NonNull String paintKey);
 
-    private Path starsPath = new Path();
-    private StarParticlesView.Drawable starParticlesDrawable;
-    private int starsSize;
+        @Nullable
+        Paint getServicePaint(@NonNull ServiceType type, float alpha);
+    }
+
+    public void setPaintsOverride(@Nullable PaintsOverride paintsOverride) {
+        this.paintsOverride = paintsOverride;
+    }
+
+    /** Keeps the cell visible to accessibility services while a list fades it out to 0 alpha. */
+    public void setAlwaysVisibleToUser(boolean alwaysVisibleToUser) {
+        this.alwaysVisibleToUser = alwaysVisibleToUser;
+    }
+
+    /** The kind of message this cell shows: {@link ChatItemType#ACTION}, or another kind in a subclass. */
+    @NonNull
+    public ChatItemType getItemType() {
+        return ChatItemType.ACTION;
+    }
+
+    /**
+     * A message of another kind is shown as a plain service message; the list is asked once per message object to
+     * bind it into a cell of its kind. Posted: the cell may be bound in the middle of a layout.
+     */
+    private void requestRebind(@NonNull MessageObject messageObject) {
+        if (rebindRequested == messageObject || delegate == null) {
+            return;
+        }
+        rebindRequested = messageObject;
+        post(() -> {
+            if (currentMessageObject == messageObject && delegate != null) {
+                delegate.rebindCell(this);
+            }
+        });
+    }
+
+    /** Whether the message is of this cell's kind: one of another kind is shown as plain text until it is rebound. */
+    protected boolean showsOwnKind() {
+        return showsOwnKind;
+    }
+
+    /**
+     * Binds a subclass's content of a message: ownKind is false for a message of another kind, which then shows
+     * none.
+     */
+    protected void bindCard(@NonNull MessageObject messageObject, boolean ownKind, boolean messageIdChanged) {
+    }
+
+    protected boolean hasCard() {
+        return false;
+    }
+
+    protected boolean cardReplacesText() {
+        return false;
+    }
+
+    /** The service text of a card that writes its own, or null for the message's. */
+    @Nullable
+    protected CharSequence getCardText(@NonNull MessageObject messageObject) {
+        return null;
+    }
+
+    /** Lays a subclass's content out under the text. */
+    protected void buildCard(@Nullable CharSequence text) {
+    }
+
+    protected void prepareCardMeasure() {
+    }
+
+    /** The cell's content height down to the reactions with the card in it, or -1 to measure by the text. */
+    protected int measureCard() {
+        return -1;
+    }
+
+    /** The height a subclass's content adds under the text when the cell is measured by the text. */
+    protected int getCardExtraHeight() {
+        return 0;
+    }
+
+    /** Draws a subclass's content in the content's coordinates, before the text. */
+    protected void drawCard(@NonNull Canvas canvas) {
+    }
+
+    protected void drawCardBackground(@NonNull Canvas canvas, @NonNull Paint background, boolean fromParent) {
+    }
+
+    protected void drawCardOutbounds(@NonNull Canvas canvas) {
+    }
+
+    /** Touches go to a subclass's content before the reactions, and with afterReactions after them. */
+    protected boolean onCardTouchEvent(@NonNull MotionEvent event, boolean afterReactions) {
+        return false;
+    }
+
+    /** The paint the text is laid out with. */
+    @NonNull
+    protected TextPaint getTextLayoutPaint() {
+        final MessageObject messageObject = currentMessageObject;
+        if (messageObject != null && messageObject.drawServiceWithDefaultTypeface) {
+            return (TextPaint) getThemedPaint(Theme.key_paint_chatActionText2);
+        }
+        return (TextPaint) getThemedPaint(Theme.key_paint_chatActionText);
+    }
+
+    /** The text's width limit, from the one of the plain text. */
+    protected int getTextMaxWidth(int maxWidth) {
+        return maxWidth;
+    }
+
+    @NonNull
+    protected StaticLayout createTextLayout(@NonNull CharSequence text, @NonNull TextPaint paint, int maxWidth) {
+        return new StaticLayout(text, paint, maxWidth, Layout.Alignment.ALIGN_CENTER, 1.0f, 0.0f, false);
+    }
+
+    /** The room a subclass takes over the text. */
+    protected int getTextTopOffset() {
+        return 0;
+    }
+
+    /** A subclass's own rounded box in place of the pill around the text; top is the pill's. Null keeps the pill. */
+    @Nullable
+    protected RectF getBackgroundBox(int top) {
+        return null;
+    }
+
+    /** The text's animated emoji are drawn by the list over the cells, as drawOutboundsContent. */
+    private boolean isEmojiDrawnInParent() {
+        return canDrawInParent && delegate != null && !delegate.canDrawOutboundsContent();
+    }
+
+    @Nullable
+    private ColorFilter getTextEmojiColorFilter() {
+        final StaticLayout textLayout = serviceText.getLayout();
+        return textLayout != null ? getAdaptiveEmojiColorFilter(textLayout.getPaint().getColor()) : null;
+    }
+
+    protected int getTextY() {
+        return serviceText.getY();
+    }
+
+    protected int getTextWidth() {
+        return serviceText.getWidth();
+    }
+
+    /** The width the text was laid out for. */
+    protected int getLayoutWidth() {
+        return previousWidth;
+    }
+
+    protected int getTextHeight() {
+        return serviceText.getHeight();
+    }
+
+    protected int getTextBottom() {
+        return serviceText.getBottom();
+    }
+
+    protected int getPillLeft() {
+        return serviceText.getPillLeft();
+    }
+
+    protected int getPillRight() {
+        return serviceText.getPillRight();
+    }
+
+    /** Lays the text out again on the next measure. */
+    protected void invalidateTextLayout() {
+        accessibilityText = null;
+        previousWidth = 0;
+    }
+
+    protected boolean areSpoilersSuppressed() {
+        return serviceText.areSpoilersSuppressed();
+    }
+
+    public int getCurrentAccount() {
+        return currentAccount;
+    }
+
+    @Nullable
+    protected Theme.ResourcesProvider getResourcesProvider() {
+        return themeDelegate;
+    }
 
     public ChatActionCell(Context context) {
         this(context, false, null);
     }
 
-    public ChatActionCell(Context context, boolean canDrawInParent, ThemeDelegate themeDelegate) {
+    public ChatActionCell(Context context, boolean canDrawInParent, Theme.ResourcesProvider resourcesProvider) {
         super(context);
         this.canDrawInParent = canDrawInParent;
-        this.themeDelegate = themeDelegate;
-        imageReceiver = new ImageReceiver(this);
-        imageReceiver.setRoundRadius(ExteraConfig.getAvatarCorners(AndroidUtilities.roundMessageSize, true));
-        avatarDrawable = new AvatarDrawable();
-        TAG = DownloadController.getInstance(currentAccount).generateObserverTag();
-
-        giftTitlePaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 16, getResources().getDisplayMetrics()));
-        giftSubtitlePaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 15, getResources().getDisplayMetrics()));
-
-        rippleView = new View(context);
-        rippleView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ROUNDRECT_6DP, AndroidUtilities.dp(16)));
-        rippleView.setVisibility(GONE);
-        addView(rippleView);
-
-        starParticlesDrawable = new StarParticlesView.Drawable(10);
-        starParticlesDrawable.type = 100;
-        starParticlesDrawable.isCircle = false;
-        starParticlesDrawable.roundEffect = true;
-        starParticlesDrawable.useRotate = false;
-        starParticlesDrawable.useBlur = true;
-        starParticlesDrawable.checkBounds = true;
-        starParticlesDrawable.size1 = 1;
-        starParticlesDrawable.k1 = starParticlesDrawable.k2 = starParticlesDrawable.k3 = 0.98f;
-        starParticlesDrawable.paused = false;
-        starParticlesDrawable.speedScale = 0f;
-        starParticlesDrawable.minLifeTime = 750;
-        starParticlesDrawable.randLifeTime = 750;
-        starParticlesDrawable.init();
+        this.themeDelegate = resourcesProvider;
+        serviceFill.setResourcesProvider(resourcesProvider);
     }
 
     public void setDelegate(ChatActionCellDelegate delegate) {
         this.delegate = delegate;
+    }
+
+    public ChatActionCellDelegate getDelegate() {
+        return delegate;
     }
 
     public void setCustomDate(int date, boolean scheduled, boolean inLayout) {
@@ -357,9 +484,9 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         CharSequence newText;
         if (scheduled) {
             if (date == 0x7ffffffe) {
-                newText = LocaleController.getString("MessageScheduledUntilOnline", R.string.MessageScheduledUntilOnline);
+                newText = getString("MessageScheduledUntilOnline", R.string.MessageScheduledUntilOnline);
             } else {
-                newText = LocaleController.formatString("MessageScheduledOn", R.string.MessageScheduledOn, LocaleController.formatDateChat(date));
+                newText = formatString("MessageScheduledOn", R.string.MessageScheduledOn, LocaleController.formatDateChat(date));
             }
         } else {
             newText = LocaleController.formatDateChat(date);
@@ -396,9 +523,9 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         }
     }
 
-    public void setOverrideColor(int background, int text) {
-        overrideBackground = background;
-        overrideText = text;
+    /** Fills the pill with a theme colour instead of the service background, e.g. over media. */
+    public void setOverrideBackgroundColor(int colorKey) {
+        overrideBackground = colorKey;
     }
 
     public void setMessageObject(MessageObject messageObject) {
@@ -406,300 +533,191 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
     }
 
     public void setMessageObject(MessageObject messageObject, boolean force) {
-        if (currentMessageObject == messageObject && (textLayout == null || TextUtils.equals(textLayout.getText(), messageObject.messageText)) && (hasReplyMessage || messageObject.replyMessageObject == null) && !force && messageObject.type != MessageObject.TYPE_SUGGEST_PHOTO) {
+        if (messageObject == null) return;
+        if (currentMessageObject == messageObject && (serviceText.getLayout() == null || TextUtils.equals(serviceText.getLayout().getText(), messageObject.messageText)) && (hasReplyMessage || messageObject.replyMessageObject == null) && !force && !messageObject.forceUpdate) {
             return;
         }
         if (BuildVars.DEBUG_PRIVATE_VERSION && Thread.currentThread() != ApplicationLoader.applicationHandler.getLooper().getThread()) {
             FileLog.e(new IllegalStateException("Wrong thread!!!"));
         }
+
         accessibilityText = null;
         boolean messageIdChanged = currentMessageObject == null || currentMessageObject.stableId != messageObject.stableId;
-        currentMessageObject = messageObject;
-        hasReplyMessage = messageObject.replyMessageObject != null;
-        DownloadController.getInstance(currentAccount).removeLoadingFileObserver(this);
-        previousWidth = 0;
-        imageReceiver.setAutoRepeatCount(0);
-        if (messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-            TLRPC.PhotoSize strippedPhotoSize = null;
-            if (messageObject.strippedThumb == null) {
-                for (int a = 0, N = messageObject.photoThumbs.size(); a < N; a++) {
-                    TLRPC.PhotoSize photoSize = messageObject.photoThumbs.get(a);
-                    if (photoSize instanceof TLRPC.TL_photoStrippedSize) {
-                        strippedPhotoSize = photoSize;
-                        break;
-                    }
-                }
-            }
-            TLRPC.MessageAction action = messageObject.messageOwner.action;
-            if (action.wallpaper.uploadingImage != null) {
-                imageReceiver.setImage(ImageLocation.getForPath(action.wallpaper.uploadingImage), "150_150_wallpaper" + action.wallpaper.id + ChatBackgroundDrawable.hash(action.wallpaper.settings), null, null, ChatBackgroundDrawable.createThumb(action.wallpaper), 0, null, action.wallpaper, 1);
-            } else {
-                imageReceiver.setImage(ImageLocation.getForDocument((TLRPC.Document) messageObject.photoThumbsObject), "150_150_wallpaper" + action.wallpaper.id + ChatBackgroundDrawable.hash(action.wallpaper.settings), null, null, ChatBackgroundDrawable.createThumb(action.wallpaper), 0, null, action.wallpaper, 1);
-            }
-            imageReceiver.setRoundRadius(ExteraConfig.getAvatarCorners(stickerSize * 0.7f, true));
-
-            float uploadingInfoProgress = getUploadingInfoProgress(messageObject);
-            if (uploadingInfoProgress == 1f) {
-                radialProgress.setProgress(1f, !messageIdChanged);
-                radialProgress.setIcon(MediaActionDrawable.ICON_NONE, !messageIdChanged, !messageIdChanged);
-            } else {
-                radialProgress.setIcon(MediaActionDrawable.ICON_CANCEL, !messageIdChanged, !messageIdChanged);
-            }
-        } else if (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO) {
-            imageReceiver.setRoundRadius((int) (stickerSize / 2f));
-            imageReceiver.setAllowStartLottieAnimation(true);
-            imageReceiver.setDelegate(null);
-            TLRPC.TL_messageActionSuggestProfilePhoto action = (TLRPC.TL_messageActionSuggestProfilePhoto) messageObject.messageOwner.action;
-
-            TLRPC.VideoSize videoSize = FileLoader.getClosestVideoSizeWithSize(action.photo.video_sizes, 1000);
-            ImageLocation videoLocation;
-            if (action.photo.video_sizes != null && !action.photo.video_sizes.isEmpty()) {
-                videoLocation = ImageLocation.getForPhoto(videoSize, action.photo);
-            } else {
-                videoLocation = null;
-            }
-            TLRPC.Photo photo = messageObject.messageOwner.action.photo;
-            TLRPC.PhotoSize strippedPhotoSize = null;
-            if (messageObject.strippedThumb == null) {
-                for (int a = 0, N = messageObject.photoThumbs.size(); a < N; a++) {
-                    TLRPC.PhotoSize photoSize = messageObject.photoThumbs.get(a);
-                    if (photoSize instanceof TLRPC.TL_photoStrippedSize) {
-                        strippedPhotoSize = photoSize;
-                        break;
-                    }
-                }
-            }
-            TLRPC.PhotoSize photoSize = FileLoader.getClosestPhotoSizeWithSize(messageObject.photoThumbs, 1000);
-            if (photoSize != null) {
-                if (videoSize != null) {
-                    imageReceiver.setImage(videoLocation, ImageLoader.AUTOPLAY_FILTER, ImageLocation.getForPhoto(photoSize, photo), "150_150", ImageLocation.getForObject(strippedPhotoSize, messageObject.photoThumbsObject), "50_50_b", messageObject.strippedThumb, 0, null, messageObject, 0);
-                } else {
-                    imageReceiver.setImage(ImageLocation.getForPhoto(photoSize, photo), "150_150", ImageLocation.getForObject(strippedPhotoSize, messageObject.photoThumbsObject), "50_50_b", messageObject.strippedThumb, 0, null, messageObject, 0);
-                }
-            }
-
-            imageReceiver.setAllowStartLottieAnimation(false);
-            ImageUpdater imageUpdater = MessagesController.getInstance(currentAccount).photoSuggestion.get(messageObject.messageOwner.local_id);
-            if (imageUpdater == null || imageUpdater.getCurrentImageProgress() == 1f) {
-                radialProgress.setProgress(1f, !messageIdChanged);
-                radialProgress.setIcon(MediaActionDrawable.ICON_NONE, !messageIdChanged, !messageIdChanged);
-            } else {
-                radialProgress.setIcon(MediaActionDrawable.ICON_CANCEL, !messageIdChanged, !messageIdChanged);
-            }
-        } else if (messageObject.type == MessageObject.TYPE_GIFT_PREMIUM) {
-            imageReceiver.setRoundRadius(0);
-
-            if (USE_PREMIUM_GIFT_LOCAL_STICKER) {
-                forceWasUnread = messageObject.wasUnread;
-                imageReceiver.setAllowStartLottieAnimation(false);
-                imageReceiver.setDelegate(giftStickerDelegate);
-                imageReceiver.setImageBitmap(new RLottieDrawable(R.raw.premium_gift, messageObject.getId() + "_" + R.raw.premium_gift, AndroidUtilities.dp(160), AndroidUtilities.dp(160)));
-            } else {
-                TLRPC.TL_messages_stickerSet set;
-                TLRPC.Document document = null;
-
-                String packName = UserConfig.getInstance(currentAccount).premiumGiftsStickerPack;
-                if (packName == null) {
-                    MediaDataController.getInstance(currentAccount).checkPremiumGiftStickers();
-                    return;
-                }
-                set = MediaDataController.getInstance(currentAccount).getStickerSetByName(packName);
-                if (set == null) {
-                    set = MediaDataController.getInstance(currentAccount).getStickerSetByEmojiOrName(packName);
-                }
-                if (set != null) {
-                    int months = messageObject.messageOwner.action.months;
-
-                    String monthsEmoticon;
-                    if (USE_PREMIUM_GIFT_MONTHS_AS_EMOJI_NUMBERS) {
-                        StringBuilder monthsEmoticonBuilder = new StringBuilder();
-                        while (months > 0) {
-                            monthsEmoticonBuilder.insert(0, (months % 10) + "\u20E3");
-                            months /= 10;
-                        }
-                        monthsEmoticon = monthsEmoticonBuilder.toString();
-                    } else {
-                        monthsEmoticon = monthsToEmoticon.get(months);
-                    }
-                    for (TLRPC.TL_stickerPack pack : set.packs) {
-                        if (Objects.equals(pack.emoticon, monthsEmoticon)) {
-                            for (long id : pack.documents) {
-                                for (TLRPC.Document doc : set.documents) {
-                                    if (doc.id == id) {
-                                        document = doc;
-                                        break;
-                                    }
-                                }
-                                if (document != null) {
-                                    break;
-                                }
-                            }
-                        }
-                        if (document != null) {
-                            break;
-                        }
-                    }
-
-                    if (document == null && !set.documents.isEmpty()) {
-                        document = set.documents.get(0);
-                    }
-                }
-
-                forceWasUnread = messageObject.wasUnread;
-                giftSticker = document;
-                if (document != null) {
-                    imageReceiver.setAllowStartLottieAnimation(false);
-                    imageReceiver.setDelegate(giftStickerDelegate);
-
-                    giftEffectAnimation = null;
-                    for (int i = 0; i < document.video_thumbs.size(); i++) {
-                        if ("f".equals(document.video_thumbs.get(i).type)) {
-                            giftEffectAnimation = document.video_thumbs.get(i);
-                            break;
-                        }
-                    }
-
-                    SvgHelper.SvgDrawable svgThumb = DocumentObject.getSvgThumb(document.thumbs, Theme.key_emptyListPlaceholder, 0.2f);
-                    if (svgThumb != null) {
-                        svgThumb.overrideWidthAndHeight(512, 512);
-                    }
-
-                    imageReceiver.setAutoRepeat(0);
-                    imageReceiver.setImage(ImageLocation.getForDocument(document), messageObject.getId() + "_130_130", svgThumb, "tgs", set, 1);
-                } else {
-                    MediaDataController.getInstance(currentAccount).loadStickersByEmojiOrName(packName, false, set == null);
-                }
-            }
-        } else if (messageObject.type == MessageObject.TYPE_ACTION_PHOTO) {
-            imageReceiver.setAllowStartLottieAnimation(true);
-            imageReceiver.setDelegate(null);
-            imageReceiver.setRoundRadius(ExteraConfig.getAvatarCorners(AndroidUtilities.roundMessageSize, true));
-            imageReceiver.setAutoRepeatCount(1);
-            long id = messageObject.getDialogId();
-            avatarDrawable.setInfo(id, null, null);
-            if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionUserUpdatedPhoto) {
-                imageReceiver.setImage(null, null, avatarDrawable, null, messageObject, 0);
-            } else {
-                TLRPC.PhotoSize strippedPhotoSize = null;
-                if (messageObject.strippedThumb == null) {
-                    for (int a = 0, N = messageObject.photoThumbs.size(); a < N; a++) {
-                        TLRPC.PhotoSize photoSize = messageObject.photoThumbs.get(a);
-                        if (photoSize instanceof TLRPC.TL_photoStrippedSize) {
-                            strippedPhotoSize = photoSize;
-                            break;
-                        }
-                    }
-                }
-                TLRPC.PhotoSize photoSize = FileLoader.getClosestPhotoSizeWithSize(messageObject.photoThumbs, 640);
-                if (photoSize != null) {
-                    TLRPC.Photo photo = messageObject.messageOwner.action.photo;
-                    TLRPC.VideoSize videoSize = null;
-                    if (!photo.video_sizes.isEmpty() && SharedConfig.isAutoplayGifs()) {
-                        videoSize = FileLoader.getClosestVideoSizeWithSize(photo.video_sizes, 1000);
-                        if (!messageObject.mediaExists && !DownloadController.getInstance(currentAccount).canDownloadMedia(DownloadController.AUTODOWNLOAD_TYPE_VIDEO, videoSize.size)) {
-                            currentVideoLocation = ImageLocation.getForPhoto(videoSize, photo);
-                            String fileName = FileLoader.getAttachFileName(videoSize);
-                            DownloadController.getInstance(currentAccount).addLoadingFileObserver(fileName, messageObject, this);
-                            videoSize = null;
-                        }
-                    }
-                    if (videoSize != null) {
-                        imageReceiver.setImage(ImageLocation.getForPhoto(videoSize, photo), ImageLoader.AUTOPLAY_FILTER, ImageLocation.getForObject(strippedPhotoSize, messageObject.photoThumbsObject), "50_50_b", messageObject.strippedThumb, 0, null, messageObject, 1);
-                    } else {
-                        imageReceiver.setImage(ImageLocation.getForObject(photoSize, messageObject.photoThumbsObject), "150_150", ImageLocation.getForObject(strippedPhotoSize, messageObject.photoThumbsObject), "50_50_b", messageObject.strippedThumb, 0, null, messageObject, 1);
-                    }
-                } else {
-                    imageReceiver.setImageBitmap(avatarDrawable);
-                }
-            }
-            imageReceiver.setVisible(!PhotoViewer.isShowingImage(messageObject), false);
-        } else {
-            imageReceiver.setAllowStartLottieAnimation(true);
-            imageReceiver.setDelegate(null);
-            imageReceiver.setImageBitmap((Bitmap) null);
+        if (!messageIdChanged) {
+            messageObject.playedGiftAnimation = currentMessageObject.playedGiftAnimation;
         }
-        rippleView.setVisibility(isButtonLayout(messageObject) ? VISIBLE : GONE);
+        currentMessageObject = messageObject;
+        messageObject.forceUpdate = false;
+        hasReplyMessage = messageObject.replyMessageObject != null;
+        previousWidth = 0;
+        if (messageIdChanged || messageObject.reactionsChanged) {
+            messageObject.reactionsChanged = false;
+            final boolean isTag = messageObject.messageOwner != null && messageObject.messageOwner.reactions != null && messageObject.messageOwner.reactions.reactions_as_tags;
+            if (messageObject.shouldDrawReactions()) {
+                final boolean isSmall = !messageObject.shouldDrawReactionsInLayout();
+                reactionsLayoutInBubble.setMessage(messageObject, isSmall, isTag, themeDelegate);
+            } else {
+                reactionsLayoutInBubble.setMessage(null, false, false, themeDelegate);
+            }
+        }
+        if (messageObject.actionDeleteGroupEventId != -1) {
+            ScaleStateListAnimator.apply(this, .02f, 1.2f);
+            overriddenMaxWidth = Math.max(dp(250), HintView2.cutInFancyHalf(messageObject.messageText, (TextPaint) getThemedPaint(Theme.key_paint_chatActionText)));
+            ProfileActivity.ShowDrawable showDrawable = ChannelAdminLogActivity.findDrawable(messageObject.messageText);
+            if (showDrawable != null) {
+                showDrawable.setView(this);
+            }
+        } else {
+            ScaleStateListAnimator.reset(this);
+            overriddenMaxWidth = 0;
+        }
+        final ChatItemType kind = messageObject.contentType == ChatItemType.ACTION ? ChatItemType.actionCard(messageObject) : ChatItemType.ACTION;
+        showsOwnKind = kind == getItemType();
+        if (showsOwnKind) {
+            rebindRequested = null;
+        } else {
+            requestRebind(messageObject);
+        }
+        bindCard(messageObject, showsOwnKind, messageIdChanged);
+        if (firstInChat && (topicSeparatorMessage != null || isAllChats && isSideMenued && (isForum || isMonoForum || isBotForum))) {
+            topicSeparatorTopPadding = dp(33);
+            if (topicSeparator == null) {
+                topicSeparator = new TopicSeparator(currentAccount, this, themeDelegate, serviceFill, true);
+                topicSeparator.setOnClickListener(() -> {
+                    if (delegate != null) {
+                        delegate.onTopicClick(this);
+                    }
+                });
+            }
+            if (!topicSeparator.update(topicSeparatorMessage != null ? topicSeparatorMessage : currentMessageObject)) {
+                topicSeparator.detach();
+                topicSeparator = null;
+                topicSeparatorTopPadding = 0;
+            } else if (attachedToWindow) {
+                topicSeparator.attach();
+            }
+        } else {
+            if (topicSeparator != null) {
+                topicSeparator.detach();
+                topicSeparator = null;
+            }
+            topicSeparatorTopPadding = 0;
+        }
+        if (getPaddingTop() != topicSeparatorTopPadding) {
+            setPadding(0, topicSeparatorTopPadding, 0, 0);
+        }
         ForumUtilities.applyTopicToMessage(messageObject);
         requestLayout();
-    }
-
-    private float getUploadingInfoProgress(MessageObject messageObject) {
-        if (messageObject != null && messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-            MessagesController messagesController = MessagesController.getInstance(currentAccount);
-            if (messagesController.uploadingWallpaper != null && TextUtils.equals(messageObject.messageOwner.action.wallpaper.uploadingImage, messagesController.uploadingWallpaper)) {
-                return messagesController.uploadingWallpaperInfo.uploadingProgress;
-            }
-        }
-        return 1;
     }
 
     public MessageObject getMessageObject() {
         return currentMessageObject;
     }
 
+    @Override
+    public ReactionsLayoutInBubble getReactionsLayout() {
+        return reactionsLayoutInBubble;
+    }
+
+    @Override
+    public void didPressReactionFromLayout(TLRPC.ReactionCount reaction, boolean longpress, float x, float y) {
+        if (delegate != null) {
+            delegate.didPressReaction(this, reaction, longpress, x, y);
+        }
+    }
+
+    /** The picture the photo viewer opens from, if the cell has one. */
+    @Nullable
     public ImageReceiver getPhotoImage() {
-        return imageReceiver;
+        return null;
     }
 
     public void setVisiblePart(float visibleTop, int parentH) {
+        setVisiblePartInternal(visibleTop, 0, parentH);
+    }
+
+    protected float dimAmount;
+    protected final Paint dimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    public void setVisiblePart(float visibleTop, float tx, int parentH, float dimAmount) {
+        setVisiblePartInternal(visibleTop, tx, parentH);
+        this.dimAmount = dimAmount;
+        dimPaint.setColor(ColorUtils.setAlphaComponent(Color.BLACK, (int) (0xFF * dimAmount)));
+        invalidate();
+    }
+
+    public boolean isVisiblePart(float visibleTop, float tx, int parentH) {
+        return visiblePartSet && viewTop == visibleTop && viewTranslationX == tx && backgroundHeight == parentH;
+    }
+
+    private void setVisiblePartInternal(float visibleTop, float tx, int parentH) {
         visiblePartSet = true;
         backgroundHeight = parentH;
         viewTop = visibleTop;
+        viewTranslationX = tx;
     }
 
     @Override
     protected boolean onLongPress() {
-        if (delegate != null) {
-            return delegate.didLongPress(this, lastTouchX, lastTouchY);
+        if (actionPressed && onActionLongClick != null) {
+            if (onActionLongClick.onLongClick(this)) {
+                actionPressed = false;
+                return true;
+            }
         }
+        if (delegate == null) {
+            return false;
+        }
+        if (delegate.didLongPress(this, lastTouchX, lastTouchY)) {
+            return true;
+        }
+        // A long press that only selects the message keeps the touch going: drop the press so the release doesn't click the card.
+        final MotionEvent cancel = MotionEvent.obtain(0, 0, MotionEvent.ACTION_CANCEL, 0, 0, 0);
+        onTouchEvent(cancel);
+        cancel.recycle();
         return false;
     }
 
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        rippleView.layout((int) giftButtonRect.left, (int) giftButtonRect.top, (int) giftButtonRect.right, (int) giftButtonRect.bottom);
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        DownloadController.getInstance(currentAccount).removeLoadingFileObserver(this);
-        imageReceiver.onDetachedFromWindow();
-        setStarsPaused(true);
+        attachedToWindow = false;
         wasLayout = false;
-        AnimatedEmojiSpan.release(this, animatedEmojiStack);
+        serviceText.detach();
 
-        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.didUpdatePremiumGiftStickers);
-        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.diceStickersDidLoad);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
+
+        transitionParams.onDetach();
+        reactionsLayoutInBubble.onDetachFromWindow();
+        if (topicSeparator != null) {
+            topicSeparator.detach();
+        }
+    }
+
+    /** No text pill is drawn: the card replaces the text, or a story repost shows the card alone. */
+    protected boolean hasNoPill() {
+        return serviceText.getLayout() == null || currentMessageObject != null && currentMessageObject.isRepostPreview;
+    }
+
+    private boolean attachedToWindow;
+    public boolean isCellAttachedToWindow() {
+        return attachedToWindow;
     }
 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        imageReceiver.onAttachedToWindow();
-        setStarsPaused(false);
+        attachedToWindow = true;
 
-        animatedEmojiStack = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, canDrawInParent && (delegate != null && !delegate.canDrawOutboundsContent()), animatedEmojiStack, textLayout);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.didUpdatePremiumGiftStickers);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.diceStickersDidLoad);
+        serviceText.attach(isEmojiDrawnInParent());
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
 
-        if (currentMessageObject != null && currentMessageObject.type == MessageObject.TYPE_SUGGEST_PHOTO) {
-            setMessageObject(currentMessageObject, true);
-        }
-    }
-
-    private void setStarsPaused(boolean paused) {
-        if (paused == starParticlesDrawable.paused) {
-            return;
-        }
-        starParticlesDrawable.paused = paused;
-        if (paused) {
-            starParticlesDrawable.pausedTime = System.currentTimeMillis();
-        } else {
-            for (int i = 0; i < starParticlesDrawable.particles.size(); i++) {
-                starParticlesDrawable.particles.get(i).lifeTime += System.currentTimeMillis() - starParticlesDrawable.pausedTime;
-            }
-            invalidate();
+        reactionsLayoutInBubble.onAttachToWindow();
+        if (topicSeparator != null) {
+            topicSeparator.attach();
         }
     }
 
@@ -707,126 +725,120 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         MessageObject messageObject = currentMessageObject;
+
+        // the menu takes the view's y; the content is drawn shifted by sideMenuWidth / 2 and the top padding
+        lastTouchX = event.getX() - sideMenuWidth / 2f;
+        lastTouchY = event.getY();
+        final float x = lastTouchX;
+        final float y = event.getY() - getPaddingTop();
+        boolean result = false;
+
         if (messageObject == null) {
+            if (onActionClick != null || onActionLongClick != null) {
+                if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                    if (x >= serviceText.getPillLeft() && x <= serviceText.getPillRight()) {
+                        actionPressed = true;
+                        result = true;
+                        startCheckLongPress();
+                    }
+                } else if (actionPressed) {
+                    if (event.getAction() == MotionEvent.ACTION_UP) {
+                        if (onActionClick != null) {
+                            onActionClick.onClick(this);
+                        }
+                        actionPressed = false;
+                    } else if (event.getAction() == MotionEvent.ACTION_CANCEL) {
+                        actionPressed = false;
+                    } else if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                        if (!(x >= serviceText.getPillLeft() && x <= serviceText.getPillRight())) {
+                            actionPressed = false;
+                            result = false;
+                            cancelCheckLongPress();
+                        }
+                    }
+                }
+            }
+            if (event.getAction() != MotionEvent.ACTION_DOWN && event.getAction() != MotionEvent.ACTION_MOVE) {
+                cancelCheckLongPress();
+            }
+            if (result) return true;
             return super.onTouchEvent(event);
         }
-        float x = lastTouchX = event.getX();
-        float y = lastTouchY = event.getY();
 
-        boolean result = false;
+        if (topicSeparator != null && topicSeparator.onTouchEvent(event, false)) {
+            return true;
+        }
+
+        if (onCardTouchEvent(event, false)) {
+            return true;
+        }
+
+        if (reactionsLayoutInBubble.checkTouchEvent(event)) {
+            return true;
+        }
+
+        if (onCardTouchEvent(event, true)) {
+            return true;
+        }
+
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
-            if (delegate != null) {
-                if ((messageObject.type == MessageObject.TYPE_ACTION_PHOTO || isButtonLayout(messageObject)) && imageReceiver.isInsideImage(x, y)) {
-                    imagePressed = true;
-                    result = true;
-                }
-                if (radialProgress.getIcon() == MediaActionDrawable.ICON_NONE && (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO || messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) && backroundRect.contains(x, y)) {
-                    imagePressed = true;
-                    result = true;
-                }
-                if (isButtonLayout(messageObject) && giftButtonRect.contains(x, y)) {
-                    rippleView.setPressed(giftButtonPressed = true);
-                    result = true;
-                }
-                if (result) {
-                    startCheckLongPress();
-                }
+            // a suggested post's service message opens the post from anywhere on it
+            if (delegate != null && messageObject.messageOwner != null && TlUtils.isInstance(messageObject.messageOwner.action, TLGen_MessageAction_messageActionSuggestedPostApproval.class, TLGen_MessageAction_messageActionSuggestedPostRefund.class, TLGen_MessageAction_messageActionSuggestedPostSuccess.class)) {
+                textPressed = true;
+                result = true;
+                startCheckLongPress();
             }
         } else {
             if (event.getAction() != MotionEvent.ACTION_MOVE) {
                 cancelCheckLongPress();
             }
-            if (imagePressed) {
-                switch (event.getAction()) {
-                    case MotionEvent.ACTION_UP:
-                        imagePressed = false;
-                        if (messageObject.type == MessageObject.TYPE_GIFT_PREMIUM) {
-                            openPremiumGiftPreview();
-                        } else if (delegate != null) {
-                            boolean consumed = false;
-                            if (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO) {
-                                ImageUpdater imageUpdater = MessagesController.getInstance(currentAccount).photoSuggestion.get(messageObject.messageOwner.local_id);
-                                if (imageUpdater != null) {
-                                    consumed = true;
-                                    imageUpdater.cancel();
-                                }
-                            }
-                            if (!consumed) {
-                                delegate.didClickImage(this);
-                                playSoundEffect(SoundEffectConstants.CLICK);
-                            }
-                        }
-                        break;
-                    case MotionEvent.ACTION_CANCEL:
-                        imagePressed = false;
-                        break;
-                    case MotionEvent.ACTION_MOVE:
-                        if (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO || messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-                            if (!backroundRect.contains(x, y)) {
-                                imagePressed = false;
-                            }
-                        } else {
-                            if (!imageReceiver.isInsideImage(x, y)) {
-                                imagePressed = false;
-                            }
-                        }
-                        break;
+            if (actionPressed) {
+                if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                    if (!(x >= serviceText.getPillLeft() && x <= serviceText.getPillRight())) {
+                        actionPressed = false;
+                        result = false;
+                    }
+                } else if (event.getAction() == MotionEvent.ACTION_UP) {
+                    if (onActionClick != null) {
+                        onActionClick.onClick(this);
+                    }
+                    actionPressed = false;
+                } else if (event.getAction() == MotionEvent.ACTION_CANCEL) {
+                    actionPressed = false;
                 }
-            } else if (giftButtonPressed) {
+            } else if (textPressed) {
                 switch (event.getAction()) {
                     case MotionEvent.ACTION_UP:
-                        rippleView.setPressed(giftButtonPressed = false);
-                        if (delegate != null) {
-                            if (messageObject.type == MessageObject.TYPE_GIFT_PREMIUM) {
-                                playSoundEffect(SoundEffectConstants.CLICK);
-                                openPremiumGiftPreview();
-                            } else {
-                                ImageUpdater imageUpdater = MessagesController.getInstance(currentAccount).photoSuggestion.get(messageObject.messageOwner.local_id);
-                                if (imageUpdater == null) {
-                                    delegate.didClickImage(this);
-                                }
-                            }
+                        textPressed = false;
+                        bounce.setPressed(false);
+                        if (delegate != null && messageObject != null && messageObject.replyMessageObject != null && messageObject.messageOwner != null && (TlUtils.isInstance(messageObject.messageOwner.action, TLGen_MessageAction_messageActionTodoAppendTasks.class, TLGen_MessageAction_messageActionTodoCompletions.class, TLGen_MessageAction_messageActionSuggestedPostApproval.class, TLGen_MessageAction_messageActionSuggestedPostRefund.class, TLGen_MessageAction_messageActionSuggestedPostSuccess.class))) {
+                            delegate.didPressReplyMessage(this, currentMessageObject.getReplyMsgId());
                         }
                         break;
                     case MotionEvent.ACTION_CANCEL:
-                        rippleView.setPressed(giftButtonPressed = false);
+                        textPressed = false;
+                        bounce.setPressed(false);
                         break;
                     case MotionEvent.ACTION_MOVE:
-                        if (!giftButtonRect.contains(x, y)) {
-                            rippleView.setPressed(giftButtonPressed = false);
-                        }
+                        textPressed = false;
+                        result = true;
                         break;
                 }
             }
         }
         if (!result) {
             if (event.getAction() == MotionEvent.ACTION_DOWN || pressedLink != null && event.getAction() == MotionEvent.ACTION_UP) {
-                if (textLayout != null && x >= textX && y >= textY && x <= textX + textWidth && y <= textY + textHeight) {
-                    y -= textY;
-                    x -= textXLeft;
-
-                    final int line = textLayout.getLineForVertical((int) y);
-                    final int off = textLayout.getOffsetForHorizontal(line, x);
-                    final float left = textLayout.getLineLeft(line);
-                    if (left <= x && left + textLayout.getLineWidth(line) >= x && messageObject.messageText instanceof Spannable) {
-                        Spannable buffer = (Spannable) messageObject.messageText;
-                        URLSpan[] link = buffer.getSpans(off, off, URLSpan.class);
-
-                        if (link.length != 0) {
-                            if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                                pressedLink = link[0];
-                                result = true;
-                            } else {
-                                if (link[0] == pressedLink) {
-                                    openLink(pressedLink);
-                                    result = true;
-                                }
-                            }
-                        } else {
-                            pressedLink = null;
-                        }
-                    } else {
+                final int offset = serviceText.getOffsetAt(x, y);
+                if (offset >= 0 && messageObject.messageText instanceof Spannable) {
+                    final URLSpan[] link = ((Spannable) messageObject.messageText).getSpans(offset, offset, URLSpan.class);
+                    if (link.length == 0) {
                         pressedLink = null;
+                    } else if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                        pressedLink = link[0];
+                        result = true;
+                    } else if (link[0] == pressedLink) {
+                        openLink(pressedLink);
+                        result = true;
                     }
                 } else {
                     pressedLink = null;
@@ -841,22 +853,23 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         return result;
     }
 
-    private void openPremiumGiftPreview() {
-        TLRPC.TL_premiumGiftOption giftOption = new TLRPC.TL_premiumGiftOption();
-        TLRPC.MessageAction action = currentMessageObject.messageOwner.action;
-        giftOption.amount = action.amount;
-        giftOption.months = action.months;
-        giftOption.currency = action.currency;
+    private OnClickListener onActionClick;
+    public void setOnActionClickListener(@Nullable OnClickListener l) {
+        this.onActionClick = l;
+    }
 
-        if (delegate != null) {
-            AndroidUtilities.runOnUIThread(() -> delegate.didOpenPremiumGift(ChatActionCell.this, giftOption, false));
-        }
+    private OnLongClickListener onActionLongClick;
+    public void setOnActionLongClickListener(@Nullable OnLongClickListener l) {
+        this.onActionLongClick = l;
     }
 
     private void openLink(CharacterStyle link) {
         if (delegate != null && link instanceof URLSpan) {
             String url = ((URLSpan) link).getURL();
-            if (url.startsWith("topic") && pressedLink instanceof URLSpanNoUnderline) {
+            if (url.startsWith("task")) {
+                final int taskId = Integer.parseInt(url.substring(5));
+                delegate.didPressTaskLink(this, currentMessageObject.getReplyMsgId(), taskId);
+            } else if (url.startsWith("topic") && pressedLink instanceof URLSpanNoUnderline) {
                 URLSpanNoUnderline spanNoUnderline = (URLSpanNoUnderline) pressedLink;
                 TLObject object = spanNoUnderline.getObject();
                 if (object instanceof TLRPC.TL_forumTopic) {
@@ -866,8 +879,8 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
             } else if (url.startsWith("invite") && pressedLink instanceof URLSpanNoUnderline) {
                 URLSpanNoUnderline spanNoUnderline = (URLSpanNoUnderline) pressedLink;
                 TLObject object = spanNoUnderline.getObject();
-                if (object instanceof TLRPC.TL_chatInviteExported) {
-                    TLRPC.TL_chatInviteExported invite = (TLRPC.TL_chatInviteExported) object;
+                if (object instanceof TLGen_ExportedChatInvite) {
+                    TLGen_ExportedChatInvite invite = (TLGen_ExportedChatInvite) object;
                     delegate.needOpenInviteLink(invite);
                 }
             } else if (url.startsWith("game")) {
@@ -900,53 +913,29 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         }
     }
 
+    private int overriddenMaxWidth;
+    public void setOverrideTextMaxWidth(int width) {
+        overriddenMaxWidth = width;
+    }
+
     private void createLayout(CharSequence text, int width) {
-        int maxWidth = width - AndroidUtilities.dp(30);
+        int maxWidth = width - dp(30);
+        if (isSideMenued) {
+            maxWidth -= dp(64);
+        }
+        maxWidth = getTextMaxWidth(maxWidth);
         if (maxWidth < 0) {
             return;
         }
-        invalidatePath = true;
-        TextPaint paint;
-        if (currentMessageObject != null && currentMessageObject.drawServiceWithDefaultTypeface) {
-            paint = (TextPaint) getThemedPaint(Theme.key_paint_chatActionText2);
-        } else {
-            paint = (TextPaint) getThemedPaint(Theme.key_paint_chatActionText);
+        if (overriddenMaxWidth > 0) {
+            maxWidth = Math.min(overriddenMaxWidth, maxWidth);
         }
+        final TextPaint paint = getTextLayoutPaint();
         paint.linkColor = paint.getColor();
-        textLayout = new StaticLayout(text, paint, maxWidth, Layout.Alignment.ALIGN_CENTER, 1.0f, 0.0f, false);
-
-        animatedEmojiStack = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, canDrawInParent && (delegate != null && !delegate.canDrawOutboundsContent()), animatedEmojiStack, textLayout);
-
-        textHeight = 0;
-        textWidth = 0;
-        try {
-            int linesCount = textLayout.getLineCount();
-            for (int a = 0; a < linesCount; a++) {
-                float lineWidth;
-                try {
-                    lineWidth = textLayout.getLineWidth(a);
-                    if (lineWidth > maxWidth) {
-                        lineWidth = maxWidth;
-                    }
-                    textHeight = (int) Math.max(textHeight, Math.ceil(textLayout.getLineBottom(a)));
-                } catch (Exception e) {
-                    FileLog.e(e);
-                    return;
-                }
-                textWidth = (int) Math.max(textWidth, Math.ceil(lineWidth));
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-        textX = (width - textWidth) / 2;
-        textY = AndroidUtilities.dp(7);
-        textXLeft = (width - textLayout.getWidth()) / 2;
-
-        spoilersPool.addAll(spoilers);
-        spoilers.clear();
-        if (text instanceof Spannable) {
-            SpoilerEffect.addSpoilers(this, textLayout, textX, textX + textWidth, (Spannable) text, spoilersPool, spoilers);
-        }
+        final boolean measure = currentMessageObject == null || !currentMessageObject.isRepostPreview;
+        // getTextTopOffset may depend on what createTextLayout laid out
+        final StaticLayout layout = createTextLayout(text, paint, maxWidth);
+        serviceText.set(layout, text, width, dp(7) + getTextTopOffset(), maxWidth, measure, isEmojiDrawnInParent());
     }
 
 
@@ -954,230 +943,114 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         MessageObject messageObject = currentMessageObject;
         if (messageObject == null && customText == null) {
-            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), textHeight + AndroidUtilities.dp(14));
+            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), topicSeparatorTopPadding + serviceText.getHeight() + dp(14));
             return;
         }
-        if (isButtonLayout(messageObject)) {
-            giftRectSize = Math.min((int) (AndroidUtilities.isTablet() ? AndroidUtilities.getMinTabletSide() * 0.6f : AndroidUtilities.displaySize.x * 0.6f), AndroidUtilities.displaySize.y - ActionBar.getCurrentActionBarHeight() - AndroidUtilities.statusBarHeight - AndroidUtilities.dp(64));
-            stickerSize = giftRectSize - AndroidUtilities.dp(106);
-            if (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO || messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-                imageReceiver.setRoundRadius(ExteraConfig.getAvatarCorners(stickerSize * 0.7f, true));
-            } else {
-                imageReceiver.setRoundRadius(0);
-            }
-        }
-        int width = Math.max(AndroidUtilities.dp(30), MeasureSpec.getSize(widthMeasureSpec));
+        prepareCardMeasure();
+        int width = Math.max(dp(30), MeasureSpec.getSize(widthMeasureSpec));
         if (previousWidth != width) {
             wasLayout = true;
             previousWidth = width;
             buildLayout();
         }
-        int additionalHeight = 0;
-        if (messageObject != null) {
-            if (messageObject.type == MessageObject.TYPE_ACTION_PHOTO) {
-                additionalHeight = AndroidUtilities.roundMessageSize + AndroidUtilities.dp(10);
-            } else if (isButtonLayout(messageObject)) {
-                additionalHeight = giftRectSize + AndroidUtilities.dp(12);
+        int additionalHeight = messageObject != null ? getCardExtraHeight() : 0;
+
+        int exactlyHeight = measureCard();
+        if (exactlyHeight >= 0) {
+            if (!reactionsLayoutInBubble.isEmpty) {
+                reactionsLayoutInBubble.totalHeight = reactionsLayoutInBubble.height + dp(8);
+                exactlyHeight += reactionsLayoutInBubble.totalHeight;
             }
         }
-
-        int exactlyHeight = 0;
-        if (isButtonLayout(messageObject)) {
-            int imageSize = getImageSize(messageObject);
-            float y;
-            if (messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-                y = textY + textHeight + AndroidUtilities.dp(12) + AndroidUtilities.dp(16) * 2 + imageSize + giftPremiumSubtitleLayout.getHeight() + AndroidUtilities.dp(4);
-            } else {
-                y = textY + textHeight + giftRectSize * 0.075f + imageSize + AndroidUtilities.dp(4) + AndroidUtilities.dp(4) + giftPremiumSubtitleLayout.getHeight();
-            }
-            giftPremiumAdditionalHeight = 0;
-            if (giftPremiumTitleLayout != null) {
-                y += giftPremiumTitleLayout.getHeight();
-            } else {
-                y -= AndroidUtilities.dp(12);
-                giftPremiumAdditionalHeight -= AndroidUtilities.dp(30);
-            }
-            if (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO) {
-                y += AndroidUtilities.dp(16);
-            }
-
-            if (giftPremiumSubtitleLayout.getLineCount() > 2) {
-                giftPremiumAdditionalHeight += (giftPremiumSubtitleLayout.getLineBottom(0) - giftPremiumSubtitleLayout.getLineTop(0)) * giftPremiumSubtitleLayout.getLineCount() - 2;
-            }
-            additionalHeight += giftPremiumAdditionalHeight;
-
-            int h = textHeight + additionalHeight + AndroidUtilities.dp(14);
-
-            if (giftPremiumButtonLayout != null) {
-                y += (h - y - (giftPremiumButtonLayout != null ? giftPremiumButtonLayout.getHeight() : 0) - AndroidUtilities.dp(8)) / 2f;
-                float rectX = (previousWidth - giftPremiumButtonWidth) / 2f;
-                giftButtonRect.set(rectX - AndroidUtilities.dp(18), y - AndroidUtilities.dp(8), rectX + giftPremiumButtonWidth + AndroidUtilities.dp(18), y + (giftPremiumButtonLayout != null ? giftPremiumButtonLayout.getHeight() : 0) + AndroidUtilities.dp(8));
-            } else {
-                additionalHeight -= AndroidUtilities.dp(40);
-                giftPremiumAdditionalHeight -= AndroidUtilities.dp(40);
-            }
-            int sizeInternal = getMeasuredWidth() << 16 + getMeasuredHeight();
-            starParticlesDrawable.rect.set(giftButtonRect);
-            starParticlesDrawable.rect2.set(giftButtonRect);
-            if (starsSize != sizeInternal) {
-                starsSize = sizeInternal;
-                starParticlesDrawable.resetPositions();
-            }
-
-            if (messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-                exactlyHeight = textY + textHeight + AndroidUtilities.dp(12);
-                backgroundRectHeight = 0;
-                backgroundRectHeight += AndroidUtilities.dp(16) * 2 + imageSize;
-                backgroundRectHeight += giftPremiumSubtitleLayout.getHeight();
-                if (giftPremiumButtonLayout != null) {
-                    backgroundButtonTop = exactlyHeight + backgroundRectHeight + AndroidUtilities.dp(10);
-                    float rectX = (previousWidth - giftPremiumButtonWidth) / 2f;
-                    giftButtonRect.set(rectX - AndroidUtilities.dp(18), backgroundButtonTop, rectX + giftPremiumButtonWidth + AndroidUtilities.dp(18), backgroundButtonTop + giftPremiumButtonLayout.getHeight() + AndroidUtilities.dp(8) * 2);
-                    backgroundRectHeight += AndroidUtilities.dp(10) + giftButtonRect.height();
-                }
-                backgroundRectHeight += AndroidUtilities.dp(16);
-                exactlyHeight += backgroundRectHeight;
-                exactlyHeight += AndroidUtilities.dp(14);
-            }
+        if (currentMessageObject != null && !reactionsLayoutInBubble.isEmpty) {
+            reactionsLayoutInBubble.totalHeight = reactionsLayoutInBubble.height + dp(8);
+            additionalHeight += reactionsLayoutInBubble.totalHeight;
         }
-        if (messageObject != null && messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-            setMeasuredDimension(width, exactlyHeight);
+
+        if (exactlyHeight >= 0) {
+            setMeasuredDimension(width, topicSeparatorTopPadding + exactlyHeight);
         } else {
-            setMeasuredDimension(width, textHeight + additionalHeight + AndroidUtilities.dp(14));
+            setMeasuredDimension(width, topicSeparatorTopPadding + serviceText.getHeight() + additionalHeight + dp(14));
         }
-    }
-
-    private int getImageSize(MessageObject messageObject) {
-        int imageSize = stickerSize;
-        if (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO || messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-            imageSize = (int) (stickerSize * 0.7f);
-        }
-        return imageSize;
+        reactionsLayoutInBubble.y = getMeasuredHeight() - getPaddingTop() - reactionsLayoutInBubble.totalHeight;
     }
 
     private void buildLayout() {
         CharSequence text = null;
         MessageObject messageObject = currentMessageObject;
         if (messageObject != null) {
-            if (delegate.getTopicId() == 0 && MessageObject.isTopicActionMessage(messageObject)) {
-                TLRPC.TL_forumTopic topic = MessagesController.getInstance(currentAccount).getTopicsController().findTopic(-messageObject.getDialogId(), MessageObject.getTopicId(messageObject.messageOwner, true));
+            text = getCardText(messageObject);
+            if (text == null && messageObject.isExpiredStory()) {
+                long dialogId = messageObject.messageOwner.media.user_id;
+                if (dialogId != UserConfig.getInstance(currentAccount).getClientUserId()) {
+                    text = StoriesUtilities.createExpiredStoryString(true, R.string.ExpiredStoryMention);
+                } else {
+                    text = StoriesUtilities.createExpiredStoryString(true, R.string.ExpiredStoryMentioned, MessagesController.getInstance(currentAccount).getUser(messageObject.getDialogId()).first_name);
+                }
+            } else if (text == null && delegate != null && delegate.getTopicId() == 0 && MessageObject.isTopicActionMessage(messageObject)) {
+                TLRPC.TL_forumTopic topic = MessagesController.getInstance(currentAccount).getTopicsController().findTopic(-messageObject.getDialogId(), MessageObject.getTopicId(currentAccount, messageObject.messageOwner, true));
                 text = ForumUtilities.createActionTextWithTopic(topic, messageObject);
             }
             if (text == null) {
                 if (messageObject.messageOwner != null && messageObject.messageOwner.media != null && messageObject.messageOwner.media.ttl_seconds != 0) {
-                    if (messageObject.messageOwner.media.photo instanceof TLRPC.TL_photoEmpty) {
-                        text = LocaleController.getString("AttachPhotoExpired", R.string.AttachPhotoExpired);
-                    } else if (messageObject.messageOwner.media.document instanceof TLRPC.TL_documentEmpty) {
-                        text = LocaleController.getString("AttachVideoExpired", R.string.AttachVideoExpired);
+                    if (messageObject.messageOwner.media.photo != null) {
+                        text = getString(R.string.AttachPhotoExpired);
+                    } else if (messageObject.messageOwner.media.document instanceof TLRPC.TL_documentEmpty || messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaDocument && messageObject.messageOwner.media.document == null) {
+                        if (messageObject.messageOwner.media.voice) {
+                            text = getString(R.string.AttachVoiceExpired);
+                        } else if (messageObject.messageOwner.media.round) {
+                            text = getString(R.string.AttachRoundExpired);
+                        } else {
+                            text = getString(R.string.AttachVideoExpired);
+                        }
                     } else {
                         text = AnimatedEmojiSpan.cloneSpans(messageObject.messageText);
                     }
                 } else {
                     text = AnimatedEmojiSpan.cloneSpans(messageObject.messageText);
-                    if (currentMessageObject.messageOwner != null && ExteraConfig.showActionTimestamps) {
-                        if (currentMessageObject.currentEvent != null || currentMessageObject.messageOwner.action != null) {
-                            boolean d = text.charAt(text.length() - 1) == ':';
-                            long date = currentMessageObject.messageOwner.date;
-                            SpannableStringBuilder ssb = new SpannableStringBuilder(text);
-                            if (d)
-                                ssb.delete(text.length() - 1, text.length());
-                            ssb.append(" ").append(LocaleController.formatString("TodayAtFormatted", R.string.TodayAtFormatted, LocaleController.getInstance().formatterDay.format(date * 1000)));
-                            text = ssb + (d ? ":" : "");
-                        }
-                    }
                 }
+            }
+            if (ChatUtils.getInstance().shouldAddTimestamp(currentMessageObject, text)) {
+                text = ChatUtils.getInstance().addTimestamp(text, currentMessageObject.messageOwner.date, themeDelegate);
             }
         } else {
             text = customText;
         }
+        if (currentMessageObject != null && currentMessageObject.isRepostPreview) {
+            text = "";
+        }
+        if (currentMessageObject != null && currentMessageObject.messageOwner != null && currentMessageObject.messageOwner.action != null) {
+            int iconResId = 0;
+            if (currentMessageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTodoAppendTasks) {
+                iconResId = R.drawable.mini_checklist_add;
+            } else if (currentMessageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTodoCompletions) {
+                final TLGen_MessageAction_messageActionTodoCompletions action = (TLGen_MessageAction_messageActionTodoCompletions) currentMessageObject.messageOwner.action;
+                if (action.incompleted.size() > action.completed.size()) {
+                    iconResId = R.drawable.mini_checklist_undone;
+                } else {
+                    iconResId = R.drawable.mini_checklist_done;
+                }
+            }
+            if (iconResId != 0) {
+                text = new SpannableStringBuilder(text);
+                ((SpannableStringBuilder) text).insert(0, "i ");
+                ((SpannableStringBuilder) text).setSpan(new ColoredImageSpan(iconResId), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
         createLayout(text, previousWidth);
+        if (cardReplacesText()) {
+            serviceText.clear();
+        }
         if (messageObject != null) {
-            if (messageObject.type == MessageObject.TYPE_ACTION_PHOTO) {
-                imageReceiver.setImageCoords((previousWidth - AndroidUtilities.roundMessageSize) / 2f, textHeight + AndroidUtilities.dp(19), AndroidUtilities.roundMessageSize, AndroidUtilities.roundMessageSize);
-            } else if (messageObject.type == MessageObject.TYPE_GIFT_PREMIUM) {
-                createGiftPremiumLayouts(LocaleController.getString(R.string.ActionGiftPremiumTitle), LocaleController.formatString(R.string.ActionGiftPremiumSubtitle, LocaleController.formatPluralString("Months", messageObject.messageOwner.action.months)), LocaleController.getString(R.string.ActionGiftPremiumView), giftRectSize);
-            } else if (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO) {
-                TLRPC.TL_messageActionSuggestProfilePhoto actionSuggestProfilePhoto = (TLRPC.TL_messageActionSuggestProfilePhoto) messageObject.messageOwner.action;
-                String description;
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(messageObject.isOutOwner() ? 0 : messageObject.getDialogId());
-                boolean isVideo = actionSuggestProfilePhoto.video || (actionSuggestProfilePhoto.photo != null && actionSuggestProfilePhoto.photo.video_sizes != null && !actionSuggestProfilePhoto.photo.video_sizes.isEmpty());
-                if (user.id == UserConfig.getInstance(currentAccount).clientUserId) {
-                    TLRPC.User user2 = MessagesController.getInstance(currentAccount).getUser(messageObject.getDialogId());
-                    if (isVideo) {
-                        description = LocaleController.formatString("ActionSuggestVideoFromYouDescription", R.string.ActionSuggestVideoFromYouDescription, user2.first_name);
-                    } else {
-                        description = LocaleController.formatString("ActionSuggestPhotoFromYouDescription", R.string.ActionSuggestPhotoFromYouDescription, user2.first_name);
-                    }
-                } else {
-                    if (isVideo) {
-                        description = LocaleController.formatString("ActionSuggestVideoToYouDescription", R.string.ActionSuggestVideoToYouDescription, user.first_name);
-                    } else {
-                        description = LocaleController.formatString("ActionSuggestPhotoToYouDescription", R.string.ActionSuggestPhotoToYouDescription, user.first_name);
-                    }
-                }
-                String action;
-                if (actionSuggestProfilePhoto.video || (actionSuggestProfilePhoto.photo.video_sizes != null && !actionSuggestProfilePhoto.photo.video_sizes.isEmpty())) {
-                    action = LocaleController.getString("ViewVideoAction", R.string.ViewVideoAction);
-                } else {
-                    action = LocaleController.getString("ViewPhotoAction", R.string.ViewPhotoAction);
-                }
-                createGiftPremiumLayouts(null, description, action, giftRectSize);
-                textLayout = null;
-                textHeight = 0;
-                textY = 0;
-            } else if (messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(messageObject.isOutOwner() ? 0 : messageObject.getDialogId());
-                CharSequence description;
-                String action = null;
-                if (user.id == UserConfig.getInstance(currentAccount).clientUserId) {
-                    description = messageObject.messageText;
-                } else {
-                    description = messageObject.messageText;
-                    action = LocaleController.getString("ViewWallpaperAction", R.string.ViewWallpaperAction);
-                }
-                createGiftPremiumLayouts(null, description, action, giftRectSize);
-                textLayout = null;
-                textHeight = 0;
-                textY = 0;
-            }
+            buildCard(text);
         }
+        reactionsLayoutInBubble.x = dp(12);
+        reactionsLayoutInBubble.measure(previousWidth - dp(24), Gravity.CENTER_HORIZONTAL);
     }
 
-    private void createGiftPremiumLayouts(CharSequence title, CharSequence subtitle, CharSequence button, int width) {
-        width -= AndroidUtilities.dp(16);
-        if (title != null) {
-            SpannableStringBuilder titleBuilder = SpannableStringBuilder.valueOf(title);
-            titleBuilder.setSpan(new TypefaceSpan(AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_MEDIUM)), 0, titleBuilder.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            giftPremiumTitleLayout = new StaticLayout(titleBuilder, giftTitlePaint, width, Layout.Alignment.ALIGN_CENTER, 1.0f, 0.0f, false);
-        } else {
-            giftPremiumTitleLayout = null;
-        }
-        if (currentMessageObject != null && currentMessageObject.type == MessageObject.TYPE_SUGGEST_PHOTO) {
-            giftSubtitlePaint.setTextSize(AndroidUtilities.dp(13));
-        } else {
-            giftSubtitlePaint.setTextSize(AndroidUtilities.dp(15));
-        }
-        giftPremiumSubtitleLayout = new StaticLayout(subtitle, giftSubtitlePaint, width, Layout.Alignment.ALIGN_CENTER, 1.0f, 0.0f, false);
-        if (button != null) {
-            SpannableStringBuilder buttonBuilder = SpannableStringBuilder.valueOf(button);
-            buttonBuilder.setSpan(new TypefaceSpan(AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_MEDIUM)), 0, buttonBuilder.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            giftPremiumButtonLayout = new StaticLayout(buttonBuilder, (TextPaint) getThemedPaint(Theme.key_paint_chatActionText), width, Layout.Alignment.ALIGN_CENTER, 1.0f, 0.0f, false);
-            giftPremiumButtonWidth = measureLayoutWidth(giftPremiumButtonLayout);
-        } else {
-            giftPremiumButtonLayout = null;
-            giftPremiumButtonWidth = 0;
-        }
-    }
-
-    private float measureLayoutWidth(Layout layout) {
-        float maxWidth = 0;
-        for (int i = 0; i < layout.getLineCount(); i++) {
-            int lineWidth = (int) Math.ceil(layout.getLineWidth(i));
-            if (lineWidth > maxWidth) {
-                maxWidth = lineWidth;
-            }
-        }
-        return maxWidth;
+    /** The card's button cancels an upload: a wallpaper or a suggested photo being sent. */
+    public boolean showingCancelButton() {
+        return false;
     }
 
     public int getCustomDate() {
@@ -1186,243 +1059,23 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
 
     @Override
     protected void onDraw(Canvas canvas) {
-        MessageObject messageObject = currentMessageObject;
-        int imageSize = stickerSize;
-        if (isButtonLayout(messageObject)) {
-            stickerSize = giftRectSize - AndroidUtilities.dp(106);
-            if (messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-                imageSize = getImageSize(messageObject);
-                int top = textY + textHeight + AndroidUtilities.dp(12) + AndroidUtilities.dp(16);
-                imageReceiver.setImageCoords((previousWidth - imageSize) / 2f, top, imageSize, imageSize);
-            } else if (messageObject.type == MessageObject.TYPE_ACTION_PHOTO) {
-                imageReceiver.setImageCoords((previousWidth - stickerSize) / 2f, textY + textHeight + giftRectSize * 0.075f, stickerSize, stickerSize);
-            } else {
-                imageSize = (int) (stickerSize * 0.7f);
-                imageReceiver.setImageCoords((previousWidth - imageSize) / 2f, textY + textHeight + giftRectSize * 0.075f + AndroidUtilities.dp(8), imageSize, imageSize);
-            }
-            textPaint = (TextPaint) getThemedPaint(Theme.key_paint_chatActionText);
-            if (textPaint != null) {
-                if (giftTitlePaint != null && giftTitlePaint.getColor() != textPaint.getColor()) {
-                    giftTitlePaint.setColor(textPaint.getColor());
-                }
-                if (giftSubtitlePaint != null && giftSubtitlePaint.getColor() != textPaint.getColor()) {
-                    giftSubtitlePaint.setColor(textPaint.getColor());
-                }
-            }
-        }
+        canvas.save();
+        canvas.translate(sideMenuWidth / 2f, getPaddingTop());
 
         drawBackground(canvas, false);
+        drawCard(canvas);
 
-        if (isButtonLayout(messageObject) || (messageObject != null && messageObject.type == MessageObject.TYPE_ACTION_PHOTO)) {
-            imageReceiver.draw(canvas);
-            radialProgress.setProgressRect(
-                    imageReceiver.getImageX(),
-                    imageReceiver.getImageY(),
-                    imageReceiver.getImageX() + imageReceiver.getImageWidth(),
-                    imageReceiver.getImageY() + imageReceiver.getImageHeight()
-            );
-            if (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO) {
-                ImageUpdater imageUpdater = MessagesController.getInstance(currentAccount).photoSuggestion.get(messageObject.messageOwner.local_id);
-                if (imageUpdater != null) {
-                    radialProgress.setProgress(imageUpdater.getCurrentImageProgress(), true);
-                    radialProgress.setCircleRadius((int) (imageReceiver.getImageWidth() * 0.5f) + 1);
-                    radialProgress.setMaxIconSize(AndroidUtilities.dp(24));
-                    radialProgress.setColorKeys(Theme.key_chat_mediaLoaderPhoto, Theme.key_chat_mediaLoaderPhotoSelected, Theme.key_chat_mediaLoaderPhotoIcon, Theme.key_chat_mediaLoaderPhotoIconSelected);
-                    if (imageUpdater.getCurrentImageProgress() == 1f) {
-                        radialProgress.setIcon(MediaActionDrawable.ICON_NONE, true, true);
-                    } else {
-                        radialProgress.setIcon(MediaActionDrawable.ICON_CANCEL, true, true);
-                    }
-                }
-                radialProgress.draw(canvas);
-            } else if (messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-                float progress = getUploadingInfoProgress(messageObject);
-                radialProgress.setProgress(progress, true);
-                radialProgress.setCircleRadius(AndroidUtilities.dp(26));
-                radialProgress.setMaxIconSize(AndroidUtilities.dp(24));
-                radialProgress.setColorKeys(Theme.key_chat_mediaLoaderPhoto, Theme.key_chat_mediaLoaderPhotoSelected, Theme.key_chat_mediaLoaderPhotoIcon, Theme.key_chat_mediaLoaderPhotoIconSelected);
-                if (progress == 1f) {
-                    radialProgress.setIcon(MediaActionDrawable.ICON_NONE, true, true);
-                } else {
-                    radialProgress.setIcon(MediaActionDrawable.ICON_CANCEL, true, true);
-                }
-                radialProgress.draw(canvas);
-            }
+        // a new theme or paints override hands out other paint objects
+        final StaticLayout textLayout = serviceText.getLayout();
+        if (textLayout != null && textLayout.getPaint() != getTextLayoutPaint()) {
+            buildLayout();
         }
+        serviceText.drawText(canvas, delegate == null || delegate.canDrawOutboundsContent(), getTextEmojiColorFilter());
 
-        if (textPaint != null && textLayout != null) {
-            canvas.save();
-            canvas.translate(textXLeft, textY);
-            if (textLayout.getPaint() != textPaint) {
-                buildLayout();
-            }
-            canvas.save();
-            SpoilerEffect.clipOutCanvas(canvas, spoilers);
-            textLayout.draw(canvas);
-            if (delegate == null || delegate.canDrawOutboundsContent()) {
-                AnimatedEmojiSpan.drawAnimatedEmojis(canvas, textLayout, animatedEmojiStack, 0, spoilers, 0, 0, 0, 1f);
-            }
-            canvas.restore();
+        drawReactions(canvas, false, null);
 
-            for (SpoilerEffect eff : spoilers) {
-                eff.setColor(textLayout.getPaint().getColor());
-                eff.draw(canvas);
-            }
-
-            canvas.restore();
-        }
-
-        if (isButtonLayout(messageObject)) {
-            canvas.save();
-            float x = (previousWidth - giftRectSize) / 2f + AndroidUtilities.dp(8);
-            float y;
-            if (messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-                float top = backroundRect != null ? backroundRect.top : (textY + textHeight + AndroidUtilities.dp(12));
-                y = top + AndroidUtilities.dp(16) * 2 + imageSize;
-            } else {
-                y = textY + textHeight + giftRectSize * 0.075f + (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO ? imageSize : stickerSize) + AndroidUtilities.dp(4);
-                if (messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO) {
-                    y += AndroidUtilities.dp(16);
-                }
-                if (giftPremiumButtonLayout == null) {
-                    y -= AndroidUtilities.dp(24);
-                }
-            }
-
-            canvas.translate(x, y);
-            if (giftPremiumTitleLayout != null) {
-                giftPremiumTitleLayout.draw(canvas);
-                y += giftPremiumTitleLayout.getHeight();
-            } else {
-                y -= AndroidUtilities.dp(4);
-            }
-            canvas.restore();
-
-            y += AndroidUtilities.dp(4);
-            canvas.save();
-            canvas.translate(x, y);
-            if (messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-                if (radialProgress.getTransitionProgress() != 1f || radialProgress.getIcon() != MediaActionDrawable.ICON_NONE) {
-                    if (settingWallpaperLayout == null) {
-                        settingWallpaperPaint = new TextPaint();
-                        settingWallpaperPaint.setTextSize(AndroidUtilities.dp(13));
-                        settingWallpaperLayout = new StaticLayout("Setting new wallpaper...", settingWallpaperPaint, giftPremiumSubtitleLayout.getWidth(), Layout.Alignment.ALIGN_CENTER, 1.0f, 0.0f, false);
-                    }
-                    float progressLocal = getUploadingInfoProgress(messageObject);
-                    if (settingWallpaperProgressTextLayout == null || settingWallpaperProgress != progressLocal) {
-                        settingWallpaperProgress = progressLocal;
-                        settingWallpaperProgressTextLayout = new StaticLayout((int) (progressLocal * 100) + "%", giftSubtitlePaint, giftPremiumSubtitleLayout.getWidth(), Layout.Alignment.ALIGN_CENTER, 1.0f, 0.0f, false);
-                    }
-
-                    settingWallpaperPaint.setColor(giftSubtitlePaint.getColor());
-                    if (radialProgress.getIcon() == MediaActionDrawable.ICON_NONE) {
-                        float p = radialProgress.getTransitionProgress();
-                        int oldColor = giftSubtitlePaint.getColor();
-                        settingWallpaperPaint.setAlpha((int) (Color.alpha(oldColor) * (1f - p)));
-                        giftSubtitlePaint.setAlpha((int) (Color.alpha(oldColor) * p));
-
-                        float s = 0.8f + 0.2f * p;
-                        canvas.save();
-                        canvas.scale(s, s, giftPremiumSubtitleLayout.getWidth() / 2f, giftPremiumSubtitleLayout.getHeight() / 2f);
-                        giftPremiumSubtitleLayout.draw(canvas);
-                        canvas.restore();
-
-                        giftSubtitlePaint.setAlpha((int) (Color.alpha(oldColor) * (1f - p)));
-                        s = 0.8f + 0.2f * (1f - p);
-                        canvas.save();
-                        canvas.scale(s, s, settingWallpaperLayout.getWidth() / 2f, settingWallpaperLayout.getHeight() / 2f);
-                        settingWallpaperLayout.draw(canvas);
-                        canvas.restore();
-
-                        canvas.save();
-                        canvas.translate(0, settingWallpaperLayout.getHeight() + AndroidUtilities.dp(4));
-                        canvas.scale(s, s, settingWallpaperProgressTextLayout.getWidth() / 2f, settingWallpaperProgressTextLayout.getHeight() / 2f);
-                        settingWallpaperProgressTextLayout.draw(canvas);
-                        canvas.restore();
-
-
-                        giftSubtitlePaint.setColor(oldColor);
-                    } else {
-                        settingWallpaperLayout.draw(canvas);
-                        canvas.save();
-                        canvas.translate(0, settingWallpaperLayout.getHeight() + AndroidUtilities.dp(4));
-                        settingWallpaperProgressTextLayout.draw(canvas);
-                        canvas.restore();
-                    }
-                } else {
-                    giftPremiumSubtitleLayout.draw(canvas);
-                }
-            } else {
-                giftPremiumSubtitleLayout.draw(canvas);
-            }
-            canvas.restore();
-
-            if (giftPremiumTitleLayout == null) {
-                y -= AndroidUtilities.dp(8);
-            }
-
-            y += giftPremiumSubtitleLayout.getHeight();
-            int buttonH = giftPremiumButtonLayout != null ? giftPremiumButtonLayout.getHeight() : 0;
-            y += (getHeight() - y - buttonH - AndroidUtilities.dp(8)) / 2f;
-
-            if (themeDelegate != null) {
-                themeDelegate.applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, 0, viewTop + AndroidUtilities.dp(4));
-            } else {
-                Theme.applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, 0, viewTop + AndroidUtilities.dp(4));
-            }
-
-            if (giftPremiumButtonLayout != null) {
-                Paint backgroundPaint = getThemedPaint(Theme.key_paint_chatActionBackground);
-                canvas.drawRoundRect(giftButtonRect, AndroidUtilities.dp(16), AndroidUtilities.dp(16), backgroundPaint);
-
-                if (hasGradientService()) {
-                    canvas.drawRoundRect(giftButtonRect, AndroidUtilities.dp(16), AndroidUtilities.dp(16), Theme.chat_actionBackgroundGradientDarkenPaint);
-                }
-
-                if (getMessageObject().type != MessageObject.TYPE_SUGGEST_PHOTO && getMessageObject().type != MessageObject.TYPE_ACTION_WALLPAPER) {
-                    starsPath.rewind();
-                    starsPath.addRoundRect(giftButtonRect, AndroidUtilities.dp(16), AndroidUtilities.dp(16), Path.Direction.CW);
-                    canvas.save();
-                    canvas.clipPath(starsPath);
-
-                    starParticlesDrawable.onDraw(canvas);
-                    if (!starParticlesDrawable.paused) {
-                        invalidate();
-                    }
-                    canvas.restore();
-                } else {
-                    //TODO optimize
-                    invalidate();
-                }
-            }
-
-            if (messageObject.settingAvatar && progressToProgress != 1f) {
-                progressToProgress += 16 / 150f;
-            } else if (!messageObject.settingAvatar && progressToProgress != 0) {
-                progressToProgress -= 16 / 150f;
-            }
-            progressToProgress = Utilities.clamp(progressToProgress, 1f, 0f);
-            if (progressToProgress != 0) {
-                if (progressView == null) {
-                    progressView = new RadialProgressView(getContext());
-                }
-                int rad = AndroidUtilities.dp(16);
-                canvas.save();
-                canvas.scale(progressToProgress, progressToProgress, giftButtonRect.centerX(), giftButtonRect.centerY());
-                progressView.setSize(rad);
-                progressView.setProgressColor(Theme.getColor(Theme.key_chat_serviceText));
-                progressView.draw(canvas, giftButtonRect.centerX(), giftButtonRect.centerY());
-                canvas.restore();
-            }
-            if (progressToProgress != 1f && giftPremiumButtonLayout != null) {
-                canvas.save();
-                float s = 1f - progressToProgress;
-                canvas.scale(s, s, giftButtonRect.centerX(), giftButtonRect.centerY());
-                canvas.translate(x, giftButtonRect.top + AndroidUtilities.dp(8));
-                giftPremiumButtonLayout.draw(canvas);
-                canvas.restore();
-            }
-        }
+        transitionParams.recordDrawingState();
+        canvas.restore();
     }
 
     public void drawBackground(Canvas canvas, boolean fromParent) {
@@ -1434,237 +1087,99 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
                 return;
             }
         }
-        Paint backgroundPaint = getThemedPaint(Theme.key_paint_chatActionBackground);
-        textPaint = (TextPaint) getThemedPaint(Theme.key_paint_chatActionText);
-        if (overrideBackground >= 0) {
-            int color = getThemedColor(overrideBackground);
-            if (overrideBackgroundPaint == null) {
-                overrideBackgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                overrideBackgroundPaint.setColor(color);
-                overrideTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-                overrideTextPaint.setTypeface(AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_MEDIUM));
-                overrideTextPaint.setTextSize(AndroidUtilities.dp(Math.max(16, SharedConfig.fontSize) - 2));
-                overrideTextPaint.setColor(getThemedColor(overrideText));
+        if (serviceText.buildPathIfDirty(getWidth(), getMeasuredWidth() / 2)) {
+            final RectF box = getBackgroundBox(serviceText.getPathTop());
+            if (box != null) {
+                serviceText.setBox(box, dp(15));
             }
-            backgroundPaint = overrideBackgroundPaint;
-            textPaint = overrideTextPaint;
-        }
-        if (invalidatePath) {
-            invalidatePath = false;
-            lineWidths.clear();
-            final int count = textLayout == null ? 0 : textLayout.getLineCount();
-            final int corner = AndroidUtilities.dp(11);
-            final int cornerIn = AndroidUtilities.dp(8);
-
-            int prevLineWidth = 0;
-            for (int a = 0; a < count; a++) {
-                int lineWidth = (int) Math.ceil(textLayout.getLineWidth(a));
-                if (a != 0) {
-                    int diff = prevLineWidth - lineWidth;
-                    if (diff > 0 && diff <= corner + cornerIn) {
-                        lineWidth = prevLineWidth;
-                    }
-                }
-                lineWidths.add(lineWidth);
-                prevLineWidth = lineWidth;
-            }
-            for (int a = count - 2; a >= 0; a--) {
-                int lineWidth = lineWidths.get(a);
-                int diff = prevLineWidth - lineWidth;
-                if (diff > 0 && diff <= corner + cornerIn) {
-                    lineWidth = prevLineWidth;
-                }
-                lineWidths.set(a, lineWidth);
-                prevLineWidth = lineWidth;
-            }
-
-            int y = AndroidUtilities.dp(4);
-            int x = getMeasuredWidth() / 2;
-            int previousLineBottom = 0;
-
-            final int cornerOffset = AndroidUtilities.dp(3);
-            final int cornerInSmall = AndroidUtilities.dp(6);
-            final int cornerRest = corner - cornerOffset;
-
-            lineHeights.clear();
-            backgroundPath.reset();
-            backgroundPath.moveTo(x, y);
-
-            for (int a = 0; a < count; a++) {
-                int lineWidth = lineWidths.get(a);
-                int lineBottom = textLayout.getLineBottom(a);
-                int nextLineWidth = a < count - 1 ? lineWidths.get(a + 1) : 0;
-
-                int height = lineBottom - previousLineBottom;
-                if (a == 0 || lineWidth > prevLineWidth) {
-                    height += AndroidUtilities.dp(3);
-                }
-                if (a == count - 1 || lineWidth > nextLineWidth) {
-                    height += AndroidUtilities.dp(3);
-                }
-
-                previousLineBottom = lineBottom;
-
-                float startX = x + lineWidth / 2.0f;
-
-                int innerCornerRad;
-                if (a != count - 1 && lineWidth < nextLineWidth && a != 0 && lineWidth < prevLineWidth) {
-                    innerCornerRad = cornerInSmall;
-                } else {
-                    innerCornerRad = cornerIn;
-                }
-
-                if (a == 0 || lineWidth > prevLineWidth) {
-                    rect.set(startX - cornerOffset - corner, y, startX + cornerRest, y + corner * 2);
-                    backgroundPath.arcTo(rect, -90, 90);
-                } else if (lineWidth < prevLineWidth) {
-                    rect.set(startX + cornerRest, y, startX + cornerRest + innerCornerRad * 2, y + innerCornerRad * 2);
-                    backgroundPath.arcTo(rect, -90, -90);
-                }
-                y += height;
-                int yOffset = y;
-                if (a != count - 1 && lineWidth < nextLineWidth) {
-                    y -= AndroidUtilities.dp(3);
-                    height -= AndroidUtilities.dp(3);
-                }
-                if (a != 0 && lineWidth < prevLineWidth) {
-                    y -= AndroidUtilities.dp(3);
-                    height -= AndroidUtilities.dp(3);
-                }
-                lineHeights.add(height);
-
-                if (a == count - 1 || lineWidth > nextLineWidth) {
-                    rect.set(startX - cornerOffset - corner, y - corner * 2, startX + cornerRest, y);
-                    backgroundPath.arcTo(rect, 0, 90);
-                } else if (lineWidth < nextLineWidth) {
-                    rect.set(startX + cornerRest, y - innerCornerRad * 2, startX + cornerRest + innerCornerRad * 2, y);
-                    backgroundPath.arcTo(rect, 180, -90);
-                }
-
-                prevLineWidth = lineWidth;
-            }
-            for (int a = count - 1; a >= 0; a--) {
-                prevLineWidth = a != 0 ? lineWidths.get(a - 1) : 0;
-                int lineWidth = lineWidths.get(a);
-                int nextLineWidth = a != count - 1 ? lineWidths.get(a + 1) : 0;
-                int lineBottom = textLayout.getLineBottom(a);
-                float startX = x - lineWidth / 2;
-
-                int innerCornerRad;
-                if (a != count - 1 && lineWidth < nextLineWidth && a != 0 && lineWidth < prevLineWidth) {
-                    innerCornerRad = cornerInSmall;
-                } else {
-                    innerCornerRad = cornerIn;
-                }
-
-                if (a == count - 1 || lineWidth > nextLineWidth) {
-                    rect.set(startX - cornerRest, y - corner * 2, startX + cornerOffset + corner, y);
-                    backgroundPath.arcTo(rect, 90, 90);
-                } else if (lineWidth < nextLineWidth) {
-                    rect.set(startX - cornerRest - innerCornerRad * 2, y - innerCornerRad * 2, startX - cornerRest, y);
-                    backgroundPath.arcTo(rect, 90, -90);
-                }
-
-                y -= lineHeights.get(a);
-
-                if (a == 0 || lineWidth > prevLineWidth) {
-                    rect.set(startX - cornerRest, y, startX + cornerOffset + corner, y + corner * 2);
-                    backgroundPath.arcTo(rect, 180, 90);
-                } else if (lineWidth < prevLineWidth) {
-                    rect.set(startX - cornerRest - innerCornerRad * 2, y, startX - cornerRest, y + innerCornerRad * 2);
-                    backgroundPath.arcTo(rect, 0, -90);
-                }
-            }
-            backgroundPath.close();
         }
         if (!visiblePartSet) {
             ViewGroup parent = (ViewGroup) getParent();
             backgroundHeight = parent.getMeasuredHeight();
         }
-        if (themeDelegate != null) {
-            themeDelegate.applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, 0, viewTop + AndroidUtilities.dp(4));
+        setServiceFillOrigin(0, 0);
+
+        final float backgroundAlpha = fromParent ? getAlpha() : 1f;
+        final Paint background;
+        if (overrideBackground >= 0) {
+            final int color = Theme.getColor(overrideBackground, themeDelegate);
+            if (overrideBackgroundPaint == null) {
+                overrideBackgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            }
+            overrideBackgroundPaint.setColor(color);
+            overrideBackgroundPaint.setAlpha(GlassSourcePaint.alpha(Color.alpha(color), backgroundAlpha));
+            background = overrideBackgroundPaint;
         } else {
-            Theme.applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, 0, viewTop + AndroidUtilities.dp(4));
+            background = getServicePaint(ServiceType.ACTION, backgroundAlpha);
         }
-
-        int oldAlpha = -1;
-        int oldAlpha2 = -1;
-        if (fromParent && getAlpha() != 1f) {
-            oldAlpha = backgroundPaint.getAlpha();
-            oldAlpha2 = Theme.chat_actionBackgroundGradientDarkenPaint.getAlpha();
-            backgroundPaint.setAlpha((int) (oldAlpha * getAlpha()));
-            Theme.chat_actionBackgroundGradientDarkenPaint.setAlpha((int) (oldAlpha2 * getAlpha()));
-        }
-        canvas.drawPath(backgroundPath, backgroundPaint);
-        if (hasGradientService()) {
-            canvas.drawPath(backgroundPath, Theme.chat_actionBackgroundGradientDarkenPaint);
-        }
-
-        MessageObject messageObject = currentMessageObject;
-        if (isButtonLayout(messageObject)) {
-            float x = (getWidth() - giftRectSize) / 2f;
-            float y = textY + textHeight + AndroidUtilities.dp(12);
-            if (messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER) {
-                AndroidUtilities.rectTmp.set(x, y, x + giftRectSize, y + backgroundRectHeight);
-            } else {
-                AndroidUtilities.rectTmp.set(x, y, x + giftRectSize, y + giftRectSize + giftPremiumAdditionalHeight);
+        if (currentMessageObject == null || !currentMessageObject.isRepostPreview) {
+            final int wasDimAlpha = dimPaint.getAlpha();
+            if (dimAmount > 0 && fromParent) {
+                dimPaint.setAlpha((int) (wasDimAlpha * getAlpha()));
             }
-            if (backroundRect == null) {
-                backroundRect = new RectF();
-            }
-            backroundRect.set(AndroidUtilities.rectTmp);
-            canvas.drawRoundRect(backroundRect, AndroidUtilities.dp(16), AndroidUtilities.dp(16), backgroundPaint);
+            serviceText.drawBackground(canvas, background, dimAmount > 0 ? dimPaint : null);
+            dimPaint.setAlpha(wasDimAlpha);
+        }
 
-            if (hasGradientService()) {
-                canvas.drawRoundRect(backroundRect, AndroidUtilities.dp(16), AndroidUtilities.dp(16), Theme.chat_actionBackgroundGradientDarkenPaint);
+        drawCardBackground(canvas, background, fromParent);
+    }
+
+    public void drawReactions(Canvas canvas, boolean fromParent, Integer only) {
+        if (canDrawInParent) {
+            if (hasGradientService() && !fromParent) {
+                return;
+            }
+            if (!hasGradientService() && fromParent) {
+                return;
             }
         }
+        drawReactionsLayout(canvas, fromParent, only);
+    }
 
-        if (oldAlpha >= 0) {
-            backgroundPaint.setAlpha(oldAlpha);
-            Theme.chat_actionBackgroundGradientDarkenPaint.setAlpha(oldAlpha2);
+    public void drawReactionsLayout(Canvas canvas, boolean fromParent, Integer only) {
+        drawReactionsLayout(canvas, fromParent, false, only);
+    }
+
+    public void drawReactionsLayoutOverlay(Canvas canvas, boolean fromParent) {
+        drawReactionsLayout(canvas, fromParent, true, null);
+    }
+
+    private void drawReactionsLayout(Canvas canvas, boolean fromParent, boolean overlay, Integer only) {
+        final float alpha = fromParent ? getAlpha() : 1.0f;
+        if (alpha <= 0) {
+            return;
         }
+        setServiceFillOrigin(0, 0);
+        if (currentMessageObject == null || !currentMessageObject.shouldDrawReactions() || reactionsLayoutInBubble.isSmall && !(transitionParams.animateChange && reactionsLayoutInBubble.animateHeight)) {
+            return;
+        }
+        reactionsLayoutInBubble.drawServiceShaderBackground = 1.0f;
+        if (alpha < 1) {
+            canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), (int) (0xFF * alpha), Canvas.ALL_SAVE_FLAG);
+        }
+        final float progress = transitionParams.animateChange ? transitionParams.animateChangeProgress : 1f;
+        if (overlay) {
+            reactionsLayoutInBubble.drawOverlay(canvas, progress);
+        } else {
+            reactionsLayoutInBubble.draw(canvas, progress, only);
+        }
+        if (alpha < 1) {
+            canvas.restore();
+        }
+    }
+
+    @Override
+    public int getBoundsLeft() {
+        return sideMenuWidth / 2 + serviceText.getPillLeft();
+    }
+
+    @Override
+    public int getBoundsRight() {
+        return sideMenuWidth / 2 + serviceText.getPillRight();
     }
 
     public boolean hasGradientService() {
-        return overrideBackgroundPaint == null && (themeDelegate != null ? themeDelegate.hasGradientService() : Theme.hasGradientService());
-    }
-
-    @Override
-    public void onFailedDownload(String fileName, boolean canceled) {
-
-    }
-
-    @Override
-    public void onSuccessDownload(String fileName) {
-        MessageObject messageObject = currentMessageObject;
-        if (messageObject != null && messageObject.type == MessageObject.TYPE_ACTION_PHOTO) {
-            TLRPC.PhotoSize strippedPhotoSize = null;
-            for (int a = 0, N = messageObject.photoThumbs.size(); a < N; a++) {
-                TLRPC.PhotoSize photoSize = messageObject.photoThumbs.get(a);
-                if (photoSize instanceof TLRPC.TL_photoStrippedSize) {
-                    strippedPhotoSize = photoSize;
-                    break;
-                }
-            }
-            imageReceiver.setImage(currentVideoLocation, ImageLoader.AUTOPLAY_FILTER, ImageLocation.getForObject(strippedPhotoSize, messageObject.photoThumbsObject), "50_50_b", avatarDrawable, 0, null, messageObject, 1);
-            DownloadController.getInstance(currentAccount).removeLoadingFileObserver(this);
-        }
-    }
-
-    @Override
-    public void onProgressDownload(String fileName, long downloadSize, long totalSize) {
-
-    }
-
-    @Override
-    public void onProgressUpload(String fileName, long downloadSize, long totalSize, boolean isEncrypted) {
-
-    }
-
-    @Override
-    public int getObserverTag() {
-        return TAG;
+        return overrideBackground < 0 && (themeDelegate != null ? themeDelegate.hasGradientService() : Theme.hasGradientService());
     }
 
     private SpannableStringBuilder accessibilityText;
@@ -1672,6 +1187,9 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
     @Override
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
+        if (alwaysVisibleToUser) {
+            info.setVisibleToUser(true);
+        }
         MessageObject messageObject = currentMessageObject;
         if (TextUtils.isEmpty(customText) && messageObject == null) {
             return;
@@ -1713,47 +1231,199 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         invalidate();
     }
 
-    private int getThemedColor(int key) {
-        return Theme.getColor(key, themeDelegate);
-    }
-
-    private Paint getThemedPaint(String paintKey) {
+    public Paint getThemedPaint(String paintKey) {
+        if (paintsOverride != null) {
+            final Paint paint = paintsOverride.getThemedPaint(paintKey);
+            if (paint != null) {
+                return paint;
+            }
+        }
         Paint paint = themeDelegate != null ? themeDelegate.getPaint(paintKey) : null;
         return paint != null ? paint : Theme.getThemePaint(paintKey);
     }
 
-    public void drawOutboundsContent(Canvas canvas) {
-        canvas.save();
-        canvas.translate(textXLeft, textY);
-        AnimatedEmojiSpan.drawAnimatedEmojis(canvas, textLayout, animatedEmojiStack, 0, spoilers, 0, 0, 0, 1f);
-        canvas.restore();
+    /**
+     * Positions the service fill for a canvas moved by (dx, dy) in the content, as a card draws in its own coordinates.
+     * The content is moved by half the side menu and by the top padding (a topic separator above), see {@link #onDraw}.
+     */
+    public void setServiceFillOrigin(float dx, float dy) {
+        serviceFill.setPosition(getMeasuredWidth(), backgroundHeight, viewTranslationX + sideMenuWidth / 2f + dx, viewTop + getPaddingTop() + dy);
     }
 
-    private boolean isButtonLayout(MessageObject messageObject) {
-        return messageObject != null && (messageObject.type == MessageObject.TYPE_GIFT_PREMIUM || messageObject.type == MessageObject.TYPE_SUGGEST_PHOTO || messageObject.type == MessageObject.TYPE_ACTION_WALLPAPER);
+    /** A paint to fill a service background with right away; subclasses may fill with their own, e.g. a blur. */
+    public Paint getServicePaint(ServiceType type, float alpha) {
+        if (paintsOverride != null) {
+            final Paint paint = paintsOverride.getServicePaint(type, alpha);
+            if (paint != null) {
+                return paint;
+            }
+        }
+        return serviceFill.getPaint(type, alpha);
+    }
+
+    public void drawOutboundsContent(Canvas canvas) {
+        canvas.save();
+        canvas.translate(sideMenuWidth / 2f, getPaddingTop());
+
+        serviceText.drawEmoji(canvas, getTextEmojiColorFilter());
+
+        drawCardOutbounds(canvas);
+        canvas.restore();
+
+        if (topicSeparator != null) {
+            serviceFill.setPosition(getMeasuredWidth(), backgroundHeight, viewTranslationX, viewTop);
+            topicSeparator.draw(canvas, getWidth(), sideMenuWidth, 0, 1.0f, getAlpha(), showTopicSeparator);
+        }
+    }
+
+    private boolean invalidatesParent;
+    public void setInvalidatesParent(boolean value) {
+        invalidatesParent = value;
+    }
+
+    private Runnable invalidateListener;
+    public void setInvalidateListener(Runnable listener) {
+        invalidateListener = listener;
     }
 
     @Override
     public void invalidate() {
         super.invalidate();
-        if (invalidateWithParent != null) {
-            invalidateWithParent.invalidate();
+        invalidateLinkedViews();
+        if (invalidateListener != null) {
+            invalidateListener.run();
+        }
+    }
+
+    public void invalidateOutbounds() {
+        if (delegate == null || !delegate.canDrawOutboundsContent()) {
+            if (getParent() instanceof View) {
+                ((View) getParent()).invalidate();
+            }
+        } else {
+            super.invalidate();
         }
     }
 
     @Override
     public void invalidate(Rect dirty) {
         super.invalidate(dirty);
-        if (invalidateWithParent != null) {
-            invalidateWithParent.invalidate();
-        }
+        invalidateLinkedViews();
     }
 
     @Override
     public void invalidate(int l, int t, int r, int b) {
         super.invalidate(l, t, r, b);
+        invalidateLinkedViews();
+    }
+
+    private void invalidateLinkedViews() {
         if (invalidateWithParent != null) {
             invalidateWithParent.invalidate();
         }
+        if (invalidatesParent && getParent() != null) {
+            View parent = (View) getParent();
+            if (parent.getParent() != null) {
+                parent.invalidate();
+                parent = (View) parent.getParent();
+                parent.invalidate();
+            }
+        }
+    }
+
+    public boolean isFloating() {
+        return false;
+    }
+
+    private ColorFilter adaptiveEmojiColorFilter;
+    private int adaptiveEmojiColor;
+    public ColorFilter getAdaptiveEmojiColorFilter(int color) {
+        if (color != adaptiveEmojiColor || adaptiveEmojiColorFilter == null) {
+            adaptiveEmojiColorFilter = new PorterDuffColorFilter(adaptiveEmojiColor = color, PorterDuff.Mode.SRC_IN);
+        }
+        return adaptiveEmojiColorFilter;
+    }
+
+    public ReactionsLayoutInBubble.ReactionButton getReactionButton(ReactionsLayoutInBubble.VisibleReaction visibleReaction) {
+        return reactionsLayoutInBubble.getReactionButton(visibleReaction);
+    }
+
+    public final TransitionParams transitionParams = new TransitionParams();
+    public class TransitionParams {
+
+        public boolean wasDraw;
+
+        public boolean animateChange;
+        public float animateChangeProgress = 1f;
+
+        public void recordDrawingState() {
+            wasDraw = true;
+            reactionsLayoutInBubble.recordDrawingState();
+        }
+
+        public boolean animateChange() {
+            return wasDraw && reactionsLayoutInBubble.animateChange();
+        }
+
+        public void onDetach() {
+            wasDraw = false;
+        }
+
+        public boolean supportChangeAnimation() {
+            return true;
+        }
+
+        public void resetAnimation() {
+            animateChange = false;
+            animateChangeProgress = 1f;
+        }
+    }
+
+    public TransitionParams getTransitionParams() {
+        return transitionParams;
+    }
+
+    public float getDeltaTop() { return 0; }
+    public float getDeltaLeft() { return 0; }
+    public float getDeltaRight() { return 0; }
+    public float getDeltaBottom() { return 0; }
+
+    public void setScrimReaction(Integer scrimViewReaction) {
+        reactionsLayoutInBubble.setScrimReaction(scrimViewReaction);
+    }
+
+    public void drawScrimReaction(Canvas canvas, Integer scrimViewReaction, float progress, boolean direction) {
+        if (!reactionsLayoutInBubble.isSmall) {
+            setServiceFillOrigin(0, 0);
+            reactionsLayoutInBubble.setScrimProgress(progress, direction);
+            reactionsLayoutInBubble.draw(canvas, transitionParams.animateChangeProgress, scrimViewReaction);
+        }
+    }
+
+    public void drawScrimReactionPreview(View view, Canvas canvas, int offset, Integer scrimViewReaction, float progress) {
+        if (!reactionsLayoutInBubble.isSmall) {
+            setServiceFillOrigin(0, 0);
+            reactionsLayoutInBubble.setScrimProgress(progress);
+            reactionsLayoutInBubble.drawPreview(view, canvas, offset, scrimViewReaction);
+        }
+    }
+
+    public boolean checkUnreadReactions(float clipTop, int clipBottom) {
+        if (!reactionsLayoutInBubble.hasUnreadReactions) {
+            return false;
+        }
+        float y = getY() + reactionsLayoutInBubble.y;
+        if (y > clipTop && y + reactionsLayoutInBubble.height - AndroidUtilities.dp(16) < clipBottom) {
+            return true;
+        }
+        return false;
+    }
+
+    public void markReactionsAsRead() {
+        reactionsLayoutInBubble.hasUnreadReactions = false;
+        if (currentMessageObject == null) {
+            return;
+        }
+        currentMessageObject.markReactionsAsRead();
     }
 }

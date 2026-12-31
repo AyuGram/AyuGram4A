@@ -1,0 +1,565 @@
+package org.telegram.messenger.utils;
+
+import android.graphics.drawable.Drawable;
+import android.os.Looper;
+import android.view.Choreographer;
+import android.view.View;
+
+import androidx.annotation.Nullable;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
+import org.telegram.messenger.BuildVars;
+
+import me.vkryl.core.reference.ReferenceList;
+
+/**
+ * A thin wrapper around Android {@link Choreographer} that delivers animation
+ * callbacks at a stable ~60 fps regardless of the display refresh rate.
+ *
+ * <p>Callbacks with the same fps share a single schedule — they always fire
+ * on the same tick, minimising the number of screen invalidations.
+ *
+ * <p>Must be used on the main thread only.
+ */
+public final class Choreographer60FpsContent implements Choreographer.FrameCallback {
+
+    // ── Target frame rate ─────────────────────────────────────────────────────
+
+    /** Desired animation rate, fps. */
+    private static final int  TARGET_FPS        = 60;
+
+    /** Duration of one target frame in nanoseconds (~16.67 ms). */
+    private static final long FRAME_INTERVAL_NS = 1_000_000_000L / TARGET_FPS;
+
+    /** Fixed schedules indexed by fps - 1. */
+    private static final long[] FRAME_MASKS = buildFrameMasks();
+
+    // ── Singleton ─────────────────────────────────────────────────────────────
+
+    private static volatile Choreographer60FpsContent sInstance;
+
+    public static Choreographer60FpsContent getInstance() {
+        checkMainThread();
+        Choreographer60FpsContent instance = sInstance;
+        if (instance == null) {
+            synchronized (Choreographer60FpsContent.class) {
+                instance = sInstance;
+                if (instance == null) {
+                    instance = new Choreographer60FpsContent();
+                    sInstance = instance;
+                }
+            }
+        }
+        return instance;
+    }
+
+    public static void onApplicationStateChanged() {
+        Choreographer60FpsContent instance = sInstance;
+        if (instance == null) {
+            return;
+        }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            checkMainThread();
+            AndroidUtilities.runOnUIThread(Choreographer60FpsContent::onApplicationStateChanged);
+            return;
+        }
+        if (instance.mChoreographer != null) {
+            instance.mChoreographer.removeFrameCallback(instance);
+        }
+        instance.mFrameCallbackPosted = false;
+        instance.mAccumulatedNs = 0;
+        instance.mLastVsyncNs = 0;
+        if (ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePaused && instance.hasActiveWork()) {
+            instance.ensureFrameCallbackPosted();
+        }
+    }
+
+    // ── State ─────────────────────────────────────────────────────────────────
+
+    @Nullable
+    private Choreographer mChoreographer;
+
+    /**
+     * Persistent callback groups indexed by fps - 1.
+     * All callbacks in the same group share one fixed schedule and always fire together,
+     * so N animations at the same fps produce exactly one invalidate wave per period.
+     */
+    private final CallbackGroup[] mGroups = new CallbackGroup[TARGET_FPS];
+
+    private final ReferenceList<Drawable> mDrawablesToInvalidate      = new ReferenceList<>();
+    private final ReferenceList<Drawable> mDrawablesToInvalidate30fps = new ReferenceList<>();
+    private final ReferenceList<View>     mViewsToInvalidate          = new ReferenceList<>();
+
+    /** Nanoseconds accumulated since the last dispatched 60fps frame. */
+    private long mAccumulatedNs;
+
+    /** Timestamp of the previous VSYNC event; 0 means "not started yet". */
+    private long mLastVsyncNs;
+
+    private boolean mFrameCallbackPosted;
+
+    private boolean mDispatching;
+
+    /** Current tick in the repeating 60-tick cycle; also used for legacy 30fps drawables. */
+    private int mCounter;
+
+    // ── Public interface ──────────────────────────────────────────────────────
+
+    /** Callback interface, mirrors {@link Choreographer.FrameCallback}. */
+    public interface FrameCallback {
+        /**
+         * Called at the requested fps.
+         *
+         * @param frameTimeNanos frame start time in {@link System#nanoTime()} domain, ns
+         */
+        void doFrame(long frameTimeNanos);
+    }
+
+    public void postInvalidateDrawable(Drawable drawable) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            checkMainThread();
+            if (drawable != null) {
+                AndroidUtilities.runOnUIThread(() -> postInvalidateDrawable(drawable));
+            }
+            return;
+        }
+        if (drawable == null) {
+            return;
+        }
+        mDrawablesToInvalidate.add(drawable);
+        ensureFrameCallbackPosted();
+    }
+
+    public void postInvalidateDrawable30fps(Drawable drawable) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            checkMainThread();
+            if (drawable != null) {
+                AndroidUtilities.runOnUIThread(() -> postInvalidateDrawable30fps(drawable));
+            }
+            return;
+        }
+        if (drawable == null) {
+            return;
+        }
+        mDrawablesToInvalidate30fps.add(drawable);
+        ensureFrameCallbackPosted();
+    }
+
+    public void postInvalidateView(View view) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            checkMainThread();
+            if (view != null) {
+                AndroidUtilities.runOnUIThread(() -> postInvalidateView(view));
+            }
+            return;
+        }
+        if (view == null) {
+            return;
+        }
+        mViewsToInvalidate.add(view);
+        ensureFrameCallbackPosted();
+    }
+
+    /**
+     * Subscribes a persistent callback at ~60 fps.
+     */
+    public void addFrameCallback(FrameCallback callback) {
+        addFrameCallback(callback, TARGET_FPS);
+    }
+
+    /**
+     * Subscribes a persistent Runnable callback at ~60 fps.
+     */
+    public void addFrameCallback(Runnable callback) {
+        addFrameCallback(callback, TARGET_FPS);
+    }
+
+    public void addFrameCallbackOnce(Runnable callback, int fps) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            checkMainThread();
+            if (callback != null) {
+                AndroidUtilities.runOnUIThread(() -> addFrameCallbackOnce(callback, fps));
+            }
+            return;
+        }
+        if (callback == null) {
+            return;
+        }
+        CallbackGroup group = getOrCreateGroup(fps);
+        removeFrameCallbackOnceFromOtherGroups(callback, group);
+        if (group.runnableCallbacksOnce == null) {
+            group.runnableCallbacksOnce = new ReferenceList<>();
+        }
+        group.runnableCallbacksOnce.add(callback);
+        ensureFrameCallbackPosted();
+    }
+
+
+    /**
+     * Subscribes a persistent Runnable callback at the given fps.
+     *
+     * @param callback the {@link Runnable} to run on each tick
+     * @param fps      desired rate in frames per second; clamped to [1, TARGET_FPS]
+     */
+    public void addFrameCallback(Runnable callback, int fps) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            checkMainThread();
+            if (callback != null) {
+                AndroidUtilities.runOnUIThread(() -> addFrameCallback(callback, fps));
+            }
+            return;
+        }
+        if (callback == null) {
+            return;
+        }
+        CallbackGroup group = getOrCreateGroup(fps);
+        removeFrameCallbackFromOtherGroups(callback, group);
+        group.runnableCallbacks.add(callback);
+        ensureFrameCallbackPosted();
+    }
+
+    /**
+     * Subscribes a persistent callback at the given fps.
+     *
+     * <p>Callbacks sharing the same fps value share a single schedule and
+     * are guaranteed to fire on the same tick — this minimises screen invalidations
+     * when multiple animations run at the same rate.
+     *
+     * @param callback the {@link FrameCallback} to register
+     * @param fps      desired rate in frames per second; clamped to [1, TARGET_FPS]
+     */
+    public void addFrameCallback(FrameCallback callback, int fps) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            checkMainThread();
+            if (callback != null) {
+                AndroidUtilities.runOnUIThread(() -> addFrameCallback(callback, fps));
+            }
+            return;
+        }
+        if (callback == null) {
+            return;
+        }
+        CallbackGroup group = getOrCreateGroup(fps);
+        removeFrameCallbackFromOtherGroups(callback, group);
+        group.callbacks.add(callback);
+        ensureFrameCallbackPosted();
+    }
+
+    /**
+     * Unsubscribes a persistent Runnable callback from whichever group it belongs to.
+     */
+    public void removeFrameCallback(Runnable callback) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            checkMainThread();
+            if (callback != null) {
+                AndroidUtilities.runOnUIThread(() -> removeFrameCallback(callback));
+            }
+            return;
+        }
+        if (callback == null) {
+            return;
+        }
+        for (int i = 0; i < TARGET_FPS; i++) {
+            CallbackGroup group = mGroups[i];
+            if (group != null && group.runnableCallbacks.remove(callback)) {
+                stopIfIdle();
+                return;
+            }
+        }
+    }
+
+    public void removeFrameCallbackOnce(Runnable callback) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            checkMainThread();
+            if (callback != null) {
+                AndroidUtilities.runOnUIThread(() -> removeFrameCallbackOnce(callback));
+            }
+            return;
+        }
+        if (callback == null) {
+            return;
+        }
+        for (int i = 0; i < TARGET_FPS; i++) {
+            CallbackGroup group = mGroups[i];
+            if (group != null && group.runnableCallbacksOnce != null && group.runnableCallbacksOnce.remove(callback)) {
+                stopIfIdle();
+                return;
+            }
+        }
+    }
+
+    /**
+     * Unsubscribes a persistent callback from whichever group it belongs to.
+     */
+    public void removeFrameCallback(FrameCallback callback) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            checkMainThread();
+            if (callback != null) {
+                AndroidUtilities.runOnUIThread(() -> removeFrameCallback(callback));
+            }
+            return;
+        }
+        if (callback == null) {
+            return;
+        }
+        for (int i = 0; i < TARGET_FPS; i++) {
+            CallbackGroup group = mGroups[i];
+            if (group != null && group.callbacks.remove(callback)) {
+                stopIfIdle();
+                return;
+            }
+        }
+    }
+
+    // ── Private implementation ────────────────────────────────────────────────
+
+    private Choreographer60FpsContent() {
+    }
+
+    private Choreographer getChoreographer() {
+        if (mChoreographer == null) {
+            mChoreographer = Choreographer.getInstance();
+        }
+        return mChoreographer;
+    }
+
+    private void removeFrameCallbackFromOtherGroups(Runnable callback, CallbackGroup target) {
+        for (int i = 0; i < TARGET_FPS; i++) {
+            CallbackGroup group = mGroups[i];
+            if (group != null && group != target && group.runnableCallbacks.remove(callback)) {
+                return;
+            }
+        }
+    }
+
+    private void removeFrameCallbackOnceFromOtherGroups(Runnable callback, CallbackGroup target) {
+        for (int i = 0; i < TARGET_FPS; i++) {
+            CallbackGroup group = mGroups[i];
+            if (group != null && group != target && group.runnableCallbacksOnce != null && group.runnableCallbacksOnce.remove(callback)) {
+                return;
+            }
+        }
+    }
+
+    private void removeFrameCallbackFromOtherGroups(FrameCallback callback, CallbackGroup target) {
+        for (int i = 0; i < TARGET_FPS; i++) {
+            CallbackGroup group = mGroups[i];
+            if (group != null && group != target && group.callbacks.remove(callback)) {
+                return;
+            }
+        }
+    }
+
+    private void ensureFrameCallbackPosted() {
+        if (!mDispatching && !mFrameCallbackPosted && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePaused) {
+            mFrameCallbackPosted = true;
+            getChoreographer().postFrameCallback(this);
+        }
+    }
+
+    private boolean hasActiveWork() {
+        if (!mViewsToInvalidate.isEmpty()
+                || !mDrawablesToInvalidate.isEmpty()
+                || !mDrawablesToInvalidate30fps.isEmpty()) {
+            return true;
+        }
+        for (int i = 0; i < TARGET_FPS; i++) {
+            CallbackGroup group = mGroups[i];
+            if (group != null && (!group.callbacks.isEmpty()
+                    || !group.runnableCallbacks.isEmpty()
+                    || (group.runnableCallbacksOnce != null && !group.runnableCallbacksOnce.isEmpty()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void stopIfIdle() {
+        if (!mDispatching && mFrameCallbackPosted && !hasActiveWork()) {
+            if (mChoreographer != null) {
+                mChoreographer.removeFrameCallback(this);
+            }
+            mFrameCallbackPosted = false;
+            mAccumulatedNs = 0;
+            mLastVsyncNs = 0;
+        }
+    }
+
+    @Override
+    public void doFrame(long frameTimeNanos) {
+        mFrameCallbackPosted = false;
+        if (!ApplicationLoader.isScreenOn || ApplicationLoader.mainInterfacePaused) {
+            mAccumulatedNs = 0;
+            mLastVsyncNs = 0;
+            return;
+        }
+        long delta = mLastVsyncNs == 0 ? 0 : frameTimeNanos - mLastVsyncNs;
+        mLastVsyncNs = frameTimeNanos;
+        if (delta <= 0 || delta >= FRAME_INTERVAL_NS * 2) {
+            mAccumulatedNs = 0;
+            dispatchFrame(frameTimeNanos);
+        } else {
+            mAccumulatedNs += delta;
+            if (mAccumulatedNs >= FRAME_INTERVAL_NS) {
+                mAccumulatedNs = Math.min(mAccumulatedNs - FRAME_INTERVAL_NS, FRAME_INTERVAL_NS - 1);
+                dispatchFrame(frameTimeNanos);
+            }
+        }
+
+        if (hasActiveWork()) {
+            ensureFrameCallbackPosted();
+        } else {
+            mAccumulatedNs = 0;
+            mLastVsyncNs = 0;
+        }
+    }
+
+    private void dispatchFrame(long frameTimeNanos) {
+        mDispatching = true;
+        try {
+            // All groups use a fixed schedule on the same repeating 60-tick cycle.
+            final long tickMask = 1L << mCounter;
+            for (int i = 0; i < TARGET_FPS; i++) {
+                CallbackGroup group = mGroups[i];
+                if (group != null && (group.frameMask & tickMask) != 0) {
+                    if (group.runnableCallbacksOnce != null) {
+                        ReferenceList<Runnable> referenceList = group.runnableCallbacksOnce;
+                        group.runnableCallbacksOnce = null;
+                        for (Runnable runnable : referenceList) {
+                            runnable.run();
+                        }
+                    }
+
+                    for (FrameCallback cb : group.callbacks) {
+                        cb.doFrame(frameTimeNanos);
+                    }
+                    for (Runnable runnable : group.runnableCallbacks) {
+                        runnable.run();
+                    }
+                }
+            }
+
+            // View / drawable invalidations.
+            for (View view : mViewsToInvalidate) {
+                view.invalidate();
+            }
+            for (Drawable drawable : mDrawablesToInvalidate) {
+                drawable.invalidateSelf();
+            }
+            mViewsToInvalidate.clear();
+            mDrawablesToInvalidate.clear();
+
+            // Legacy 30fps drawables.
+            if (mCounter % 2 == 0) {
+                for (Drawable drawable : mDrawablesToInvalidate30fps) {
+                    drawable.invalidateSelf();
+                }
+                mDrawablesToInvalidate30fps.clear();
+            }
+
+            mCounter++;
+            if (mCounter == TARGET_FPS) {
+                mCounter = 0;
+            }
+        } finally {
+            mDispatching = false;
+        }
+    }
+
+    private CallbackGroup getOrCreateGroup(int fps) {
+        int index = Math.max(1, Math.min(fps, TARGET_FPS)) - 1;
+        CallbackGroup group = mGroups[index];
+        if (group == null) {
+            group = new CallbackGroup(FRAME_MASKS[index]);
+            mGroups[index] = group;
+        }
+        return group;
+    }
+
+    private static long[] buildFrameMasks() {
+        long[] masks = new long[TARGET_FPS];
+        for (int index = 0; index < masks.length; index++) {
+            masks[index] = buildFrameMask(index + 1);
+        }
+        return masks;
+    }
+
+    /**
+     * Keeps the nearest regular divisor-of-60 schedule and adds/removes leap frames.
+     * Ties select the lower base fps. Schedules depend only on fps, never on subscribers.
+     */
+    private static long buildFrameMask(int fps) {
+        int baseFps = 1;
+        for (int candidate = 2; candidate <= TARGET_FPS; candidate++) {
+            if (TARGET_FPS % candidate == 0
+                    && Math.abs(candidate - fps) < Math.abs(baseFps - fps)) {
+                baseFps = candidate;
+            }
+        }
+
+        int stride = TARGET_FPS / baseFps;
+        long mask = 0;
+        for (int tick = 0; tick < TARGET_FPS; tick += stride) {
+            mask |= 1L << tick;
+        }
+
+        int correction = fps - baseFps;
+        int leapFrames = Math.abs(correction);
+        for (int i = 0; i < leapFrames; i++) {
+            // Centre each correction in its part of the cycle.
+            int targetTick = (2 * i + 1) * TARGET_FPS / (2 * leapFrames);
+            for (int distance = 0; distance < TARGET_FPS; distance++) {
+                boolean selected = false;
+                for (int direction = 0; direction < 2; direction++) {
+                    int tick = (targetTick + (direction == 0 ? distance : -distance)
+                            + TARGET_FPS) % TARGET_FPS;
+                    long bit = 1L << tick;
+                    if (correction > 0) {
+                        // Even-stride grids share odd leap slots, including 30 and 15 fps.
+                        if ((mask & bit) != 0 || (stride % 2 == 0 && tick % 2 == 0)) {
+                            continue;
+                        }
+                        mask |= bit;
+                    } else {
+                        if ((mask & bit) == 0) {
+                            continue;
+                        }
+                        mask &= ~bit;
+                    }
+                    selected = true;
+                    break;
+                }
+                if (selected) {
+                    break;
+                }
+            }
+        }
+        return mask;
+    }
+
+    // ── Inner types ───────────────────────────────────────────────────────────
+
+    /** Fixed frame schedule shared by all callbacks at the same fps. */
+    private static final class CallbackGroup {
+        final long frameMask;
+
+        final ReferenceList<FrameCallback> callbacks = new ReferenceList<>();
+        final ReferenceList<Runnable> runnableCallbacks = new ReferenceList<>();
+        @Nullable
+        ReferenceList<Runnable> runnableCallbacksOnce;
+
+        CallbackGroup(long frameMask) {
+            this.frameMask = frameMask;
+        }
+    }
+
+    private static void checkMainThread() {
+        if (BuildVars.DEBUG_PRIVATE_VERSION || BuildConfig.DEBUG_VERSION) {
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                throw new IllegalStateException("Choreographer60FpsContent must be used on the main thread");
+            }
+        }
+    }
+}

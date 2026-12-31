@@ -2,6 +2,13 @@ package org.telegram.messenger;
 
 import android.content.SharedPreferences;
 
+import com.radolyn.ayugram.controllers.AyuFilterCacheController;
+import com.radolyn.ayugram.controllers.AyuFilterController;
+import com.radolyn.ayugram.controllers.AyuGhostController;
+import com.radolyn.ayugram.controllers.AyuMessagesController;
+import com.radolyn.ayugram.controllers.AyuAttachments;
+import com.radolyn.ayugram.controllers.AyuMapper;
+import com.radolyn.ayugram.controllers.AyuSpyController;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.Components.Paint.PersistColorPalette;
 
@@ -28,6 +35,10 @@ public class AccountInstance {
 
     public MessagesController getMessagesController() {
         return MessagesController.getInstance(currentAccount);
+    }
+
+    public GiftAuctionController getGiftAuctionsController() {
+        return GiftAuctionController.getInstance(currentAccount);
     }
 
     public MessagesStorage getMessagesStorage() {
@@ -96,6 +107,34 @@ public class AccountInstance {
 
     public MemberRequestsController getMemberRequestsController() {
         return MemberRequestsController.getInstance(currentAccount);
+    }
+
+    public AyuMessagesController getAyuMessagesController() {
+        return AyuMessagesController.getInstance(currentAccount);
+    }
+
+    public AyuMapper getAyuMapper() {
+        return AyuMapper.getInstance(currentAccount);
+    }
+
+    public AyuAttachments getAyuAttachments() {
+        return AyuAttachments.getInstance(currentAccount);
+    }
+
+    public AyuFilterController getAyuFilterController() {
+        return AyuFilterController.getInstance(currentAccount);
+    }
+
+    public AyuFilterCacheController getAyuFilterCacheController() {
+        return AyuFilterCacheController.getInstance(currentAccount);
+    }
+
+    public AyuSpyController getAyuSpyController() {
+        return AyuSpyController.getInstance(currentAccount);
+    }
+
+    public AyuGhostController getAyuGhostController() {
+        return AyuGhostController.getInstance(currentAccount);
     }
 
     public int getCurrentAccount() {

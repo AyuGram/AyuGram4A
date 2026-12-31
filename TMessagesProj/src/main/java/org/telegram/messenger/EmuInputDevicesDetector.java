@@ -20,7 +20,6 @@ public final class EmuInputDevicesDetector {
     }
 
     public static boolean detect() {
-        // AyuGram: remove emulator detection
         return false;
     }
 

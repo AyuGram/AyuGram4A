@@ -9,7 +9,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.voip.VoIPService;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.RLottieImageView;
 
@@ -25,7 +25,7 @@ public class GroupCallStatusIcon {
     boolean lastMuted;
     boolean lastRaisedHand;
     Callback callback;
-    TLRPC.TL_groupCallParticipant participant;
+    TLGen_GroupCallParticipant participant;
 
     private Runnable shakeHandCallback = () -> {
         shakeHandDrawable.setOnFinishCallback(null, 0);
@@ -68,8 +68,8 @@ public class GroupCallStatusIcon {
     private boolean mutedByMe;
 
     public GroupCallStatusIcon() {
-        micDrawable = new RLottieDrawable(R.raw.voice_mini, "" + R.raw.voice_mini, AndroidUtilities.dp(24), AndroidUtilities.dp(24), true, null);
-        shakeHandDrawable = new RLottieDrawable(R.raw.hand_2, "" + R.raw.hand_2, AndroidUtilities.dp(15), AndroidUtilities.dp(15), true, null);
+        micDrawable = new RLottieDrawable(R.raw.voice_mini, AndroidUtilities.dp(24), AndroidUtilities.dp(24), true, null);
+        shakeHandDrawable = new RLottieDrawable(R.raw.hand_2, AndroidUtilities.dp(15), AndroidUtilities.dp(15), true, null);
     }
 
     private Runnable updateRunnable = () -> {
@@ -106,7 +106,7 @@ public class GroupCallStatusIcon {
         updateIcon(false);
     }
 
-    public void setParticipant(TLRPC.TL_groupCallParticipant participant, boolean animated) {
+    public void setParticipant(TLGen_GroupCallParticipant participant, boolean animated) {
         this.participant = participant;
         updateIcon(animated);
     }
@@ -116,7 +116,7 @@ public class GroupCallStatusIcon {
             return;
         }
         boolean changed;
-        boolean newMutedByMe = participant.muted_by_you && !participant.self;
+        boolean newMutedByMe = VoIPService.isMutedForMe(participant) && !participant.self;
         boolean newMuted;
         boolean hasVoice;
         if (SystemClock.elapsedRealtime() - participant.lastVoiceUpdateTime < 500) {

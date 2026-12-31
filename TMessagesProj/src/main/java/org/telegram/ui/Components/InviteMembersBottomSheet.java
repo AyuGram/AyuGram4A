@@ -4,28 +4,19 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
-import android.animation.StateListAnimator;
 import android.animation.ValueAnimator;
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Outline;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
-import android.graphics.drawable.Drawable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
-import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
-import android.widget.ImageView;
 import android.widget.ScrollView;
 
 import androidx.annotation.NonNull;
@@ -47,7 +38,7 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -60,9 +51,6 @@ import org.telegram.ui.GroupCreateActivity;
 import org.telegram.ui.LaunchActivity;
 
 import java.util.ArrayList;
-
-import com.exteragram.messenger.ExteraConfig;
-import com.exteragram.messenger.utils.CanvasUtils;
 
 public class InviteMembersBottomSheet extends UsersAlertBase implements NotificationCenter.NotificationCenterDelegate {
 
@@ -92,7 +80,7 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
     private int scrollViewH;
     private GroupCreateActivity.ContactsAddActivityDelegate delegate;
     private InviteMembersBottomSheetDelegate dialogsDelegate;
-    private ArrayList<TLRPC.Dialog> dialogsServerOnly;
+    private ArrayList<TLGen_Dialog> dialogsServerOnly;
 
     private int additionalHeight;
 
@@ -119,8 +107,7 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
         }
     };
     private int maxSize;
-    private final ImageView floatingButton;
-    private AnimatorSet currentDoneButtonAnimation;
+    private final FragmentFloatingButton floatingButton;
     private int searchAdditionalHeight;
     private long chatId;
 
@@ -136,7 +123,7 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
         this.chatId = chatId;
         fixNavigationBar();
 
-        searchView.searchEditText.setHint(LocaleController.getString("SearchForChats", R.string.SearchForChats));
+        searchView.searchEditText.setHint(LocaleController.getString(R.string.SearchForChats));
 
         final ViewConfiguration configuration = ViewConfiguration.get(context);
         touchSlop = configuration.getScaledTouchSlop();
@@ -144,9 +131,12 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
         searchListViewAdapter = searchAdapter = new SearchAdapter();
         listView.setAdapter(listViewAdapter = new ListAdapter());
 
-        ArrayList<TLRPC.TL_contact> arrayList = ContactsController.getInstance(account).contacts;
+        emptyView.showProgress(false, false);
+        emptyView.setVisibility(View.GONE);
+
+        ArrayList<TLGen_Contact> arrayList = ContactsController.getInstance(account).contacts;
         for (int a = 0; a < arrayList.size(); a++) {
-            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(arrayList.get(a).user_id);
+            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(arrayList.get(a).user_id);
             if (user == null || user.self || user.deleted) {
                 continue;
             }
@@ -175,8 +165,8 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
                 }
             } else {
                 if (position == copyLinkRow) {
-                    TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(chatId);
-                    TLRPC.ChatFull chatInfo = MessagesController.getInstance(currentAccount).getChatFull(chatId);
+                    TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(chatId);
+                    TLGen_ChatFull chatInfo = MessagesController.getInstance(currentAccount).getChatFull(chatId);
                     String link = null, username;
                     if (chat != null && !TextUtils.isEmpty(username = ChatObject.getPublicUsername(chat))) {
                         link = "https://" + MessagesController.getInstance(currentAccount).linkPrefix + "/" + username;
@@ -202,10 +192,10 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
 
             if (object != null) {
                 long id;
-                if (object instanceof TLRPC.User) {
-                    id = ((TLRPC.User) object).id;
-                } else if (object instanceof TLRPC.Chat) {
-                    id = -((TLRPC.Chat) object).id;
+                if (object instanceof TLGen_User) {
+                    id = ((TLGen_User) object).id;
+                } else if (object instanceof TLGen_Chat) {
+                    id = -((TLGen_Chat) object).id;
                 } else {
                     id = 0;
                 }
@@ -253,32 +243,10 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
         spansScrollView.addView(spansContainer);
         containerView.addView(spansScrollView);
 
-        floatingButton = new ImageView(context);
-        floatingButton.setScaleType(ImageView.ScaleType.CENTER);
-
-        Drawable drawable = CanvasUtils.createFabBackground();
-        floatingButton.setBackgroundDrawable(drawable);
-        floatingButton.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chats_actionIcon), PorterDuff.Mode.MULTIPLY));
+        floatingButton = new FragmentFloatingButton(context, resourcesProvider);
         floatingButton.setImageResource(R.drawable.floating_check);
-
-        StateListAnimator animator = new StateListAnimator();
-        animator.addState(new int[]{android.R.attr.state_pressed}, ObjectAnimator.ofFloat(floatingButton, "translationZ", AndroidUtilities.dp(2), AndroidUtilities.dp(4)).setDuration(200));
-        animator.addState(new int[]{}, ObjectAnimator.ofFloat(floatingButton, "translationZ", AndroidUtilities.dp(4), AndroidUtilities.dp(2)).setDuration(200));
-        floatingButton.setStateListAnimator(animator);
-        floatingButton.setOutlineProvider(new ViewOutlineProvider() {
-            @SuppressLint("NewApi")
-            @Override
-            public void getOutline(View view, Outline outline) {
-                if (ExteraConfig.squareFab) {
-                    outline.setRoundRect(0, 0, AndroidUtilities.dp(56), AndroidUtilities.dp(56), AndroidUtilities.dp(16));
-                } else {
-                    outline.setOval(0, 0, AndroidUtilities.dp(56), AndroidUtilities.dp(56));
-                }
-            }
-        });
-
         floatingButton.setOnClickListener(v -> {
-            if (dialogsDelegate == null && selectedContacts.size() == 0) {
+            if (dialogsDelegate == null && selectedContacts.isEmpty()) {
                 return;
             }
             Activity activity = AndroidUtilities.findActivity(context);
@@ -299,7 +267,7 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
                 StringBuilder stringBuilder = new StringBuilder();
                 for (int a = 0; a < selectedContacts.size(); a++) {
                     long uid = selectedContacts.keyAt(a);
-                    TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(uid);
+                    TLGen_User user = MessagesController.getInstance(currentAccount).getUser(uid);
                     if (user == null) {
                         continue;
                     }
@@ -308,31 +276,28 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
                     }
                     stringBuilder.append("**").append(ContactsController.formatName(user.first_name, user.last_name)).append("**");
                 }
-                TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(chatId);
+                TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(chatId);
                 if (selectedContacts.size() > 5) {
                     SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder(AndroidUtilities.replaceTags(LocaleController.formatPluralString("AddManyMembersAlertNamesText", selectedContacts.size(), chat.title)));
                     String countString = String.format("%d", selectedContacts.size());
                     int index = TextUtils.indexOf(spannableStringBuilder, countString);
                     if (index >= 0) {
-                        spannableStringBuilder.setSpan(new TypefaceSpan(AndroidUtilities.getTypeface("fonts/rmedium.ttf")), index, index + countString.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        spannableStringBuilder.setSpan(new TypefaceSpan(AndroidUtilities.bold()), index, index + countString.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     }
                     builder.setMessage(spannableStringBuilder);
                 } else {
                     builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString("AddMembersAlertNamesText", R.string.AddMembersAlertNamesText, stringBuilder, chat.title)));
                 }
-                builder.setPositiveButton(LocaleController.getString("Add", R.string.Add), (dialogInterface, i) -> onAddToGroupDone(0));
-                builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+                builder.setPositiveButton(LocaleController.getString(R.string.Add), (dialogInterface, i) -> onAddToGroupDone(0));
+                builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                 builder.create();
                 builder.show();
             }
         });
-        floatingButton.setVisibility(View.INVISIBLE);
-        floatingButton.setScaleX(0.0f);
-        floatingButton.setScaleY(0.0f);
-        floatingButton.setAlpha(0.0f);
-        floatingButton.setContentDescription(LocaleController.getString("Next", R.string.Next));
+        floatingButton.setButtonVisible(false, false);
+        floatingButton.setContentDescription(LocaleController.getString(R.string.Next));
 
-        containerView.addView(floatingButton, LayoutHelper.createFrame(56, 56, Gravity.RIGHT | Gravity.BOTTOM, 14, 14, 14, 14));
+        containerView.addView(floatingButton, FragmentFloatingButton.createDefaultLayoutParams());
 
         ((ViewGroup.MarginLayoutParams) emptyView.getLayoutParams()).topMargin = AndroidUtilities.dp(20);
         ((ViewGroup.MarginLayoutParams) emptyView.getLayoutParams()).leftMargin = AndroidUtilities.dp(4);
@@ -340,9 +305,9 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
     }
 
     private void onAddToGroupDone(int i) {
-        ArrayList<TLRPC.User> result = new ArrayList<>();
+        ArrayList<TLGen_User> result = new ArrayList<>();
         for (int a = 0; a < selectedContacts.size(); a++) {
-            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(selectedContacts.keyAt(a));
+            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(selectedContacts.keyAt(a));
             result.add(user);
         }
         if (delegate != null) {
@@ -448,56 +413,14 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
                 });
                 spansEnterAnimator.setDuration(150);
                 spansEnterAnimator.start();
-
-                if (!spanEnter && dialogsDelegate == null) {
-                    if (currentDoneButtonAnimation != null) {
-                        currentDoneButtonAnimation.cancel();
-                    }
-                    currentDoneButtonAnimation = new AnimatorSet();
-                    currentDoneButtonAnimation.playTogether(ObjectAnimator.ofFloat(floatingButton, View.SCALE_X, 0.0f),
-                            ObjectAnimator.ofFloat(floatingButton, View.SCALE_Y, 0.0f),
-                            ObjectAnimator.ofFloat(floatingButton, View.ALPHA, 0.0f));
-                    currentDoneButtonAnimation.addListener(new AnimatorListenerAdapter() {
-                        @Override
-                        public void onAnimationEnd(Animator animation) {
-                            floatingButton.setVisibility(View.INVISIBLE);
-                        }
-                    });
-                    currentDoneButtonAnimation.setDuration(180);
-                    currentDoneButtonAnimation.start();
-                } else {
-                    if (currentDoneButtonAnimation != null) {
-                        currentDoneButtonAnimation.cancel();
-                    }
-                    currentDoneButtonAnimation = new AnimatorSet();
-                    floatingButton.setVisibility(View.VISIBLE);
-                    currentDoneButtonAnimation.playTogether(ObjectAnimator.ofFloat(floatingButton, View.SCALE_X, 1.0f),
-                            ObjectAnimator.ofFloat(floatingButton, View.SCALE_Y, 1.0f),
-                            ObjectAnimator.ofFloat(floatingButton, View.ALPHA, 1.0f));
-                    currentDoneButtonAnimation.setDuration(180);
-                    currentDoneButtonAnimation.start();
-                }
             } else {
                 spansEnterProgress = enter ? 1.0f : 0.0f;
                 containerView.invalidate();
                 if (!enter) {
                     spansScrollView.setVisibility(View.GONE);
                 }
-                if (currentDoneButtonAnimation != null) {
-                    currentDoneButtonAnimation.cancel();
-                }
-                if (!spanEnter && dialogsDelegate == null) {
-                    floatingButton.setScaleY(0.0f);
-                    floatingButton.setScaleX(0.0f);
-                    floatingButton.setAlpha(0.0f);
-                    floatingButton.setVisibility(View.INVISIBLE);
-                } else {
-                    floatingButton.setScaleY(1.0f);
-                    floatingButton.setScaleX(1.0f);
-                    floatingButton.setAlpha(1.0f);
-                    floatingButton.setVisibility(View.VISIBLE);
-                }
             }
+            floatingButton.setButtonVisible(spanEnter || dialogsDelegate != null, animated);
         }
     }
 
@@ -534,8 +457,8 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
     }
 
     protected boolean hasLink() {
-        TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(chatId);
-        TLRPC.ChatFull chatInfo = MessagesController.getInstance(currentAccount).getChatFull(chatId);
+        TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(chatId);
+        TLGen_ChatFull chatInfo = MessagesController.getInstance(currentAccount).getChatFull(chatId);
         if (chat != null && !TextUtils.isEmpty(ChatObject.getPublicUsername(chat)) ||
             chatInfo != null &&  chatInfo.exported_invite != null) {
             return true;
@@ -569,7 +492,7 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
                 default:
                 case 1:
                     ManageChatTextCell manageChatTextCell = new ManageChatTextCell(context);
-                    manageChatTextCell.setText(LocaleController.getString("VoipGroupCopyInviteLink", R.string.VoipGroupCopyInviteLink), null, R.drawable.msg_link, 7, true);
+                    manageChatTextCell.setText(LocaleController.getString(R.string.VoipGroupCopyInviteLink), null, R.drawable.msg_link, 7, true);
                     manageChatTextCell.setColors(Theme.key_dialogTextBlue2, Theme.key_dialogTextBlue2);
                     view = manageChatTextCell;
                     break;
@@ -598,9 +521,9 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
                     stickerEmptyView.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                     stickerEmptyView.subtitle.setVisibility(View.GONE);
                     if (dialogsDelegate != null) {
-                        stickerEmptyView.title.setText(LocaleController.getString("FilterNoChats", R.string.FilterNoChats));
+                        stickerEmptyView.title.setText(LocaleController.getString(R.string.FilterNoChats));
                     } else {
-                        stickerEmptyView.title.setText(LocaleController.getString("NoContacts", R.string.NoContacts));
+                        stickerEmptyView.title.setText(LocaleController.getString(R.string.NoContacts));
                     }
                     stickerEmptyView.setAnimateLayoutChange(true);
                     view = stickerEmptyView;
@@ -611,7 +534,7 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
 
         public TLObject getObject(int position) {
             if (dialogsDelegate != null) {
-                TLRPC.Dialog dialog = dialogsServerOnly.get(position - contactsStartRow);
+                TLGen_Dialog dialog = dialogsServerOnly.get(position - contactsStartRow);
                 if (DialogObject.isUserDialog(dialog.id)) {
                     return MessagesController.getInstance(currentAccount).getUser(dialog.id);
                 } else {
@@ -634,20 +557,20 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
 
                     Object oldObject = cell.getObject();
                     long oldId;
-                    if (oldObject instanceof TLRPC.User) {
-                        oldId = ((TLRPC.User) oldObject).id;
-                    } else if (oldObject instanceof TLRPC.Chat) {
-                        oldId = -((TLRPC.Chat) oldObject).id;
+                    if (oldObject instanceof TLGen_User) {
+                        oldId = ((TLGen_User) oldObject).id;
+                    } else if (oldObject instanceof TLGen_Chat) {
+                        oldId = -((TLGen_Chat) oldObject).id;
                     } else {
                         oldId = 0;
                     }
 
                     cell.setObject(object, null, null, position != contactsEndRow);
                     long id;
-                    if (object instanceof TLRPC.User) {
-                        id = ((TLRPC.User) object).id;
-                    } else if (object instanceof TLRPC.Chat) {
-                        id = -((TLRPC.Chat) object).id;
+                    if (object instanceof TLGen_User) {
+                        id = ((TLGen_User) object).id;
+                    } else if (object instanceof TLGen_Chat) {
+                        id = -((TLGen_Chat) object).id;
                     } else {
                         id = 0;
                     }
@@ -758,7 +681,7 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
                     break;
                 case 0: {
                     GroupCreateSectionCell cell = (GroupCreateSectionCell) holder.itemView;
-                    cell.setText(LocaleController.getString("GlobalSearch", R.string.GlobalSearch));
+                    cell.setText(LocaleController.getString(R.string.GlobalSearch));
                     break;
                 }
                 case 1: {
@@ -783,10 +706,10 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
                     }
                     if (object != null) {
                         String objectUserName;
-                        if (object instanceof TLRPC.User) {
-                            objectUserName = ((TLRPC.User) object).username;
+                        if (object instanceof TLGen_User) {
+                            objectUserName = ((TLGen_User) object).username;
                         } else {
-                            objectUserName = ChatObject.getPublicUsername((TLRPC.Chat) object);
+                            objectUserName = ChatObject.getPublicUsername((TLGen_Chat) object);
                         }
                         if (position < localCount) {
                             name = searchResultNames.get(position);
@@ -813,7 +736,7 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
                                     } else {
                                         index++;
                                     }
-                                    spannableStringBuilder.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4)), index, index + len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                    spannableStringBuilder.setSpan(new ForegroundColorSpanThemable(Theme.key_windowBackgroundWhiteBlueText4), index, index + len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                                 }
                                 username = spannableStringBuilder;
                             } catch (Exception e) {
@@ -825,20 +748,20 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
 
                     Object oldObject = cell.getObject();
                     long oldId;
-                    if (oldObject instanceof TLRPC.User) {
-                        oldId = ((TLRPC.User) oldObject).id;
-                    } else if (oldObject instanceof TLRPC.Chat) {
-                        oldId = -((TLRPC.Chat) oldObject).id;
+                    if (oldObject instanceof TLGen_User) {
+                        oldId = ((TLGen_User) oldObject).id;
+                    } else if (oldObject instanceof TLGen_Chat) {
+                        oldId = -((TLGen_Chat) oldObject).id;
                     } else {
                         oldId = 0;
                     }
 
                     cell.setObject(object, name, username);
                     long id;
-                    if (object instanceof TLRPC.User) {
-                        id = ((TLRPC.User) object).id;
-                    } else if (object instanceof TLRPC.Chat) {
-                        id = -((TLRPC.Chat) object).id;
+                    if (object instanceof TLGen_User) {
+                        id = ((TLGen_User) object).id;
+                    } else if (object instanceof TLGen_Chat) {
+                        id = -((TLGen_Chat) object).id;
                     } else {
                         id = 0;
                     }
@@ -944,12 +867,12 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
                             String name;
                             String username;
 
-                            if (object instanceof TLRPC.User) {
-                                TLRPC.User user = (TLRPC.User) object;
+                            if (object instanceof TLGen_User) {
+                                TLGen_User user = (TLGen_User) object;
                                 name = ContactsController.formatName(user.first_name, user.last_name).toLowerCase();
                                 username = UserObject.getPublicUsername(user);
                             } else {
-                                TLRPC.Chat chat = (TLRPC.Chat) object;
+                                TLGen_Chat chat = (TLGen_Chat) object;
                                 name = chat.title;
                                 username = ChatObject.getPublicUsername(chat);
                             }
@@ -968,11 +891,11 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
 
                                 if (found != 0) {
                                     if (found == 1) {
-                                        if (object instanceof TLRPC.User) {
-                                            TLRPC.User user = (TLRPC.User) object;
+                                        if (object instanceof TLGen_User) {
+                                            TLGen_User user = (TLGen_User) object;
                                             resultArrayNames.add(AndroidUtilities.generateSearchName(user.first_name, user.last_name, q));
                                         } else {
-                                            TLRPC.Chat chat = (TLRPC.Chat) object;
+                                            TLGen_Chat chat = (TLGen_Chat) object;
                                             resultArrayNames.add(AndroidUtilities.generateSearchName(chat.title, null, q));
                                         }
                                     } else {
@@ -1315,7 +1238,7 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
 
     public void setDelegate(InviteMembersBottomSheetDelegate inviteMembersBottomSheetDelegate, ArrayList<Long> selectedDialogs) {
         dialogsDelegate = inviteMembersBottomSheetDelegate;
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.dialogsNeedReload);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.dialogsNeedReload);
         dialogsServerOnly = new ArrayList<>(MessagesController.getInstance(currentAccount).dialogsServerOnly);
         updateRows();
     }
@@ -1346,21 +1269,21 @@ public class InviteMembersBottomSheet extends UsersAlertBase implements Notifica
     }
 
     boolean linkGenerating;
-    TLRPC.TL_chatInviteExported invite;
+    TLGen_ExportedChatInvite invite;
 
     private void generateLink() {
         if (linkGenerating) {
             return;
         }
         linkGenerating = true;
-        TLRPC.TL_messages_exportChatInvite req = new TLRPC.TL_messages_exportChatInvite();
+        TLMethod_messages_exportChatInvite req = new TLMethod_messages_exportChatInvite();
         req.legacy_revoke_permanent = true;
         req.peer = MessagesController.getInstance(currentAccount).getInputPeer(-chatId);
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (error == null) {
-                invite = (TLRPC.TL_chatInviteExported) response;
+                invite = (TLGen_ExportedChatInvite) response;
 
-                TLRPC.ChatFull chatInfo = MessagesController.getInstance(currentAccount).getChatFull(chatId);
+                TLGen_ChatFull chatInfo = MessagesController.getInstance(currentAccount).getChatFull(chatId);
                 if (chatInfo != null) {
                     chatInfo.exported_invite = invite;
                 }

@@ -8,6 +8,8 @@
 
 package org.telegram.ui;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+
 import android.animation.Animator;
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
@@ -20,8 +22,6 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.Spannable;
 import android.text.SpannableString;
@@ -34,15 +34,18 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import androidx.annotation.Keep;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.telegram.utils.wallpaper.WallpaperFiles;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.DialogObject;
@@ -57,45 +60,48 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.SimpleActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.GraySectionCell;
-import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.WallpaperCell;
 import org.telegram.ui.Components.ColorPicker;
-import org.telegram.ui.Components.CombinedDrawable;
 import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.NumberTextView;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.WallpaperUpdater;
+import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Collections;
 import java.util.HashMap;
 
 public class WallpapersListActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 
     private int rowCount;
+    @Keep
     private int uploadImageRow;
     private int setColorRow;
-    private int sectionRow;
     private int wallPaperStartRow;
     private int totalWallpaperRows;
-    private int resetSectionRow;
     private int resetRow;
     private int resetInfoRow;
+    private int galleryRow;
+    private int galleryHintRow;
 
     private int currentType;
     private final long dialogId;
@@ -113,9 +119,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     private SearchAdapter searchAdapter;
     private LinearLayoutManager layoutManager;
     private ActionBarMenuItem searchItem;
-    private NumberTextView selectedMessagesCountTextView;
     private EmptyTextProgressView searchEmptyView;
-    private ArrayList<View> actionModeViews = new ArrayList<>();
     private AlertDialog progressDialog;
 
     private WallpaperUpdater updater;
@@ -141,7 +145,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     private HashMap<Long, Object> patternsDict = new HashMap<>();
     private boolean loadingWallpapers;
 
-    private LongSparseArray<Object> selectedWallPapers = new LongSparseArray<>();
+    private final LongSparseArray<Object> selectedWallPapers = new LongSparseArray<>();
     private boolean scrolling;
 
     private final static int forward = 3;
@@ -272,6 +276,15 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
     public final static int TYPE_ALL = 0;
     public final static int TYPE_COLOR = 1;
+    public final static int TYPE_CHANNEL_PATTERNS = 2;
+    public final static int TYPE_CHANNEL_CUSTOM = 3;
+
+    public static class EmojiWallpaper {
+        public final String emoticon;
+        public EmojiWallpaper(String emoticon) {
+            this.emoticon = emoticon;
+        }
+    }
 
     public static class ColorWallpaper {
 
@@ -282,12 +295,12 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         public int gradientColor3;
         public int gradientRotation;
         public long patternId;
-        public TLRPC.TL_wallPaper pattern;
+        public TLGen_WallPaper_wallPaper pattern;
         public float intensity;
         public File path;
         public boolean motion;
         public boolean isGradient;
-        public TLRPC.WallPaper parentWallpaper;
+        public TLGen_WallPaper parentWallpaper;
         public Bitmap defaultCache;
 
         public String getHash() {
@@ -409,24 +422,22 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     public WallpapersListActivity(int type) {
         this(type, 0);
     }
-
     public WallpapersListActivity(int type, long dialogId) {
         super();
         currentType = type;
         this.dialogId = dialogId;
     }
-
     @Override
     public boolean onFragmentCreate() {
-        if (currentType == TYPE_ALL) {
-            NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.wallpapersDidLoad);
-            NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didSetNewWallpapper);
-            NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.wallpapersNeedReload);
+        if (currentType == TYPE_ALL || currentType == TYPE_CHANNEL_PATTERNS) {
+            NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.wallpapersDidLoad);
+            NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.didSetNewWallpapper);
+            NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.wallpapersNeedReload);
             getMessagesStorage().getWallpapers();
         } else {
             fillDefaultColors(wallPapers, Theme.isCurrentThemeDark());
             if (currentType == TYPE_COLOR && patterns.isEmpty()) {
-                NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.wallpapersDidLoad);
+                NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.wallpapersDidLoad);
                 getMessagesStorage().getWallpapers();
             }
         }
@@ -447,7 +458,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
     @Override
     public void onFragmentDestroy() {
-        if (currentType == TYPE_ALL) {
+        if (currentType == TYPE_ALL || currentType == TYPE_CHANNEL_PATTERNS) {
             searchAdapter.onDestroy();
             NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.wallpapersDidLoad);
             NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewWallpapper);
@@ -460,10 +471,15 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
         colorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         colorFramePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        colorFramePaint.setStrokeWidth(AndroidUtilities.dp(1));
+        colorFramePaint.setStrokeWidth(dp(1));
         colorFramePaint.setStyle(Paint.Style.STROKE);
         colorFramePaint.setColor(0x33000000);
 
@@ -473,7 +489,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 ThemePreviewActivity themePreviewActivity = new ThemePreviewActivity(new FileWallpaper("", file, file), bitmap);
                 themePreviewActivity.setDialogId(dialogId);
                 if (dialogId != 0) {
-                    themePreviewActivity.setDelegate(WallpapersListActivity.this::removeSelfFromStack);
+                    themePreviewActivity.setDelegate(wallPaper -> WallpapersListActivity.this.removeSelfFromStack());
                 }
                 presentFragment(themePreviewActivity, gallery);
             }
@@ -485,20 +501,21 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         });
 
         hasOwnBackground = true;
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         if (currentType == TYPE_ALL) {
-            actionBar.setTitle(LocaleController.getString("ChatBackground", R.string.ChatBackground));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.ChatBackground));
+        } else if (currentType == TYPE_CHANNEL_PATTERNS) {
+            simpleActionBar.setTitle("Channel Wallpaper");
         } else if (currentType == TYPE_COLOR) {
-            actionBar.setTitle(LocaleController.getString("SelectColorTitle", R.string.SelectColorTitle));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.SelectColorTitle));
         }
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
-                    if (actionBar.isActionModeShowed()) {
+                    if (simpleActionBar.isActionModeShowed()) {
                         selectedWallPapers.clear();
-                        actionBar.hideActionMode();
+                        simpleActionBar.hideActionMode();
                         updateRowsSelection();
                     } else {
                         finishFragment();
@@ -510,7 +527,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                     AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                     builder.setTitle(LocaleController.formatPluralString("DeleteBackground", selectedWallPapers.size()));
                     builder.setMessage(LocaleController.formatString("DeleteChatBackgroundsAlert", R.string.DeleteChatBackgroundsAlert));
-                    builder.setPositiveButton(LocaleController.getString("Delete", R.string.Delete), (dialogInterface, i) -> {
+                    builder.setPositiveButton(LocaleController.getString(R.string.Delete), (dialogInterface, i) -> {
                         progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
                         progressDialog.setCanCancel(false);
                         progressDialog.show();
@@ -529,21 +546,21 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                                     object = colorWallpaper.parentWallpaper;
                                 }
                             }
-                            if (!(object instanceof TLRPC.WallPaper)) {
+                            if (!(object instanceof TLGen_WallPaper)) {
                                 continue;
                             }
                             deleteCount[0]++;
-                            TLRPC.WallPaper wallPaper = (TLRPC.WallPaper) object;
-                            TLRPC.TL_account_saveWallPaper req = new TLRPC.TL_account_saveWallPaper();
-                            req.settings = new TLRPC.TL_wallPaperSettings();
+                            TLGen_WallPaper wallPaper = (TLGen_WallPaper) object;
+                            TLMethod_account_saveWallPaper req = new TLMethod_account_saveWallPaper();
+                            req.settings = new TLGen_WallPaperSettings_wallPaperSettings();
                             req.unsave = true;
 
-                            if (object instanceof TLRPC.TL_wallPaperNoFile) {
-                                TLRPC.TL_inputWallPaperNoFile inputWallPaper = new TLRPC.TL_inputWallPaperNoFile();
+                            if (object instanceof TLGen_WallPaper_wallPaperNoFile) {
+                                TLGen_InputWallPaper_inputWallPaperNoFile inputWallPaper = new TLGen_InputWallPaper_inputWallPaperNoFile();
                                 inputWallPaper.id = wallPaper.id;
                                 req.wallpaper = inputWallPaper;
                             } else {
-                                TLRPC.TL_inputWallPaper inputWallPaper = new TLRPC.TL_inputWallPaper();
+                                TLGen_InputWallPaper_inputWallPaper inputWallPaper = new TLGen_InputWallPaper_inputWallPaper();
                                 inputWallPaper.id = wallPaper.id;
                                 inputWallPaper.access_hash = wallPaper.access_hash;
                                 req.wallpaper = inputWallPaper;
@@ -566,27 +583,27 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                             loadWallpapers(true);
                         }
                         selectedWallPapers.clear();
-                        actionBar.hideActionMode();
-                        actionBar.closeSearchField();
+                        simpleActionBar.hideActionMode();
+                        simpleActionBar.closeSearchField();
                     });
-                    builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+                    builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                     AlertDialog alertDialog = builder.create();
                     showDialog(alertDialog);
                     TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                     if (button != null) {
-                        button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                        ThemeBind.textColor(button, Theme.key_text_RedBold);
                     }
                 } else if (id == forward) {
                     Bundle args = new Bundle();
                     args.putBoolean("onlySelect", true);
                     args.putInt("dialogsType", DialogsActivity.DIALOGS_TYPE_FORWARD);
                     DialogsActivity fragment = new DialogsActivity(args);
-                    fragment.setDelegate((fragment1, dids, message, param, topicsFragment) -> {
+                    fragment.setDelegate((fragment1, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
                         StringBuilder fmessage = new StringBuilder();
                         for (int b = 0; b < selectedWallPapers.size(); b++) {
                             Object object = selectedWallPapers.valueAt(b);
                             String link;
-                            if (object instanceof TLRPC.TL_wallPaper) {
+                            if (object instanceof TLGen_WallPaper_wallPaper) {
                                 link = AndroidUtilities.getWallPaperUrl(object);
                             } else if (object instanceof ColorWallpaper) {
                                 link = ((ColorWallpaper) object).getUrl();
@@ -601,18 +618,18 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                             }
                         }
                         selectedWallPapers.clear();
-                        actionBar.hideActionMode();
-                        actionBar.closeSearchField();
+                        simpleActionBar.hideActionMode();
+                        simpleActionBar.closeSearchField();
 
                         if (dids.size() > 1 || dids.get(0).dialogId == UserConfig.getInstance(currentAccount).getClientUserId() || message != null) {
                             updateRowsSelection();
                             for (int a = 0; a < dids.size(); a++) {
                                 long did = dids.get(a).dialogId;
                                 if (message != null) {
-                                    SendMessagesHelper.getInstance(currentAccount).sendMessage(message.toString(), did, null, null, null, true, null, null, null, true, 0, null, false);
+                                    SendMessagesHelper.getInstance(currentAccount).sendMessage(SendMessagesHelper.SendMessageParams.of(message.toString(), did, null, null, null, true, null, null, null, true, 0, 0, null, false));
                                 }
                                 if (!TextUtils.isEmpty(fmessage)) {
-                                    SendMessagesHelper.getInstance(currentAccount).sendMessage(fmessage.toString(), did, null, null, null, true, null, null, null, true, 0, null, false);
+                                    SendMessagesHelper.getInstance(currentAccount).sendMessage(SendMessagesHelper.SendMessageParams.of(fmessage.toString(), did, null, null, null, true, null, null, null, true, 0, 0, null, false));
                                 }
                             }
                             fragment1.finishFragment();
@@ -636,7 +653,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
                             ChatActivity chatActivity = new ChatActivity(args1);
                             presentFragment(chatActivity, true);
-                            SendMessagesHelper.getInstance(currentAccount).sendMessage(fmessage.toString(), did, null, null, null, true, null, null, null, true, 0, null, false);
+                            SendMessagesHelper.getInstance(currentAccount).sendMessage(SendMessagesHelper.SendMessageParams.of(fmessage.toString(), did, null, null, null, true, null, null, null, true, 0, 0, null, false));
                         }
                         return true;
                     });
@@ -646,8 +663,8 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         });
 
         if (currentType == TYPE_ALL) {
-            ActionBarMenu menu = actionBar.createMenu();
-            searchItem = menu.addItem(0, R.drawable.ic_ab_search).setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+            SimpleActionBarMenu menu = simpleActionBar.createMenu();
+            searchItem = menu.addItem(0, R.drawable.outline_header_search).setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
                 @Override
                 public void onSearchExpand() {
                     listView.setAdapter(searchAdapter);
@@ -671,25 +688,16 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 @Override
                 public void onCaptionCleared() {
                     searchAdapter.clearColor();
-                    searchItem.setSearchFieldHint(LocaleController.getString("SearchBackgrounds", R.string.SearchBackgrounds));
+                    searchItem.setSearchFieldHint(LocaleController.getString(R.string.SearchBackgrounds));
                 }
             });
-            searchItem.setSearchFieldHint(LocaleController.getString("SearchBackgrounds", R.string.SearchBackgrounds));
+            searchItem.setSearchFieldHint(LocaleController.getString(R.string.SearchBackgrounds));
 
-            final ActionBarMenu actionMode = actionBar.createActionMode(false, null);
-            actionMode.setBackgroundColor(Theme.getColor(Theme.key_actionBarDefault));
-            actionBar.setItemsColor(Theme.getColor(Theme.key_actionBarDefaultIcon), true);
-            actionBar.setItemsBackgroundColor(Theme.getColor(Theme.key_actionBarDefaultSelector), true);
+            final SimpleActionBarMenu actionMode = simpleActionBar.createActionMode();
 
-            selectedMessagesCountTextView = new NumberTextView(actionMode.getContext());
-            selectedMessagesCountTextView.setTextSize(18);
-            selectedMessagesCountTextView.setTypeface(AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_MEDIUM));
-            selectedMessagesCountTextView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultIcon));
-            selectedMessagesCountTextView.setOnTouchListener((v, event) -> true);
-            actionMode.addView(selectedMessagesCountTextView, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1.0f, 65, 0, 0, 0));
 
-            actionModeViews.add(actionMode.addItemWithWidth(forward, R.drawable.msg_forward, AndroidUtilities.dp(54), LocaleController.getString("Forward", R.string.Forward)));
-            actionModeViews.add(actionMode.addItemWithWidth(delete, R.drawable.msg_delete, AndroidUtilities.dp(54), LocaleController.getString("Delete", R.string.Delete)));
+            actionMode.addItemWithWidth(forward, R.drawable.msg_forward, dp(54), LocaleController.getString(R.string.Forward));
+            actionMode.addItemWithWidth(delete, R.drawable.msg_delete, dp(54), LocaleController.getString(R.string.Delete));
 
             selectedWallPapers.clear();
         }
@@ -698,43 +706,9 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
         FrameLayout frameLayout = (FrameLayout) fragmentView;
 
-        listView = new RecyclerListView(context) {
-
-            private Paint paint = new Paint();
-
-            @Override
-            public boolean hasOverlappingRendering() {
-                return false;
-            }
-
-            @Override
-            public void onDraw(Canvas c) {
-                ViewHolder holder;
-                if (getAdapter() == listAdapter && resetInfoRow != -1) {
-                    holder = findViewHolderForAdapterPosition(resetInfoRow);
-                } else {
-                    holder = null;
-                }
-                int bottom;
-                int height = getMeasuredHeight();
-                if (holder != null) {
-                    bottom = holder.itemView.getBottom();
-                    if (holder.itemView.getBottom() >= height) {
-                        bottom = height;
-                    }
-                } else {
-                    bottom = height;
-                }
-
-                paint.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-                c.drawRect(0, 0, getMeasuredWidth(), bottom, paint);
-                if (bottom != height) {
-                    paint.setColor(Theme.getColor(Theme.key_windowBackgroundGray));
-                    c.drawRect(0, bottom, getMeasuredWidth(), height, paint);
-                }
-            }
-        };
-        listView.setClipToPadding(false);
+        listView = new RecyclerListView(context);
+        listView.setSections();
+        ThemeBind.backgroundColor(listView, Theme.key_windowBackgroundGray, getResourceProvider());
         listView.setHorizontalScrollBarEnabled(false);
         listView.setVerticalScrollBarEnabled(false);
         listView.setItemAnimator(null);
@@ -748,7 +722,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.LEFT | Gravity.TOP));
         listView.setAdapter(listAdapter = new ListAdapter(context));
         searchAdapter = new SearchAdapter(context);
-        listView.setGlowColor(Theme.getColor(Theme.key_avatar_backgroundActionBarBlue));
+        ThemeBind.listGlowColor(listView, Theme.key_avatar_backgroundActionBarBlue);
         listView.setOnItemClickListener((view, position) -> {
             if (getParentActivity() == null || listView.getAdapter() == searchAdapter) {
                 return;
@@ -761,26 +735,26 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 presentFragment(activity);
             } else if (position == resetRow) {
                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                builder.setTitle(LocaleController.getString("ResetChatBackgroundsAlertTitle", R.string.ResetChatBackgroundsAlertTitle));
-                builder.setMessage(LocaleController.getString("ResetChatBackgroundsAlert", R.string.ResetChatBackgroundsAlert));
-                builder.setPositiveButton(LocaleController.getString("Reset", R.string.Reset), (dialogInterface, i) -> {
-                    if (actionBar.isActionModeShowed()) {
+                builder.setTitle(LocaleController.getString(R.string.ResetChatBackgroundsAlertTitle));
+                builder.setMessage(LocaleController.getString(R.string.ResetChatBackgroundsAlert));
+                builder.setPositiveButton(LocaleController.getString(R.string.Reset), (dialogInterface, i) -> {
+                    if (simpleActionBar.isActionModeShowed()) {
                         selectedWallPapers.clear();
-                        actionBar.hideActionMode();
+                        simpleActionBar.hideActionMode();
                         updateRowsSelection();
                     }
                     progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
                     progressDialog.setCanCancel(false);
                     progressDialog.show();
-                    TLRPC.TL_account_resetWallPapers req = new TLRPC.TL_account_resetWallPapers();
+                    TLMethod_account_resetWallPapers req = new TLMethod_account_resetWallPapers();
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> loadWallpapers(false)));
                 });
-                builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+                builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                 AlertDialog dialog = builder.create();
                 showDialog(dialog);
                 TextView button = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
                 if (button != null) {
-                    button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                    ThemeBind.textColor(button, Theme.key_text_RedBold);
                 }
             }
         });
@@ -812,8 +786,8 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         searchEmptyView = new EmptyTextProgressView(context);
         searchEmptyView.setVisibility(View.GONE);
         searchEmptyView.setShowAtCenter(true);
-        searchEmptyView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        searchEmptyView.setText(LocaleController.getString("NoResult", R.string.NoResult));
+        ThemeBind.backgroundColor(searchEmptyView, Theme.key_windowBackgroundGray);
+        searchEmptyView.setText(LocaleController.getString(R.string.NoResult));
         listView.setEmptyView(searchEmptyView);
         frameLayout.addView(searchEmptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
@@ -823,12 +797,17 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     }
 
     @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
         Theme.ThemeInfo themeInfo = Theme.getActiveTheme();
         if (dialogId != 0) {
-            TLRPC.UserFull userFull = getMessagesController().getUserFull(dialogId);
+            TLGen_UserFull userFull = getMessagesController().getUserFull(dialogId);
             if (userFull != null && userFull.wallpaper != null) {
                 selectedBackgroundSlug = userFull.wallpaper.slug;
                 if (selectedBackgroundSlug == null) {
@@ -901,61 +880,54 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     }
 
     private boolean onItemLongClick(WallpaperCell view, Object object, int index) {
+        if (currentType == TYPE_CHANNEL_PATTERNS || currentType == TYPE_CHANNEL_CUSTOM) {
+            return false;
+        }
         Object originalObject = object;
         if (object instanceof ColorWallpaper) {
             ColorWallpaper colorWallpaper = (ColorWallpaper) object;
             object = colorWallpaper.parentWallpaper;
         }
-        if (actionBar.isActionModeShowed() || getParentActivity() == null || !(object instanceof TLRPC.WallPaper)) {
+        if (simpleActionBar.isActionModeShowed() || getParentActivity() == null || !(object instanceof TLGen_WallPaper)) {
             return false;
         }
-        TLRPC.WallPaper wallPaper = (TLRPC.WallPaper) object;
+        TLGen_WallPaper wallPaper = (TLGen_WallPaper) object;
         AndroidUtilities.hideKeyboard(getParentActivity().getCurrentFocus());
         selectedWallPapers.put(wallPaper.id, originalObject);
-        selectedMessagesCountTextView.setNumber(1, false);
-        AnimatorSet animatorSet = new AnimatorSet();
-        ArrayList<Animator> animators = new ArrayList<>();
-        for (int i = 0; i < actionModeViews.size(); i++) {
-            View view2 = actionModeViews.get(i);
-            AndroidUtilities.clearDrawableAnimation(view2);
-            animators.add(ObjectAnimator.ofFloat(view2, View.SCALE_Y, 0.1f, 1.0f));
-        }
-        animatorSet.playTogether(animators);
-        animatorSet.setDuration(250);
-        animatorSet.start();
+        simpleActionBar.setActionModeCount(1, false);
         scrolling = false;
-        actionBar.showActionMode();
+        simpleActionBar.showActionMode();
         view.setChecked(index, true, true);
         return true;
     }
 
     private void onItemClick(WallpaperCell view, Object object, int index) {
-        if (actionBar.isActionModeShowed()) {
+        if (simpleActionBar.isActionModeShowed()) {
             Object originalObject = object;
             if (object instanceof ColorWallpaper) {
                 ColorWallpaper colorWallpaper = (ColorWallpaper) object;
                 object = colorWallpaper.parentWallpaper;
             }
-            if (!(object instanceof TLRPC.WallPaper)) {
+            if (!(object instanceof TLGen_WallPaper)) {
                 return;
             }
-            TLRPC.WallPaper wallPaper = (TLRPC.WallPaper) object;
+            TLGen_WallPaper wallPaper = (TLGen_WallPaper) object;
             if (selectedWallPapers.indexOfKey(wallPaper.id) >= 0) {
                 selectedWallPapers.remove(wallPaper.id);
             } else {
                 selectedWallPapers.put(wallPaper.id, originalObject);
             }
             if (selectedWallPapers.size() == 0) {
-                actionBar.hideActionMode();
+                simpleActionBar.hideActionMode();
             } else {
-                selectedMessagesCountTextView.setNumber(selectedWallPapers.size(), true);
+                simpleActionBar.setActionModeCount(selectedWallPapers.size(), true);
             }
             scrolling = false;
             view.setChecked(index, selectedWallPapers.indexOfKey(wallPaper.id) >= 0, true);
         } else {
             String slug = getWallPaperSlug(object);
-            if (object instanceof TLRPC.TL_wallPaper) {
-                TLRPC.TL_wallPaper wallPaper = (TLRPC.TL_wallPaper) object;
+            if (object instanceof TLGen_WallPaper_wallPaper) {
+                TLGen_WallPaper_wallPaper wallPaper = (TLGen_WallPaper_wallPaper) object;
                 if (wallPaper.pattern) {
                     ColorWallpaper colorWallpaper = new ColorWallpaper(wallPaper.slug, wallPaper.settings.background_color, wallPaper.settings.second_background_color, wallPaper.settings.third_background_color, wallPaper.settings.fourth_background_color, AndroidUtilities.getWallpaperRotation(wallPaper.settings.rotation, false), wallPaper.settings.intensity / 100.0f, wallPaper.settings.motion, null);
                     colorWallpaper.pattern = wallPaper;
@@ -963,22 +935,39 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                     object = colorWallpaper;
                 }
             }
-            ThemePreviewActivity wallpaperActivity = new ThemePreviewActivity(object, null, true, false);
+            ThemePreviewActivity wallpaperActivity = new ThemePreviewActivity(object, null, true, false) {
+                @Override
+                public boolean insideBottomSheet() {
+                    return true;
+                }
+            };
             if (currentType == TYPE_COLOR || dialogId != 0) {
-                wallpaperActivity.setDelegate(WallpapersListActivity.this::removeSelfFromStack);
+                wallpaperActivity.setDelegate(wallPaper -> WallpapersListActivity.this.removeSelfFromStack());
             }
             if (selectedBackgroundSlug.equals(slug)) {
                 wallpaperActivity.setInitialModes(selectedBackgroundBlurred, selectedBackgroundMotion, selectedIntensity);
             }
             wallpaperActivity.setPatterns(patterns);
             wallpaperActivity.setDialogId(dialogId);
-            presentFragment(wallpaperActivity);
+            showAsSheet(wallpaperActivity);
         }
     }
 
+    private void showAsSheet(ThemePreviewActivity themePreviewActivity) {
+        BaseFragment.BottomSheetParams params = new BaseFragment.BottomSheetParams();
+        params.transitionFromLeft = true;
+        params.allowNestedScroll = false;
+        themePreviewActivity.setResourceProvider(resourceProvider);
+        params.onOpenAnimationFinished = () -> {
+            PhotoViewer.getInstance().closePhoto(false, false);
+        };
+        params.occupyNavigationBar = true;
+        showAsSheet(themePreviewActivity, params);
+    }
+
     private String getWallPaperSlug(Object object) {
-        if (object instanceof TLRPC.TL_wallPaper) {
-            return ((TLRPC.TL_wallPaper) object).slug;
+        if (object instanceof TLGen_WallPaper_wallPaper) {
+            return ((TLGen_WallPaper_wallPaper) object).slug;
         } else if (object instanceof ColorWallpaper) {
             return ((ColorWallpaper) object).slug;
         } else if (object instanceof FileWallpaper) {
@@ -1005,10 +994,10 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.wallpapersDidLoad) {
-            ArrayList<TLRPC.WallPaper> arrayList = (ArrayList<TLRPC.WallPaper>) args[0];
+            ArrayList<TLGen_WallPaper> arrayList = (ArrayList<TLGen_WallPaper>) args[0];
             patterns.clear();
             patternsDict.clear();
-            if (currentType != TYPE_COLOR) {
+            if (currentType != TYPE_COLOR && currentType != TYPE_CHANNEL_PATTERNS) {
                 wallPapers.clear();
                 localWallPapers.clear();
                 localDict.clear();
@@ -1016,19 +1005,19 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 allWallPapersDict.clear();
                 allWallPapers.addAll(arrayList);
             }
-            ArrayList<TLRPC.WallPaper> wallPapersToDelete = null;
+            ArrayList<TLGen_WallPaper> wallPapersToDelete = null;
             for (int a = 0, N = arrayList.size(); a < N; a++) {
-                TLRPC.WallPaper wallPaper = arrayList.get(a);
+                TLGen_WallPaper wallPaper = arrayList.get(a);
                 if ("fqv01SQemVIBAAAApND8LDRUhRU".equals(wallPaper.slug)) {
                     continue;
                 }
-                if (wallPaper instanceof TLRPC.TL_wallPaper && !(wallPaper.document instanceof TLRPC.TL_documentEmpty)) {
+                if (wallPaper instanceof TLGen_WallPaper_wallPaper && !(wallPaper.document instanceof TLRPC.TL_documentEmpty)) {
                     if (wallPaper.pattern && wallPaper.document != null && !patternsDict.containsKey(wallPaper.document.id)) {
                         patterns.add(wallPaper);
                         patternsDict.put(wallPaper.document.id, wallPaper);
                     }
                     allWallPapersDict.put(wallPaper.slug, wallPaper);
-                    if (currentType != TYPE_COLOR && (!wallPaper.pattern || wallPaper.settings != null && wallPaper.settings.background_color != 0)) {
+                    if (currentType != TYPE_COLOR && (!wallPaper.pattern || wallPaper.settings != null && wallPaper.settings.background_color != 0) && (currentType != TYPE_CHANNEL_PATTERNS || wallPaper.pattern)) {
                         if (!Theme.isCurrentThemeDark() && wallPaper.settings != null && wallPaper.settings.intensity < 0) {
                             continue;
                         }
@@ -1077,8 +1066,8 @@ public class WallpapersListActivity extends BaseFragment implements Notification
             if (listView != null) {
                 listView.invalidateViews();
             }
-            if (actionBar != null) {
-                actionBar.closeSearchField();
+            if (simpleActionBar != null) {
+                simpleActionBar.closeSearchField();
             }
         } else if (id == NotificationCenter.wallpapersNeedReload) {
             getMessagesStorage().getWallpapers();
@@ -1090,24 +1079,24 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         if (!force) {
             for (int a = 0, N = allWallPapers.size(); a < N; a++) {
                 Object object = allWallPapers.get(a);
-                if (!(object instanceof TLRPC.WallPaper)) {
+                if (!(object instanceof TLGen_WallPaper)) {
                     continue;
                 }
-                TLRPC.WallPaper wallPaper = (TLRPC.WallPaper) object;
+                TLGen_WallPaper wallPaper = (TLGen_WallPaper) object;
                 if (wallPaper.id < 0) {
                     continue;
                 }
                 acc = MediaDataController.calcHash(acc, wallPaper.id);
             }
         }
-        TLRPC.TL_account_getWallPapers req = new TLRPC.TL_account_getWallPapers();
+        TLMethod_account_getWallPapers req = new TLMethod_account_getWallPapers();
         req.hash = acc;
         int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (response instanceof TLRPC.TL_account_wallPapers) {
-                TLRPC.TL_account_wallPapers res = (TLRPC.TL_account_wallPapers) response;
+            if (response instanceof TLGen_account_WallPapers_wallPapers) {
+                TLGen_account_WallPapers_wallPapers res = (TLGen_account_WallPapers_wallPapers) response;
                 patterns.clear();
                 patternsDict.clear();
-                if (currentType != TYPE_COLOR) {
+                if (currentType != TYPE_COLOR && currentType != TYPE_CHANNEL_PATTERNS) {
                     wallPapers.clear();
                     allWallPapersDict.clear();
                     allWallPapers.clear();
@@ -1115,17 +1104,17 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                     wallPapers.addAll(localWallPapers);
                 }
                 for (int a = 0, N = res.wallpapers.size(); a < N; a++) {
-                    TLRPC.WallPaper wallPaper = res.wallpapers.get(a);
+                    TLGen_WallPaper wallPaper = res.wallpapers.get(a);
                     if ("fqv01SQemVIBAAAApND8LDRUhRU".equals(wallPaper.slug)) {
                         continue;
                     }
-                    if (wallPaper instanceof TLRPC.TL_wallPaper && !(wallPaper.document instanceof TLRPC.TL_documentEmpty)) {
+                    if (wallPaper instanceof TLGen_WallPaper_wallPaper && !(wallPaper.document instanceof TLRPC.TL_documentEmpty)) {
                         allWallPapersDict.put(wallPaper.slug, wallPaper);
                         if (wallPaper.pattern && wallPaper.document != null && !patternsDict.containsKey(wallPaper.document.id)) {
                             patterns.add(wallPaper);
                             patternsDict.put(wallPaper.document.id, wallPaper);
                         }
-                        if (currentType != TYPE_COLOR && (!wallPaper.pattern || wallPaper.settings != null && wallPaper.settings.background_color != 0)) {
+                        if (currentType != TYPE_COLOR && (!wallPaper.pattern || wallPaper.settings != null && wallPaper.settings.background_color != 0) && (currentType != TYPE_CHANNEL_PATTERNS || wallPaper.pattern)) {
                             if (!Theme.isCurrentThemeDark() && wallPaper.settings != null && wallPaper.settings.intensity < 0) {
                                 continue;
                             }
@@ -1162,7 +1151,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     }
 
     private void fillWallpapersWithCustom() {
-        if (currentType != TYPE_ALL) {
+        if (currentType != TYPE_ALL && currentType != TYPE_CHANNEL_PATTERNS) {
             return;
         }
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
@@ -1190,7 +1179,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
             if (obj instanceof ColorWallpaper) {
                 ColorWallpaper colorWallpaper = (ColorWallpaper) obj;
                 if (colorWallpaper.slug != null) {
-                    colorWallpaper.pattern = (TLRPC.TL_wallPaper) allWallPapersDict.get(colorWallpaper.slug);
+                    colorWallpaper.pattern = (TLGen_WallPaper_wallPaper) allWallPapersDict.get(colorWallpaper.slug);
                 }
                 if ((Theme.COLOR_BACKGROUND_SLUG.equals(colorWallpaper.slug) || colorWallpaper.slug == null || TextUtils.equals(selectedBackgroundSlug, colorWallpaper.slug)) &&
                         selectedColor == colorWallpaper.color &&
@@ -1201,8 +1190,8 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                     object = colorWallpaper;
                     break;
                 }
-            } else if (obj instanceof TLRPC.TL_wallPaper) {
-                TLRPC.TL_wallPaper wallPaper = (TLRPC.TL_wallPaper) obj;
+            } else if (obj instanceof TLGen_WallPaper_wallPaper) {
+                TLGen_WallPaper_wallPaper wallPaper = (TLGen_WallPaper_wallPaper) obj;
                 if (wallPaper.settings != null && (TextUtils.equals(selectedBackgroundSlug, wallPaper.slug)) &&
                         selectedColor == Theme.getWallpaperColor(wallPaper.settings.background_color) &&
                         selectedGradientColor1 == Theme.getWallpaperColor(wallPaper.settings.second_background_color) &&
@@ -1215,11 +1204,11 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 }
             }
         }
-        TLRPC.TL_wallPaper pattern = null;
+        TLGen_WallPaper_wallPaper pattern = null;
         String slugFinal;
         long idFinal;
-        if (object instanceof TLRPC.WallPaper) {
-            TLRPC.TL_wallPaper wallPaper = (TLRPC.TL_wallPaper) object;
+        if (object instanceof TLGen_WallPaper) {
+            TLGen_WallPaper_wallPaper wallPaper = (TLGen_WallPaper_wallPaper) object;
             Theme.OverrideWallpaperInfo info = Theme.getActiveTheme().overrideWallpaper;
             if (wallPaper.settings == null || wallPaper.settings != null &&
                     (selectedColor != Theme.getWallpaperColor(wallPaper.settings.background_color) ||
@@ -1252,9 +1241,9 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 if (o2 instanceof ColorWallpaper) {
                     o2 = ((ColorWallpaper) o2).parentWallpaper;
                 }
-                if (o1 instanceof TLRPC.WallPaper && o2 instanceof TLRPC.WallPaper) {
-                    TLRPC.WallPaper wallPaper1 = (TLRPC.WallPaper) o1;
-                    TLRPC.WallPaper wallPaper2 = (TLRPC.WallPaper) o2;
+                if (o1 instanceof TLGen_WallPaper && o2 instanceof TLGen_WallPaper) {
+                    TLGen_WallPaper wallPaper1 = (TLGen_WallPaper) o1;
+                    TLGen_WallPaper wallPaper2 = (TLGen_WallPaper) o2;
                     if (idFinal != 0) {
                         if (wallPaper1.id == idFinal) {
                             return -1;
@@ -1316,7 +1305,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         if (TextUtils.isEmpty(selectedBackgroundSlug) || !Theme.DEFAULT_BACKGROUND_SLUG.equals(selectedBackgroundSlug) && object == null) {
             if (!Theme.COLOR_BACKGROUND_SLUG.equals(selectedBackgroundSlug) && selectedColor != 0) {
                 if (themeInfo.overrideWallpaper != null) {
-                    addedColorWallpaper = new ColorWallpaper(selectedBackgroundSlug, selectedColor, selectedGradientColor1, selectedGradientColor2, selectedGradientColor3, selectedGradientRotation, selectedIntensity, selectedBackgroundMotion, new File(ApplicationLoader.getFilesDirFixed(), themeInfo.overrideWallpaper.fileName));
+                    addedColorWallpaper = new ColorWallpaper(selectedBackgroundSlug, selectedColor, selectedGradientColor1, selectedGradientColor2, selectedGradientColor3, selectedGradientRotation, selectedIntensity, selectedBackgroundMotion, null);
                     addedColorWallpaper.pattern = pattern;
                     wallPapers.add(0, addedColorWallpaper);
                 }
@@ -1330,7 +1319,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 wallPapers.add(0, addedColorWallpaper);
             } else {
                 if (themeInfo.overrideWallpaper != null && !allWallPapersDict.containsKey(selectedBackgroundSlug)) {
-                    addedFileWallpaper = new FileWallpaper(selectedBackgroundSlug, new File(ApplicationLoader.getFilesDirFixed(), themeInfo.overrideWallpaper.fileName), new File(ApplicationLoader.getFilesDirFixed(), themeInfo.overrideWallpaper.originalFileName));
+                    addedFileWallpaper = new FileWallpaper(selectedBackgroundSlug, WallpaperFiles.userPicture(themeInfo.overrideWallpaper.fileName), WallpaperFiles.userPicture(themeInfo.overrideWallpaper.originalFileName));
                     wallPapers.add(themeWallpaper != null ? 1 : 0, addedFileWallpaper);
                 }
             }
@@ -1356,11 +1345,18 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         if (currentType == TYPE_ALL) {
             uploadImageRow = rowCount++;
             setColorRow = rowCount++;
-            sectionRow = rowCount++;
+            galleryRow = -1;
+            galleryHintRow = -1;
+        } else if (currentType == TYPE_CHANNEL_PATTERNS) {
+            uploadImageRow = -1;
+            setColorRow = -1;
+            galleryRow = rowCount++;
+            galleryHintRow = rowCount++;
         } else {
             uploadImageRow = -1;
             setColorRow = -1;
-            sectionRow = -1;
+            galleryRow = -1;
+            galleryHintRow = -1;
         }
         if (!wallPapers.isEmpty()) {
             totalWallpaperRows = (int) Math.ceil(wallPapers.size() / (float) columnsCount);
@@ -1370,11 +1366,9 @@ public class WallpapersListActivity extends BaseFragment implements Notification
             wallPaperStartRow = -1;
         }
         if (currentType == TYPE_ALL) {
-            resetSectionRow = rowCount++;
             resetRow = rowCount++;
             resetInfoRow = rowCount++;
         } else {
-            resetSectionRow = -1;
             resetRow = -1;
             resetInfoRow = -1;
         }
@@ -1429,7 +1423,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            setMeasuredDimension(AndroidUtilities.dp(50), AndroidUtilities.dp(62));
+            setMeasuredDimension(dp(50), dp(62));
         }
 
         public void setColor(int value) {
@@ -1439,9 +1433,9 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         @Override
         protected void onDraw(Canvas canvas) {
             colorPaint.setColor(color);
-            canvas.drawCircle(AndroidUtilities.dp(25), AndroidUtilities.dp(31), AndroidUtilities.dp(18), colorPaint);
+            canvas.drawCircle(dp(25), dp(31), dp(18), colorPaint);
             if (color == Theme.getColor(Theme.key_windowBackgroundWhite)) {
-                canvas.drawCircle(AndroidUtilities.dp(25), AndroidUtilities.dp(31), AndroidUtilities.dp(18), colorFramePaint);
+                canvas.drawCircle(dp(25), dp(31), dp(18), colorFramePaint);
             }
         }
     }
@@ -1555,12 +1549,12 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 return;
             }
             searchingUser = true;
-            TLRPC.TL_contacts_resolveUsername req = new TLRPC.TL_contacts_resolveUsername();
+            TLMethod_contacts_resolveUsername req = new TLMethod_contacts_resolveUsername();
             req.username = MessagesController.getInstance(currentAccount).imageSearchBot;
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
                 if (response != null) {
                     AndroidUtilities.runOnUIThread(() -> {
-                        TLRPC.TL_contacts_resolvedPeer res = (TLRPC.TL_contacts_resolvedPeer) response;
+                        TLGen_contacts_ResolvedPeer res = (TLGen_contacts_ResolvedPeer) response;
                         MessagesController.getInstance(currentAccount).putUsers(res.users, false);
                         MessagesController.getInstance(currentAccount).putChats(res.chats, false);
                         getMessagesStorage().putUsersAndChats(res.users, res.chats, true, true);
@@ -1587,19 +1581,19 @@ public class WallpapersListActivity extends BaseFragment implements Notification
             lastSearchImageString = query;
 
             TLObject object = MessagesController.getInstance(currentAccount).getUserOrChat(MessagesController.getInstance(currentAccount).imageSearchBot);
-            if (!(object instanceof TLRPC.User)) {
+            if (!(object instanceof TLGen_User)) {
                 if (searchUser) {
                     searchBotUser();
                 }
                 return;
             }
-            TLRPC.User user = (TLRPC.User) object;
+            TLGen_User user = (TLGen_User) object;
 
-            TLRPC.TL_messages_getInlineBotResults req = new TLRPC.TL_messages_getInlineBotResults();
+            TLMethod_messages_getInlineBotResults req = new TLMethod_messages_getInlineBotResults();
             req.query = "#wallpaper " + query;
             req.bot = MessagesController.getInstance(currentAccount).getInputUser(user);
             req.offset = offset;
-            req.peer = new TLRPC.TL_inputPeerEmpty();
+            req.peer = new TLGen_InputPeer_inputPeerEmpty();
 
             final int token = ++lastSearchToken;
             imageReqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1609,11 +1603,11 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 imageReqId = 0;
                 int oldCount = searchResult.size();
                 if (response != null) {
-                    TLRPC.messages_BotResults res = (TLRPC.messages_BotResults) response;
+                    TLGen_messages_BotResults res = (TLGen_messages_BotResults) response;
                     nextImagesSearchOffset = res.next_offset;
 
                     for (int a = 0, count = res.results.size(); a < count; a++) {
-                        TLRPC.BotInlineResult result = res.results.get(a);
+                        TLGen_BotInlineResult result = res.results.get(a);
                         if (!"photo".equals(result.type)) {
                             continue;
                         }
@@ -1701,6 +1695,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                             presentFragment(new ThemePreviewActivity(wallPaper, null, true, false));
                         }
                     };
+                    view.setTag(RecyclerListView.TAG_NOT_SECTION);
                     break;
                 case 1:
                     RecyclerListView horizontalListView = new RecyclerListView(mContext) {
@@ -1720,13 +1715,13 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                             return false;
                         }
                     };
-                    horizontalListView.setPadding(AndroidUtilities.dp(7), 0, AndroidUtilities.dp(7), 0);
+                    horizontalListView.setPadding(dp(7), 0, dp(7), 0);
                     horizontalListView.setClipToPadding(false);
                     layoutManager.setOrientation(LinearLayoutManager.HORIZONTAL);
                     horizontalListView.setLayoutManager(layoutManager);
                     horizontalListView.setAdapter(new CategoryAdapterRecycler());
                     horizontalListView.setOnItemClickListener((view1, position) -> {
-                        String color = LocaleController.getString("BackgroundSearchColor", R.string.BackgroundSearchColor);
+                        String color = LocaleController.getString(R.string.BackgroundSearchColor);
                         Spannable spannable = new SpannableString(color + " " + LocaleController.getString(searchColorsNames[position], searchColorsNamesR[position]));
                         spannable.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_actionBarDefaultSubtitle)), color.length(), spannable.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         searchItem.setSearchFieldCaption(spannable);
@@ -1743,7 +1738,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                     break;
             }
             if (viewType == 1) {
-                view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(60)));
+                view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, dp(60)));
             } else {
                 view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
             }
@@ -1767,7 +1762,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 }
                 case 2: {
                     GraySectionCell cell = (GraySectionCell) holder.itemView;
-                    cell.setText(LocaleController.getString("SearchByColor", R.string.SearchByColor));
+                    cell.setText(LocaleController.getString(R.string.SearchByColor));
                     break;
                 }
             }
@@ -1812,20 +1807,8 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                     view = new TextCell(mContext);
                     break;
                 }
-                case 1: {
-                    view = new ShadowSectionCell(mContext);
-                    Drawable drawable = Theme.getThemedDrawableByKey(mContext, wallPaperStartRow == -1 ? R.drawable.greydivider_bottom : R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
-                    CombinedDrawable combinedDrawable = new CombinedDrawable(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundGray)), drawable);
-                    combinedDrawable.setFullsize(true);
-                    view.setBackgroundDrawable(combinedDrawable);
-                    break;
-                }
                 case 3: {
                     view = new TextInfoPrivacyCell(mContext);
-                    Drawable drawable = Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
-                    CombinedDrawable combinedDrawable = new CombinedDrawable(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundGray)), drawable);
-                    combinedDrawable.setFullsize(true);
-                    view.setBackgroundDrawable(combinedDrawable);
                     break;
                 }
                 case 2:
@@ -1841,6 +1824,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                             return onItemLongClick(this, wallPaper, index);
                         }
                     };
+                    view.setTag(RecyclerListView.TAG_NOT_SECTION);
                     break;
                 }
             }
@@ -1853,23 +1837,28 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 case 0: {
                     TextCell textCell = (TextCell) holder.itemView;
                     if (position == uploadImageRow) {
-                        textCell.setTextAndIcon(LocaleController.getString("SelectFromGallery", R.string.SelectFromGallery), R.drawable.msg_photos, true);
+                        textCell.setTextAndIcon(LocaleController.getString(R.string.SelectFromGallery), R.drawable.msg_photos, true);
                     } else if (position == setColorRow) {
-                        textCell.setTextAndIcon(LocaleController.getString("SetColor", R.string.SetColor), R.drawable.msg_palette, true);
+                        textCell.setTextAndIcon(LocaleController.getString(R.string.SetColor), R.drawable.msg_palette, false);
                     } else if (position == resetRow) {
-                        textCell.setText(LocaleController.getString("ResetChatBackgrounds", R.string.ResetChatBackgrounds), false);
+                        textCell.setText(LocaleController.getString(R.string.ResetChatBackgrounds), false);
+                    } else if (position == galleryRow) {
+                        textCell.setTextAndIcon("Choose from gallery", R.drawable.msg_background, false);
+                        textCell.setLockLevel(false, 10);
                     }
                     break;
                 }
                 case 3: {
                     TextInfoPrivacyCell cell = (TextInfoPrivacyCell) holder.itemView;
                     if (position == resetInfoRow) {
-                        cell.setText(LocaleController.getString("ResetChatBackgroundsInfo", R.string.ResetChatBackgroundsInfo));
+                        cell.setText(LocaleController.getString(R.string.ResetChatBackgroundsInfo));
+                    } else if (position == galleryHintRow) {
+                        cell.setText("Upload your own background for the channel.");
                     }
                     break;
                 }
                 case 2: {
-                    WallpaperCell wallpaperCell = (WallpaperCell) holder.itemView;
+                    final WallpaperCell wallpaperCell = (WallpaperCell) holder.itemView;
                     position = (position - wallPaperStartRow) * columnsCount;
                     wallpaperCell.setParams(columnsCount, position == 0, position / columnsCount == totalWallpaperRows - 1);
                     for (int a = 0; a < columnsCount; a++) {
@@ -1877,8 +1866,8 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                         Object object = p < wallPapers.size() ? wallPapers.get(p) : null;
                         Object selectedWallpaper;
                         long id;
-                        if (object instanceof TLRPC.TL_wallPaper) {
-                            TLRPC.TL_wallPaper wallPaper = (TLRPC.TL_wallPaper) object;
+                        if (object instanceof TLGen_WallPaper_wallPaper) {
+                            TLGen_WallPaper_wallPaper wallPaper = (TLGen_WallPaper_wallPaper) object;
                             Theme.OverrideWallpaperInfo info = Theme.getActiveTheme().overrideWallpaper;
                             if (!selectedBackgroundSlug.equals(wallPaper.slug) ||
                                     selectedBackgroundSlug.equals(wallPaper.slug) && wallPaper.settings != null &&
@@ -1926,7 +1915,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                             }
                         }
                         wallpaperCell.setWallpaper(currentType, a, object, selectedWallpaper, null, false);
-                        if (actionBar.isActionModeShowed()) {
+                        if (simpleActionBar.isActionModeShowed()) {
                             wallpaperCell.setChecked(a, selectedWallPapers.indexOfKey(id) >= 0, !scrolling);
                         } else {
                             wallpaperCell.setChecked(a, false, !scrolling);
@@ -1939,11 +1928,9 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
         @Override
         public int getItemViewType(int position) {
-            if (position == uploadImageRow || position == setColorRow || position == resetRow) {
+            if (position == uploadImageRow || position == galleryRow || position == setColorRow || position == resetRow) {
                 return 0;
-            } else if (position == sectionRow || position == resetSectionRow) {
-                return 1;
-            } else if (position == resetInfoRow) {
+            } else if (position == resetInfoRow || position == galleryHintRow) {
                 return 3;
             } else {
                 return 2;
@@ -1955,35 +1942,39 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        themeDescriptions.add(new ThemeDescription(fragmentView, 0, null, null, null, null, Theme.key_windowBackgroundWhite));
         themeDescriptions.add(new ThemeDescription(fragmentView, 0, null, null, null, null, Theme.key_windowBackgroundGray));
 
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
+//        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGray));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGray));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteValueText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{GraySectionCell.class}, new String[]{"textView"}, null, null, null, Theme.key_graySectionText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{GraySectionCell.class}, null, null, null, Theme.key_graySection));
 
         themeDescriptions.add(new ThemeDescription(searchEmptyView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_emptyListPlaceholder));
         themeDescriptions.add(new ThemeDescription(searchEmptyView, ThemeDescription.FLAG_PROGRESSBAR, null, null, null, null, Theme.key_progressCircle));
         themeDescriptions.add(new ThemeDescription(searchEmptyView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
 
         return themeDescriptions;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_graySection);
+        keys.add(Theme.key_graySectionText);
+        keys.add(Theme.key_windowBackgroundWhiteGrayIcon);
+        keys.add(Theme.key_windowBackgroundWhiteValueText);
+        keys.add(Theme.key_windowBackgroundWhiteBlackText);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
+        keys.add(Theme.key_listSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_windowBackgroundWhite);
     }
 }

@@ -24,7 +24,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.voip.VoIPService;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 
 import java.util.Random;
@@ -81,7 +81,7 @@ public class GroupCallPipButton extends FrameLayout implements NotificationCente
         blobDrawable.generateBlob();
         blobDrawable2.generateBlob();
 
-        bigMicDrawable = new RLottieDrawable(R.raw.voice_outlined, "" + R.raw.voice_outlined, AndroidUtilities.dp(22), AndroidUtilities.dp(30), true, null);
+        bigMicDrawable = new RLottieDrawable(R.raw.voice_outlined, AndroidUtilities.dp(22), AndroidUtilities.dp(30), true, null);
         setWillNotDraw(false);
 
         muteButton = new RLottieImageView(context);
@@ -410,16 +410,16 @@ public class GroupCallPipButton extends FrameLayout implements NotificationCente
         String contentDescription;
         VoIPService voIPService = VoIPService.getSharedInstance();
         if (voIPService != null && ChatObject.isChannelOrGiga(voIPService.getChat())) {
-            contentDescription = LocaleController.getString("VoipChannelVoiceChat", R.string.VoipChannelVoiceChat);
+            contentDescription = LocaleController.getString(R.string.VoipChannelVoiceChat);
         } else {
-            contentDescription = LocaleController.getString("VoipGroupVoiceChat", R.string.VoipGroupVoiceChat);
+            contentDescription = LocaleController.getString(R.string.VoipGroupVoiceChat);
         }
         if (state == MUTE_BUTTON_STATE_UNMUTE) {
-            contentDescription +=  ", " + LocaleController.getString("VoipTapToMute", R.string.VoipTapToMute);
+            contentDescription +=  ", " + LocaleController.getString(R.string.VoipTapToMute);
         } else if (state == MUTE_BUTTON_STATE_RECONNECT) {
-            contentDescription += ", " + LocaleController.getString("Connecting", R.string.Connecting);
+            contentDescription += ", " + LocaleController.getString(R.string.Connecting);
         } else if (state == MUTE_BUTTON_STATE_MUTED_BY_ADMIN) {
-            contentDescription += ", " + LocaleController.getString("VoipMutedByAdmin", R.string.VoipMutedByAdmin);
+            contentDescription += ", " + LocaleController.getString(R.string.VoipMutedByAdmin);
         }
         setContentDescription(contentDescription);
         invalidate();
@@ -429,7 +429,7 @@ public class GroupCallPipButton extends FrameLayout implements NotificationCente
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
         if (GroupCallPip.getInstance() != null) {
-            final String label = GroupCallPip.getInstance().showAlert ? LocaleController.getString("AccDescrCloseMenu", R.string.AccDescrCloseMenu) : LocaleController.getString("AccDescrOpenMenu2", R.string.AccDescrOpenMenu2);
+            final String label = GroupCallPip.getInstance().showAlert ? LocaleController.getString(R.string.AccDescrCloseMenu) : LocaleController.getString(R.string.AccDescrOpenMenu2);
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, label));
         }
     }
@@ -439,8 +439,8 @@ public class GroupCallPipButton extends FrameLayout implements NotificationCente
         super.onAttachedToWindow();
         if (!stub) {
             setAmplitude(0);
-            NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.webRtcMicAmplitudeEvent);
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.groupCallUpdated);
+            NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.webRtcMicAmplitudeEvent);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.groupCallUpdated);
 
             boolean isMuted = VoIPService.getSharedInstance() != null && VoIPService.getSharedInstance().isMicMute();
             if (VoIPService.getSharedInstance() != null) {
@@ -459,7 +459,7 @@ public class GroupCallPipButton extends FrameLayout implements NotificationCente
             if (currentCallState == VoIPService.STATE_WAIT_INIT || currentCallState == VoIPService.STATE_WAIT_INIT_ACK || currentCallState == VoIPService.STATE_CREATING || currentCallState == VoIPService.STATE_RECONNECTING) {
                 setState(FragmentContextViewWavesDrawable.MUTE_BUTTON_STATE_CONNECTING);
             } else {
-                TLRPC.TL_groupCallParticipant participant = voIPService.groupCall.participants.get(voIPService.getSelfId());
+                TLGen_GroupCallParticipant participant = voIPService.groupCall.participants.get(voIPService.getSelfId());
                 if (participant != null && !participant.can_self_unmute && participant.muted && !ChatObject.canManageCalls(voIPService.getChat())) {
                     if (!voIPService.isMicMute()) {
                         voIPService.setMicMute(true, false, false);

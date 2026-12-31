@@ -1,0 +1,109 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "com.chaquo.python.runtime",
+    "module": "chaquopy_java",
+    "version": "17.0.2",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "7.0.2"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 7,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api"
+      },
+      "files": [
+        {
+          "name": "chaquopy_java-17.0.2.jar",
+          "url": "chaquopy_java-17.0.2.jar",
+          "size": 41884,
+          "sha512": "b33b136f238429968ed28af5f4a95a8f353d3ae57e34da2d92d10bee9a92b4bd2f89b0cefdaddb484d5eb4c3db2a879640d8b8b6fc4bac42c5bb2196a0d9c664",
+          "sha256": "68ad0ec3f48f7aa95fd76f1a774135e0ccbbbc48601e1185dbffe25e7131534f",
+          "sha1": "254dfd5ba017d6f56e6103115b8701962ef886e3",
+          "md5": "47778d6684b4bbdc873cbd6dc14275c3"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 7,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains",
+          "module": "annotations-java5",
+          "version": {
+            "requires": "15.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "chaquopy_java-17.0.2.jar",
+          "url": "chaquopy_java-17.0.2.jar",
+          "size": 41884,
+          "sha512": "b33b136f238429968ed28af5f4a95a8f353d3ae57e34da2d92d10bee9a92b4bd2f89b0cefdaddb484d5eb4c3db2a879640d8b8b6fc4bac42c5bb2196a0d9c664",
+          "sha256": "68ad0ec3f48f7aa95fd76f1a774135e0ccbbbc48601e1185dbffe25e7131534f",
+          "sha1": "254dfd5ba017d6f56e6103115b8701962ef886e3",
+          "md5": "47778d6684b4bbdc873cbd6dc14275c3"
+        }
+      ]
+    },
+    {
+      "name": "javadocElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "javadoc",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "chaquopy_java-17.0.2-javadoc.jar",
+          "url": "chaquopy_java-17.0.2-javadoc.jar",
+          "size": 345784,
+          "sha512": "da4c6f19eb47f97ff85bdabafa080c728096cce681d0811851c63fd24f41204c60e6e74b98bb4d05231ecc4f039251472fc263d764714759bf830037889b5a08",
+          "sha256": "4dd3fc22c995aaa0744c5de6fdbede537a8f99ba8ec6113883c9c42ae78d009b",
+          "sha1": "0bf7dbe167acf5add1fe7a14cd5ffa928bd89aa0",
+          "md5": "ab359627bc955ab8047fd3e2b6895395"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "chaquopy_java-17.0.2-sources.jar",
+          "url": "chaquopy_java-17.0.2-sources.jar",
+          "size": 26655,
+          "sha512": "c95ed537f08976f99e6742f5eee1be24df78b571a62afc3b416c61534251e7b70e76b4cd01c1ea9a9708fa8b824b8e25e84686322bd7965838bfd368fdf789b3",
+          "sha256": "bb322226d0b2c65dcb5c13da1fd2642b9cfc6f7fe8eb13c38485a0d10a6bca65",
+          "sha1": "9e58be5bd6d237e190121a75cebbbfd343ed8302",
+          "md5": "2790b97abad93346c26644398a5c0b6c"
+        }
+      ]
+    }
+  ]
+}

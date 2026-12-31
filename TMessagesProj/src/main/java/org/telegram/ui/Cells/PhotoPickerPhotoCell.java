@@ -46,6 +46,10 @@ public class PhotoPickerPhotoCell extends FrameLayout {
     private Paint backgroundPaint = new Paint();
 
     public PhotoPickerPhotoCell(Context context) {
+        this(context, null);
+    }
+
+    public PhotoPickerPhotoCell(Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
         setWillNotDraw(false);
 
@@ -89,7 +93,7 @@ public class PhotoPickerPhotoCell extends FrameLayout {
         videoTextView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         videoInfoContainer.addView(videoTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.CENTER_VERTICAL, 18, -0.7f, 0, 0));
 
-        checkBox = new CheckBox2(context, 24);
+        checkBox = new CheckBox2(context, 24, resourcesProvider);
         checkBox.setDrawBackgroundAsArc(11);
         checkBox.setColor(Theme.key_chat_attachCheckBoxBackground, Theme.key_chat_attachPhotoBackground, Theme.key_chat_attachCheckBoxCheck);
         addView(checkBox, LayoutHelper.createFrame(26, 26, Gravity.LEFT | Gravity.TOP, 55, 4, 0, 0));
@@ -137,14 +141,18 @@ public class PhotoPickerPhotoCell extends FrameLayout {
             imageView.setImage(photoEntry.thumbPath, null, thumb);
         } else if (photoEntry.path != null) {
             imageView.setOrientation(photoEntry.orientation, photoEntry.invert, true);
-            if (photoEntry.isVideo) {
+            if (photoEntry.isLivePhoto()) {
+                videoInfoContainer.setVisibility(View.INVISIBLE);
+                setContentDescription(LocaleController.getString(R.string.AttachLivePhoto));
+                imageView.setImage("thumb://" + photoEntry.imageId + ":" + photoEntry.path, null, thumb);
+            } else if (photoEntry.isVideo) {
                 videoInfoContainer.setVisibility(View.VISIBLE);
                 videoTextView.setText(AndroidUtilities.formatShortDuration(photoEntry.duration));
-                setContentDescription(LocaleController.getString("AttachVideo", R.string.AttachVideo) + ", " + LocaleController.formatDuration(photoEntry.duration));
+                setContentDescription(LocaleController.getString(R.string.AttachVideo) + ", " + LocaleController.formatDuration(photoEntry.duration));
                 imageView.setImage("vthumb://" + photoEntry.imageId + ":" + photoEntry.path, null, thumb);
             } else {
                 videoInfoContainer.setVisibility(View.INVISIBLE);
-                setContentDescription(LocaleController.getString("AttachPhoto", R.string.AttachPhoto));
+                setContentDescription(LocaleController.getString(R.string.AttachPhoto));
                 imageView.setImage("thumb://" + photoEntry.imageId + ":" + photoEntry.path, null, thumb);
             }
         } else {

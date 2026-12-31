@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd" xmlns="http://maven.apache.org/POM/4.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <!-- This module was also published with a richer model, Gradle metadata,  -->
+  <!-- which should be used instead. Do not delete the following line which  -->
+  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->
+  <!-- that they should prefer consuming it instead. -->
+  <!-- do_not_remove: published-with-gradle-metadata -->
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.bytedance.android</groupId>
+  <artifactId>shadowhook</artifactId>
+  <version>2.0.1</version>
+  <packaging>aar</packaging>
+  <name>ShadowHook</name>
+  <description>ShadowHook 2.0.1 built from source by exteraHook</description>
+  <url>https://github.com/bytedance/android-inline-hook</url>
+  <licenses>
+    <license>
+      <name>MIT License</name>
+      <url>https://github.com/exteraSquad/exteraHook/blob/main/third_party/shadowhook/LICENSE</url>
+    </license>
+  </licenses>
+  <scm>
+    <connection>scm:git:https://github.com/exteraSquad/exteraHook.git</connection>
+    <url>https://github.com/exteraSquad/exteraHook/tree/main/third_party/shadowhook</url>
+  </scm>
+</project>

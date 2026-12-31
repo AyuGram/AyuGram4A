@@ -19,62 +19,46 @@
 
 class TLObject;
 class TL_error;
-class Datacenter;
 
 class Request {
 
 public:
-    Request(int32_t instance, int32_t token, ConnectionType type, uint32_t flags, uint32_t datacenter, onCompleteFunc completeFunc, onQuickAckFunc quickAckFunc, onWriteToSocketFunc writeToSocketFunc);
+    Request(int32_t instance, int32_t token, ConnectionType type, uint32_t flags, uint32_t datacenter, onCompleteFunc completeFunc, onQuickAckFunc quickAckFunc, onWriteToSocketFunc writeToSocketFunc, onRequestClearFunc onClearFunc);
     ~Request();
 
     int64_t messageId = 0;
-    int32_t messageSeqNo = 0;
     uint32_t datacenterId = 0;
-    uint32_t connectionToken = 0;
     int32_t requestToken = 0;
     uint32_t retryCount = 0;
-    bool failedBySalt = false;
     int32_t failedByFloodWait = 0;
+    bool awaitingIntegrityCheck = false;
+    bool awaitingCaptchaCheck = false;
+    int32_t captchaCheckGeneration = 0;
+    bool premiumFloodWait = false;
     ConnectionType connectionType;
     uint32_t requestFlags;
+    bool completedSent = false;
     bool completed = false;
     bool cancelled = false;
-    bool isInitRequest = false;
-    bool isInitMediaRequest = false;
-    uint8_t dataType = 0;
-    int32_t serializedLength = 0;
     int32_t startTime = 0;
     int64_t startTimeMillis = 0;
     int32_t minStartTime = 0;
-    int32_t lastResendTime = 0;
-    bool isResending = false;
     int32_t instanceNum = 0;
     uint32_t serverFailureCount = 0;
+    // The engine's id of the request while the engine carries it, and the session it went on.
+    uint64_t engineRequestId = 0;
+    uint64_t engineSession = 0;
     TLObject *rawRequest;
     std::unique_ptr<TLObject> rpcRequest;
     onCompleteFunc onCompleteRequestCallback;
     onQuickAckFunc onQuickAckCallback;
     onWriteToSocketFunc onWriteToSocketCallback;
+    onRequestClearFunc onRequestClearCallback;
 
-    void addRespondMessageId(int64_t id);
-    bool respondsToMessageId(int64_t id);
-    void clear(bool time);
-    void onComplete(TLObject *result, TL_error *error, int32_t networkType, int64_t responseTime, int64_t msg_id);
+    void clear();
+    void onComplete(TLObject *result, TL_error *error, int32_t networkType, int64_t responseTime, int64_t msg_id, int32_t dcId);
     void onQuickAck();
     void onWriteToSocket();
-    bool isMediaRequest();
-    bool hasInitFlag();
-    bool needInitRequest(Datacenter *datacenter, uint32_t currentVersion);
-    TLObject *getRpcRequest();
-
-#ifdef ANDROID
-    jobject ptr1 = nullptr;
-    jobject ptr2 = nullptr;
-    jobject ptr3 = nullptr;
-#endif
-
-private:
-    std::vector<int64_t> respondsToMessageIds;
 };
 
 #endif

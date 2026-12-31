@@ -1,0 +1,56 @@
+import com.exteragram.appicons.GenerateAppIconSplashesTask
+import com.exteragram.appicons.GenerateAppIconsTask
+
+ext.generatedExteraAppIconsManifest = file("$projectDir/src/main/AndroidManifest-appicons.xml")
+
+tasks.register("generateAppIcons", GenerateAppIconsTask) {
+    group = "extera"
+    description = "Rebuilds launcher icon resources, manifest aliases and the icon registry from appicons/icons.json"
+
+    sourceDir.set(file("$projectDir/appicons"))
+    colorFiles.from(file("$projectDir/src/main/res/values/colors.xml"))
+    resDir.set(file("$projectDir/src/main/res-appicons"))
+    manifestFile.set(generatedExteraAppIconsManifest)
+    registryFile.set(file("$projectDir/src/main/java/com/exteragram/messenger/appicons/GeneratedAppIcons.java"))
+
+    componentPackage.set("com.exteragram.messenger")
+    registryPackage.set("com.exteragram.messenger.appicons")
+    resourcePackage.set("org.telegram.messenger")
+
+    def overrides = [:]
+    ["rsvg-convert", "cwebp", "dwebp"].each { tool ->
+        def override = findProperty("appicons.$tool")
+        if (override != null) overrides[tool] = override.toString()
+    }
+    toolOverrides.set(overrides)
+}
+
+tasks.matching { it.name != "generateAppIcons" }.configureEach {
+    mustRunAfter(tasks.named("generateAppIcons"))
+}
+
+if (generatedExteraAppIconsManifest.exists()) {
+    androidComponents {
+        onVariants(selector().all()) { variant ->
+            variant.sources.manifests.addStaticManifestFile("src/main/AndroidManifest-appicons.xml")
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def splashes = tasks.register("generate${variant.name.capitalize()}AppIconSplashes", GenerateAppIconSplashesTask) {
+            sourceDir.set(file("$projectDir/appicons"))
+            ayuSplashTemplate.set(file("$projectDir/src/main/res/drawable/ayu_splash.xml"))
+            monochromeDrawables.from(
+                    fileTree("$projectDir/src/main/res/drawable") { include "ic_monochrome*.xml" },
+                    fileTree("$projectDir/src/main/res-appicons/drawable") { include "ic_monochrome*.xml" }
+            )
+            splashForegrounds.from(fileTree("$projectDir/src/main/res-appicons/drawable-nodpi") { include "*_splash.webp" })
+            registryPackage.set("com.exteragram.messenger.appicons")
+            resourcePackage.set("org.telegram.messenger")
+        }
+        variant.sources.res.addGeneratedSourceDirectory(splashes) { it.resDir }
+        variant.sources.java.addGeneratedSourceDirectory(splashes) { it.javaDir }
+    }
+}

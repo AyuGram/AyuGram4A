@@ -37,6 +37,10 @@ public class PlayPauseDrawable extends Drawable {
         paint.setColor(Color.WHITE);
     }
 
+    public void setColor(int color) {
+        paint.setColor(color);
+    }
+
     @Override
     public void draw(@NonNull Canvas canvas) {
         long newUpdateTime = AnimationUtils.currentAnimationTimeMillis();
@@ -90,6 +94,11 @@ public class PlayPauseDrawable extends Drawable {
             Theme.playPauseAnimator.draw(canvas, paint, ms);
         }
         canvas.restore();
+    }
+
+    /** [PLAY-ONE-SHAPE] 0 = the play state at rest, 1 = pause */
+    public float getProgress() {
+        return progress;
     }
 
     public void setPause(boolean pause) {

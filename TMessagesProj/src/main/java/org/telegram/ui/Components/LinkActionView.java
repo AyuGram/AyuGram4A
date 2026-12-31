@@ -1,10 +1,13 @@
 package org.telegram.ui.Components;
 
+import static org.telegram.messenger.LocaleController.formatString;
+import static org.telegram.messenger.LocaleController.getString;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.content.Context;
+import android.graphics.PorterDuff;
 import android.content.DialogInterface;
-import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -25,6 +28,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.collection.LongSparseArray;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 
@@ -37,12 +41,14 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.DialogCell;
 
 import java.util.ArrayList;
@@ -70,9 +76,8 @@ public class LinkActionView extends LinearLayout {
     private QRCodeBottomSheet qrCodeBottomSheet;
     private boolean hideRevokeOption;
     private boolean canEdit = true;
-    private boolean isChannel;
-
-    float[] point = new float[2];
+    private final boolean isChannel;
+    private final float[] point = new float[2];
 
     public LinkActionView(Context context, BaseFragment fragment, BottomSheet bottomSheet, long chatId, boolean permanent, boolean isChannel) {
         super(context);
@@ -83,70 +88,74 @@ public class LinkActionView extends LinearLayout {
         setOrientation(VERTICAL);
         frameLayout = new FrameLayout(context);
         linkView = new TextView(context);
-        linkView.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(18), AndroidUtilities.dp(40), AndroidUtilities.dp(18));
+        linkView.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(13), AndroidUtilities.dp(52), AndroidUtilities.dp(13));
         linkView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         linkView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         linkView.setSingleLine(true);
 
+        int containerPadding = 4;
         frameLayout.addView(linkView);
         optionsView = new ImageView(context);
         optionsView.setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_ab_other));
-        optionsView.setContentDescription(LocaleController.getString("AccDescrMoreOptions", R.string.AccDescrMoreOptions));
+        optionsView.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
         optionsView.setScaleType(ImageView.ScaleType.CENTER);
-        frameLayout.addView(optionsView, LayoutHelper.createFrame(40, 48, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
-        addView(frameLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 4, 0, 4, 0));
+        optionsView.setPadding(AndroidUtilities.dp(16), 0, 0, 0);
+        // the whole height of the link's field and past the icon, an easy target
+        frameLayout.addView(optionsView, LayoutHelper.createFrame(56, LayoutHelper.MATCH_PARENT, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
+        addView(frameLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, containerPadding, 0, containerPadding, 0));
 
         LinearLayout linearLayout = new LinearLayout(context);
         linearLayout.setOrientation(HORIZONTAL);
 
         copyView = new TextView(context);
-        copyView.setGravity(Gravity.CENTER_HORIZONTAL);
+        ScaleStateListAnimator.apply(copyView, .025f, 1.2f);
+        copyView.setGravity(Gravity.CENTER);
         SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder();
         spannableStringBuilder.append("..").setSpan(new ColoredImageSpan(ContextCompat.getDrawable(context, R.drawable.msg_copy_filled)), 0, 1, 0);
-        spannableStringBuilder.setSpan(new DialogCell.FixedWidthSpan(AndroidUtilities.dp(8)), 1, 2, 0);
-        spannableStringBuilder.append(LocaleController.getString("LinkActionCopy", R.string.LinkActionCopy));
-        spannableStringBuilder.append(".").setSpan(new DialogCell.FixedWidthSpan(AndroidUtilities.dp(5)), spannableStringBuilder.length() - 1, spannableStringBuilder.length(), 0);
+        spannableStringBuilder.setSpan(new DialogCell.FixedWidthSpan(AndroidUtilities.dp(6)), 1, 2, 0);
+        spannableStringBuilder.append(LocaleController.getString(R.string.LinkActionCopy));
         copyView.setText(spannableStringBuilder);
-        copyView.setContentDescription(LocaleController.getString("LinkActionCopy", R.string.LinkActionCopy));
-        copyView.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+        copyView.setContentDescription(LocaleController.getString(R.string.LinkActionCopy));
+        copyView.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
         copyView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        copyView.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+        copyView.setTypeface(AndroidUtilities.bold());
         copyView.setSingleLine(true);
-        linearLayout.addView(copyView, LayoutHelper.createLinear(0, 40, 1f, 0, 4, 0, 4, 0));
+        linearLayout.addView(copyView, LayoutHelper.createLinear(0, 42, 1f, 0, containerPadding, 0, 4, 0));
 
         shareView = new TextView(context);
-        shareView.setGravity(Gravity.CENTER_HORIZONTAL);
+        ScaleStateListAnimator.apply(shareView, .025f, 1.2f);
+        shareView.setGravity(Gravity.CENTER);
         spannableStringBuilder = new SpannableStringBuilder();
         spannableStringBuilder.append("..").setSpan(new ColoredImageSpan(ContextCompat.getDrawable(context, R.drawable.msg_share_filled)), 0, 1, 0);
-        spannableStringBuilder.setSpan(new DialogCell.FixedWidthSpan(AndroidUtilities.dp(8)), 1, 2, 0);
-        spannableStringBuilder.append(LocaleController.getString("LinkActionShare", R.string.LinkActionShare));
-        spannableStringBuilder.append(".").setSpan(new DialogCell.FixedWidthSpan(AndroidUtilities.dp(5)), spannableStringBuilder.length() - 1, spannableStringBuilder.length(), 0);
+        spannableStringBuilder.setSpan(new DialogCell.FixedWidthSpan(AndroidUtilities.dp(6)), 1, 2, 0);
+        spannableStringBuilder.append(LocaleController.getString(R.string.LinkActionShare));
         shareView.setText(spannableStringBuilder);
-        shareView.setContentDescription(LocaleController.getString("LinkActionShare", R.string.LinkActionShare));
-        shareView.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
-
+        shareView.setContentDescription(LocaleController.getString(R.string.LinkActionShare));
+        shareView.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
         shareView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        shareView.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+        shareView.setTypeface(AndroidUtilities.bold());
         shareView.setSingleLine(true);
-        linearLayout.addView(shareView, LayoutHelper.createLinear(0, 40, 1f, 4, 0, 4, 0));
+        linearLayout.addView(shareView, LayoutHelper.createLinear(0, 42, 1f, 4, 0, containerPadding, 0));
 
 
         removeView = new TextView(context);
-        removeView.setGravity(Gravity.CENTER_HORIZONTAL);
+        ScaleStateListAnimator.apply(removeView, .025f, 1.2f);
+        removeView.setGravity(Gravity.CENTER);
         spannableStringBuilder = new SpannableStringBuilder();
         spannableStringBuilder.append("..").setSpan(new ColoredImageSpan(ContextCompat.getDrawable(context, R.drawable.msg_delete_filled)), 0, 1, 0);
         spannableStringBuilder.setSpan(new DialogCell.FixedWidthSpan(AndroidUtilities.dp(8)), 1, 2, 0);
-        spannableStringBuilder.append(LocaleController.getString("DeleteLink", R.string.DeleteLink));
+        spannableStringBuilder.append(LocaleController.getString(R.string.DeleteLink));
         spannableStringBuilder.append(".").setSpan(new DialogCell.FixedWidthSpan(AndroidUtilities.dp(5)), spannableStringBuilder.length() - 1, spannableStringBuilder.length(), 0);
         removeView.setText(spannableStringBuilder);
-        removeView.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+        removeView.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
         removeView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        removeView.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+        removeView.setTypeface(AndroidUtilities.bold());
         removeView.setSingleLine(true);
-        linearLayout.addView(removeView, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 4, 0, 4, 0));
+        linearLayout.addView(removeView, LayoutHelper.createLinear(0, 42, 1f, containerPadding, 0, containerPadding, 0));
+        linearLayout.setClickable(true);
         removeView.setVisibility(View.GONE);
 
-        addView(linearLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 20, 0, 0));
+        addView(linearLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 12, 0, 0));
 
         avatarsContainer = new AvatarsContainer(context);
         avatarsContainer.avatarsImageView.setAvatarsTextSize(AndroidUtilities.dp(18));
@@ -180,10 +189,24 @@ public class LinkActionView extends LinearLayout {
                 if (link == null) {
                     return;
                 }
-                Intent intent = new Intent(Intent.ACTION_SEND);
-                intent.setType("text/plain");
-                intent.putExtra(Intent.EXTRA_TEXT, link);
-                fragment.startActivityForResult(Intent.createChooser(intent, LocaleController.getString("InviteToGroupByLink", R.string.InviteToGroupByLink)), 500);
+                fragment.showDialog(new ShareAlert(getContext(), null, link, false, link, false, fragment.getResourceProvider()) {
+                    @Override
+                    protected void onSend(LongSparseArray<TLGen_Dialog> dids, int count, TLRPC.TL_forumTopic topic, boolean showToast) {
+                        if (!showToast) return;
+                        final String str;
+                        if (dids != null && dids.size() == 1) {
+                            long did = dids.valueAt(0).id;
+                            if (did == 0 || did == UserConfig.getInstance(currentAccount).getClientUserId()) {
+                                str = getString(R.string.InvLinkToSavedMessages);
+                            } else {
+                                str = formatString(R.string.InvLinkToUser, MessagesController.getInstance(currentAccount).getPeerName(did, true));
+                            }
+                        } else {
+                            str = formatString(R.string.InvLinkToChats, LocaleController.formatPluralString("Chats", count));
+                        }
+                        showBulletin(R.raw.forward, AndroidUtilities.replaceTags(str));
+                    }
+                });
             } catch (Exception e) {
                 FileLog.e(e);
             }
@@ -191,14 +214,14 @@ public class LinkActionView extends LinearLayout {
 
         removeView.setOnClickListener(view -> {
             AlertDialog.Builder builder = new AlertDialog.Builder(fragment.getParentActivity());
-            builder.setTitle(LocaleController.getString("DeleteLink", R.string.DeleteLink));
-            builder.setMessage(LocaleController.getString("DeleteLinkHelp", R.string.DeleteLinkHelp));
-            builder.setPositiveButton(LocaleController.getString("Delete", R.string.Delete), (dialogInterface2, i2) -> {
+            builder.setTitle(LocaleController.getString(R.string.DeleteLink));
+            builder.setMessage(LocaleController.getString(R.string.DeleteLinkHelp));
+            builder.setPositiveButton(LocaleController.getString(R.string.Delete), (dialogInterface2, i2) -> {
                 if (delegate != null) {
                     delegate.removeLink();
                 }
             });
-            builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+            builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
             fragment.showDialog(builder.create());
         });
 
@@ -206,12 +229,22 @@ public class LinkActionView extends LinearLayout {
             if (actionBarPopupWindow != null) {
                 return;
             }
+            if (bottomSheet == null && fragment != null && fragment.getSimpleActionBar() != null) {
+                // a screen with the simple header: the menu grows out of ⋮ on its glass
+                final ItemOptions options = ItemOptions.makeOptions(fragment, optionsView)
+                    .addIf(!this.permanent && canEdit, R.drawable.msg_edit, LocaleController.getString(R.string.Edit), () -> delegate.editLink())
+                    .add(R.drawable.msg_qrcode, LocaleController.getString(R.string.GetQRCode), this::showQrCode)
+                    .addIf(!hideRevokeOption, R.drawable.msg_delete, LocaleController.getString(R.string.RevokeLink), true, this::revokeLink)
+                    .setGravity(Gravity.RIGHT);
+                fragment.showSimpleMenu(optionsView, options, true, -AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+                return;
+            }
             ActionBarPopupWindow.ActionBarPopupWindowLayout layout = new ActionBarPopupWindow.ActionBarPopupWindowLayout(context);
 
             ActionBarMenuSubItem subItem;
             if (!this.permanent && canEdit) {
                 subItem = new ActionBarMenuSubItem(context, true, false);
-                subItem.setTextAndIcon(LocaleController.getString("Edit", R.string.Edit), R.drawable.msg_edit);
+                subItem.setTextAndIcon(LocaleController.getString(R.string.Edit), R.drawable.msg_edit);
                 layout.addView(subItem, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48));
                 subItem.setOnClickListener(view12 -> {
                     if (actionBarPopupWindow != null) {
@@ -222,7 +255,7 @@ public class LinkActionView extends LinearLayout {
             }
 
             subItem = new ActionBarMenuSubItem(context, true, false);
-            subItem.setTextAndIcon(LocaleController.getString("GetQRCode", R.string.GetQRCode), R.drawable.msg_qrcode);
+            subItem.setTextAndIcon(LocaleController.getString(R.string.GetQRCode), R.drawable.msg_qrcode);
             layout.addView(subItem, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48));
             subItem.setOnClickListener(view12 -> {
                 showQrCode();
@@ -230,7 +263,7 @@ public class LinkActionView extends LinearLayout {
 
             if (!hideRevokeOption) {
                 subItem = new ActionBarMenuSubItem(context, false, true);
-                subItem.setTextAndIcon(LocaleController.getString("RevokeLink", R.string.RevokeLink), R.drawable.msg_delete);
+                subItem.setTextAndIcon(LocaleController.getString(R.string.RevokeLink), R.drawable.msg_delete);
                 subItem.setColors(Theme.getColor(Theme.key_text_RedRegular), Theme.getColor(Theme.key_text_RedRegular));
                 subItem.setOnClickListener(view1 -> {
                     if (actionBarPopupWindow != null) {
@@ -336,6 +369,12 @@ public class LinkActionView extends LinearLayout {
         updateColors();
     }
 
+    public void showBulletin(int resId, CharSequence str) {
+        Bulletin b = BulletinFactory.of(fragment).createSimpleBulletin(resId, str);
+        b.hideAfterBottomSheet = false;
+        b.show(true);
+    }
+
     private void getPointOnScreen(FrameLayout frameLayout, FrameLayout finalContainer, float[] point) {
         float x = 0;
         float y = 0;
@@ -366,7 +405,8 @@ public class LinkActionView extends LinearLayout {
     }
 
     private void showQrCode() {
-        qrCodeBottomSheet = new QRCodeBottomSheet(getContext(), LocaleController.getString("InviteByQRCode", R.string.InviteByQRCode), link, qrText == null ? (isChannel ? LocaleController.getString("QRCodeLinkHelpChannel", R.string.QRCodeLinkHelpChannel) : LocaleController.getString("QRCodeLinkHelpGroup", R.string.QRCodeLinkHelpGroup)) : qrText, false) {
+        final boolean direct = link != null && link.endsWith("?direct");
+        qrCodeBottomSheet = new QRCodeBottomSheet(getContext(), LocaleController.getString(R.string.InviteByQRCode), link, qrText == null ? (isChannel ? LocaleController.getString(direct ? R.string.QRCodeLinkHelpChannelDirect : R.string.QRCodeLinkHelpChannel) : LocaleController.getString(R.string.QRCodeLinkHelpGroup)) : qrText, false) {
             @Override
             public void dismiss() {
                 super.dismiss();
@@ -380,19 +420,38 @@ public class LinkActionView extends LinearLayout {
         }
     }
 
+    private boolean colorsBound;
+
     public void updateColors() {
-        copyView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-        shareView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-        removeView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-        copyView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(6), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)));
-        shareView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(6), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)));
-        removeView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(6), Theme.getColor(Theme.key_chat_attachAudioBackground), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 120)));
-        frameLayout.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(6), Theme.getColor(Theme.key_graySection), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_listSelector), (int) (255 * 0.3f))));
-        linkView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        optionsView.setColorFilter(Theme.getColor(Theme.key_dialogTextGray3));
+        if (colorsBound) {
+            // already bound (callers run this on every theme frame): recolor in place, no new drawables
+            ThemeBind.update(copyView);
+            ThemeBind.update(shareView);
+            ThemeBind.update(removeView);
+            ThemeBind.update(frameLayout);
+            ThemeBind.update(linkView);
+            ThemeBind.update(optionsView);
+            ThemeBind.update(avatarsContainer.countTextView);
+            ThemeBind.update(avatarsContainer);
+            if (qrCodeBottomSheet != null) {
+                qrCodeBottomSheet.updateColors();
+            }
+            return;
+        }
+        colorsBound = true;
+        // bindings: re-applied on theme switches
+        ThemeBind.textColor(copyView, Theme.key_featuredStickers_buttonText);
+        ThemeBind.textColor(shareView, Theme.key_featuredStickers_buttonText);
+        ThemeBind.textColor(removeView, Theme.key_featuredStickers_buttonText);
+        ThemeBind.selectorBackground(copyView, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)), ThemeBind.of(Theme.key_featuredStickers_addButton), ThemeBind.of(Theme.key_featuredStickers_addButtonPressed));
+        ThemeBind.selectorBackground(shareView, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)), ThemeBind.of(Theme.key_featuredStickers_addButton), ThemeBind.of(Theme.key_featuredStickers_addButtonPressed));
+        ThemeBind.selectorBackground(removeView, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_chat_attachAudioBackground), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 120)), ThemeBind.of(Theme.key_chat_attachAudioBackground), ThemeBind.alpha(Theme.key_windowBackgroundWhite, 120));
+        ThemeBind.selectorBackground(frameLayout, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_graySection), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_listSelector), (int) (255 * 0.3f))), ThemeBind.of(Theme.key_graySection), ThemeBind.alpha(Theme.key_listSelector, (int) (255 * 0.3f)));
+        ThemeBind.textColor(linkView, Theme.key_windowBackgroundWhiteBlackText);
+        ThemeBind.colorFilter(optionsView, Theme.key_dialogTextGray3, PorterDuff.Mode.SRC_ATOP);
         //optionsView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 1));
-        avatarsContainer.countTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText));
-        avatarsContainer.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(6), 0, ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText), (int) (255 * 0.3f))));
+        ThemeBind.textColor(avatarsContainer.countTextView, Theme.key_windowBackgroundWhiteBlueText);
+        ThemeBind.selectorBackground(avatarsContainer, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(6), 0, ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText), (int) (255 * 0.3f))), null, ThemeBind.alpha(Theme.key_windowBackgroundWhiteBlueText, (int) (255 * 0.3f)));
 
         if (qrCodeBottomSheet != null) {
             qrCodeBottomSheet.updateColors();
@@ -403,7 +462,7 @@ public class LinkActionView extends LinearLayout {
     public void setLink(String link) {
         this.link = link;
         if (link == null) {
-            linkView.setText(LocaleController.getString("Loading", R.string.Loading));
+            linkView.setText(LocaleController.getString(R.string.Loading));
         } else if (link.startsWith("https://")) {
             linkView.setText(link.substring("https://".length()));
         } else {
@@ -438,6 +497,13 @@ public class LinkActionView extends LinearLayout {
         }
     }
 
+    public void hideOptions() {
+        optionsView.setVisibility(View.GONE);
+        linkView.setGravity(Gravity.CENTER);
+        removeView.setVisibility(View.GONE);
+        avatarsContainer.setVisibility(View.GONE);
+    }
+
     private class AvatarsContainer extends FrameLayout {
 
         TextView countTextView;
@@ -461,7 +527,7 @@ public class LinkActionView extends LinearLayout {
 
             countTextView = new TextView(context);
             countTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-            countTextView.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+            countTextView.setTypeface(AndroidUtilities.bold());
 
             linearLayout.addView(avatarsImageView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT));
             linearLayout.addView(countTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
@@ -476,18 +542,18 @@ public class LinkActionView extends LinearLayout {
             return;
         }
         AlertDialog.Builder builder = new AlertDialog.Builder(fragment.getParentActivity());
-        builder.setTitle(LocaleController.getString("RevokeLink", R.string.RevokeLink));
-        builder.setMessage(LocaleController.getString("RevokeAlert", R.string.RevokeAlert));
-        builder.setPositiveButton(LocaleController.getString("RevokeButton", R.string.RevokeButton), (dialogInterface, i) -> {
+        builder.setTitle(LocaleController.getString(R.string.RevokeLink));
+        builder.setMessage(LocaleController.getString(R.string.RevokeAlert));
+        builder.setPositiveButton(LocaleController.getString(R.string.RevokeButton), (dialogInterface, i) -> {
             if (delegate != null) {
                 delegate.revokeLink();
             }
         });
-        builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
         AlertDialog dialog = builder.create();
         TextView button = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
-            button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+            ThemeBind.textColor(button, Theme.key_text_RedBold);
         }
         builder.show();
     }
@@ -496,11 +562,11 @@ public class LinkActionView extends LinearLayout {
         this.delegate = delegate;
     }
 
-    public void setUsers(int usersCount, ArrayList<TLRPC.User> importers) {
+    public void setUsers(int usersCount, ArrayList<TLGen_User> importers) {
         setUsers(usersCount, importers, false);
     }
 
-    public void setUsers(int usersCount, ArrayList<TLRPC.User> importers, boolean animated) {
+    public void setUsers(int usersCount, ArrayList<TLGen_User> importers, boolean animated) {
         this.usersCount = usersCount;
         if (usersCount == 0) {
             avatarsContainer.setVisibility(View.GONE);
@@ -529,7 +595,7 @@ public class LinkActionView extends LinearLayout {
 
     private String loadedInviteLink;
 
-    public void loadUsers(TLRPC.TL_chatInviteExported invite, long chatId) {
+    public void loadUsers(TLGen_ExportedChatInvite invite, long chatId) {
         if (invite == null) {
             setUsers(0, null, false);
             return;
@@ -537,13 +603,12 @@ public class LinkActionView extends LinearLayout {
         if (!TextUtils.equals(loadedInviteLink, invite.link)) {
             setUsers(invite.usage, invite.importers, false);
             if (invite.usage > 0 && invite.importers == null && !loadingImporters) {
-                TLRPC.TL_messages_getChatInviteImporters req = new TLRPC.TL_messages_getChatInviteImporters();
+                TLMethod_messages_getChatInviteImporters req = new TLMethod_messages_getChatInviteImporters();
                 if (invite.link != null) {
-                    req.flags |= 2;
                     req.link = invite.link;
                 }
                 req.peer = MessagesController.getInstance(UserConfig.selectedAccount).getInputPeer(-chatId);
-                req.offset_user = new TLRPC.TL_inputUserEmpty();
+                req.offset_user = new TLGen_InputUser_inputUserEmpty();
                 req.limit = Math.min(invite.usage, 3);
 
                 loadingImporters = true;
@@ -552,7 +617,7 @@ public class LinkActionView extends LinearLayout {
                         loadingImporters = false;
                         loadedInviteLink = invite.link;
                         if (error == null) {
-                            TLRPC.TL_messages_chatInviteImporters inviteImporters = (TLRPC.TL_messages_chatInviteImporters) response;
+                            TLGen_messages_ChatInviteImporters inviteImporters = (TLGen_messages_ChatInviteImporters) response;
                             if (invite.importers == null) {
                                 invite.importers = new ArrayList<>(3);
                             }

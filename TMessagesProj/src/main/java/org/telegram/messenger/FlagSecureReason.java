@@ -9,8 +9,8 @@ public class FlagSecureReason {
 
     private static HashMap<Window, Integer> currentSecureReasons;
 
-    private Window window;
-    private FlagSecureCondition condition;
+    private final Window window;
+    private final FlagSecureCondition condition;
 
     public FlagSecureReason(Window window, FlagSecureCondition condition) {
         this.window = window;
@@ -20,6 +20,12 @@ public class FlagSecureReason {
     private boolean attached = false;
     private boolean value = false;
 
+    private boolean ayuReallySecure = false;
+
+    public void setAyuReallySecure(boolean ayuReallySecure) {
+        this.ayuReallySecure = ayuReallySecure;
+    }
+
     public void invalidate() {
         boolean newValue = attached && condition != null && condition.run();
         if (newValue != value) {
@@ -28,7 +34,7 @@ public class FlagSecureReason {
     }
 
     public void attach() {
-        if (attached) {
+        if (attached || !ayuReallySecure) {
             return;
         }
         attached = true;
@@ -64,14 +70,18 @@ public class FlagSecureReason {
             return;
         }
 
-        // AyuGram: removed
-        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (isSecuredNow(window)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            AndroidUtilities.logFlagSecure();
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            AndroidUtilities.logFlagSecure();
+        }
     }
 
     public static boolean isSecuredNow(Window window) {
         return currentSecureReasons != null && currentSecureReasons.get(window) != null;
     }
-
 
     public interface FlagSecureCondition {
         boolean run();

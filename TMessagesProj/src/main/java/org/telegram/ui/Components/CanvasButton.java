@@ -9,7 +9,6 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.util.StateSet;
 import android.view.HapticFeedbackConstants;
@@ -20,12 +19,13 @@ import android.view.ViewConfiguration;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.RippleDrawableSafe;
 
 import java.util.ArrayList;
 
 public class CanvasButton {
 
-    Path drawingPath;
+    CornerPath drawingPath;
     ArrayList<RectF> drawingRects = new ArrayList<>();
     int usingRectCount;
     boolean buttonPressed;
@@ -95,7 +95,8 @@ public class CanvasButton {
                     new int[][]{StateSet.WILD_CARD},
                     new int[]{Theme.getColor(Theme.key_listSelector) & 0x19ffffff}
             );
-            selectorDrawable = new RippleDrawable(colorStateList, null, maskDrawable);
+            selectorDrawable = new RippleDrawableSafe(colorStateList, null, maskDrawable);
+            selectorDrawable.setCallback(parent);
         }
     }
 
@@ -111,7 +112,7 @@ public class CanvasButton {
         if (usingRectCount > 1) {
             if (!pathCreated) {
                 if (drawingPath == null) {
-                    drawingPath = new Path();
+                    drawingPath = new CornerPath(2);
                 } else {
                     drawingPath.rewind();
                 }
@@ -141,6 +142,7 @@ public class CanvasButton {
                         selectorDrawable.setBounds(left, top, right, bottom);
                     }
                 }
+                drawingPath.closeRects();
                 pathCreated = true;
             }
             paint.setPathEffect(pathEffect);

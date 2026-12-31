@@ -8,64 +8,67 @@
 
 package org.telegram.ui.Cells;
 
+import org.telegram.messenger.FileLog;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
+import com.exteragram.messenger.ExteraConfig;
+import com.radolyn.ayugram.controllers.AyuGhostController;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Stories.StoriesUtilities;
 
-import com.exteragram.messenger.ExteraConfig;
+public class ManageChatUserCell extends FrameLayout implements Theme.Colorable {
 
-public class ManageChatUserCell extends FrameLayout {
-
-    private BackupImageView avatarImageView;
-    private SimpleTextView nameTextView;
-    private SimpleTextView statusTextView;
+    private final BackupImageView avatarImageView;
+    private final SimpleTextView nameTextView;
+    private final SimpleTextView statusTextView;
+    private final Theme.ResourcesProvider resourcesProvider;
+    private final AvatarDrawable avatarDrawable;
     private ImageView optionsButton;
     private ImageView customImageView;
-    private Theme.ResourcesProvider resourcesProvider;
-
-    private AvatarDrawable avatarDrawable;
     private Object currentObject;
-
+    private TL_stories.StoryItem storyItem;
     private CharSequence currentName;
-    private CharSequence currrntStatus;
-
+    private CharSequence currentStatus;
     private String lastName;
     private int lastStatus;
     private TLRPC.FileLocation lastAvatar;
     private boolean isAdmin;
-
     private boolean needDivider;
-
+    private boolean subtitleUsername;
     private int statusColor;
     private int statusOnlineColor;
-
-    private int namePadding;
-
-    private int currentAccount = UserConfig.selectedAccount;
-
+    private final int namePadding;
     private int dividerColor = -1;
-
     private ManageChatUserCellDelegate delegate;
+    private final int currentAccount = UserConfig.selectedAccount;
+    private final StoriesUtilities.AvatarStoryParams storyAvatarParams = new StoriesUtilities.AvatarStoryParams(false);
 
     public interface ManageChatUserCellDelegate {
         boolean onOptionsButtonCheck(ManageChatUserCell cell, boolean click);
@@ -86,16 +89,34 @@ public class ManageChatUserCell extends FrameLayout {
 
         avatarDrawable = new AvatarDrawable();
 
-        avatarImageView = new BackupImageView(context);
+        avatarImageView = new BackupImageView(context) {
+            @Override
+            protected void onDraw(Canvas canvas) {
+                if (storyItem != null) {
+                    int pad = AndroidUtilities.dp(1);
+                    storyAvatarParams.originalAvatarRect.set(pad, pad, getMeasuredWidth() - pad, getMeasuredHeight() - pad);
+                    storyAvatarParams.drawSegments = false;
+                    storyAvatarParams.animate = false;
+                    storyAvatarParams.drawInside = true;
+                    storyAvatarParams.isArchive = false;
+                    storyAvatarParams.resourcesProvider = resourcesProvider;
+                    storyAvatarParams.storyItem = storyItem;
+                    StoriesUtilities.drawAvatarWithStory(storyItem.dialogId, canvas, imageReceiver, storyAvatarParams);
+                } else {
+                    super.onDraw(canvas);
+                }
+            }
+        };
         avatarImageView.setRoundRadius(ExteraConfig.getAvatarCorners(46));
         addView(avatarImageView, LayoutHelper.createFrame(46, 46, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? 0 : 7 + avatarPadding, 8, LocaleController.isRTL ? 7 + avatarPadding : 0, 0));
 
         nameTextView = new SimpleTextView(context);
-        nameTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+        ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         nameTextView.setTextSize(17);
-        nameTextView.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+        nameTextView.setTypeface(AndroidUtilities.bold());
         nameTextView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
         addView(nameTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 20, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? 28 + 18 : (68 + namePadding), 11.5f, LocaleController.isRTL ? (68 + namePadding) : 28 + 18, 0));
+        NotificationCenter.listenEmojiLoading(nameTextView);
 
         statusTextView = new SimpleTextView(context);
         statusTextView.setTextSize(14);
@@ -105,21 +126,38 @@ public class ManageChatUserCell extends FrameLayout {
         if (needOption) {
             optionsButton = new ImageView(context);
             optionsButton.setFocusable(false);
-            optionsButton.setBackgroundDrawable(Theme.createSelectorDrawable(Theme.getColor(Theme.key_stickers_menuSelector, resourcesProvider)));
+            ThemeBind.selectorBackground(optionsButton, Theme.createSelectorDrawable(Theme.getColor(Theme.key_stickers_menuSelector, resourcesProvider)), null, ThemeBind.of(Theme.key_stickers_menuSelector), resourcesProvider);
             optionsButton.setImageResource(R.drawable.ic_ab_other);
-            optionsButton.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_stickers_menu, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.colorFilter(optionsButton, Theme.key_stickers_menu, resourcesProvider, PorterDuff.Mode.MULTIPLY);
             optionsButton.setScaleType(ImageView.ScaleType.CENTER);
             addView(optionsButton, LayoutHelper.createFrame(60, 64, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP));
             optionsButton.setOnClickListener(v -> delegate.onOptionsButtonCheck(ManageChatUserCell.this, true));
-            optionsButton.setContentDescription(LocaleController.getString("AccDescrUserOptions", R.string.AccDescrUserOptions));
+            optionsButton.setContentDescription(LocaleController.getString(R.string.AccDescrUserOptions));
         }
+    }
+
+    public void setStoryItem(TL_stories.StoryItem storyItem, OnClickListener listener) {
+        this.storyItem = storyItem;
+        avatarImageView.setOnClickListener(listener);
+    }
+
+    public TL_stories.StoryItem getStoryItem() {
+        return storyItem;
+    }
+
+    public BackupImageView getAvatarImageView() {
+        return avatarImageView;
+    }
+
+    public StoriesUtilities.AvatarStoryParams getStoryAvatarParams() {
+        return storyAvatarParams;
     }
 
     public void setCustomRightImage(int resId) {
         customImageView = new ImageView(getContext());
         customImageView.setImageResource(resId);
         customImageView.setScaleType(ImageView.ScaleType.CENTER);
-        customImageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_voipgroup_mutedIconUnscrolled, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+        ThemeBind.colorFilter(customImageView, Theme.key_voipgroup_mutedIconUnscrolled, resourcesProvider, PorterDuff.Mode.MULTIPLY);
         addView(customImageView, LayoutHelper.createFrame(52, 64, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP));
     }
 
@@ -132,7 +170,7 @@ public class ManageChatUserCell extends FrameLayout {
 
     public void setData(Object object, CharSequence name, CharSequence status, boolean divider) {
         if (object == null) {
-            currrntStatus = null;
+            currentStatus = null;
             currentName = null;
             currentObject = null;
             nameTextView.setText("");
@@ -140,7 +178,7 @@ public class ManageChatUserCell extends FrameLayout {
             avatarImageView.setImageDrawable(null);
             return;
         }
-        currrntStatus = status;
+        currentStatus = status;
         currentName = name;
         currentObject = object;
         if (optionsButton != null) {
@@ -164,13 +202,38 @@ public class ManageChatUserCell extends FrameLayout {
     }
 
     public long getUserId() {
-        if (currentObject instanceof TLRPC.User) {
-            return ((TLRPC.User) currentObject).id;
+        if (currentObject instanceof TLGen_User) {
+            return ((TLGen_User) currentObject).id;
         }
         return 0;
     }
 
+    private boolean customStatusColors;
+
+    // recolors the status in place (no rebind): only while it still shows one of the colors applied last
+    private void refreshStatusColors() {
+        if (customStatusColors) {
+            return;
+        }
+        final int color = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
+        final int onlineColor = Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourcesProvider);
+        if (color == statusColor && onlineColor == statusOnlineColor) {
+            return;
+        }
+        if (statusTextView != null) {
+            final int current = statusTextView.getTextColor();
+            if (current == statusColor) {
+                statusTextView.setTextColor(color);
+            } else if (current == statusOnlineColor) {
+                statusTextView.setTextColor(onlineColor);
+            }
+        }
+        statusColor = color;
+        statusOnlineColor = onlineColor;
+    }
+
     public void setStatusColors(int color, int onlineColor) {
+        customStatusColors = true;
         statusColor = color;
         statusOnlineColor = onlineColor;
     }
@@ -179,11 +242,17 @@ public class ManageChatUserCell extends FrameLayout {
         isAdmin = value;
     }
 
+    public void setUsernameSubtitle() {
+        subtitleUsername = true;
+    }
+
     public boolean hasAvatarSet() {
         return avatarImageView.getImageReceiver().hasNotThumb();
     }
 
     public void setNameColor(int color) {
+        // the caller owns the name color now: drop the default key binding
+        ThemeBind.clear(nameTextView);
         nameTextView.setTextColor(color);
     }
 
@@ -191,12 +260,99 @@ public class ManageChatUserCell extends FrameLayout {
         dividerColor = key;
     }
 
-    public void update(int mask) {
-        if (currentObject == null) {
+    private boolean observingSelfStatus;
+    private final Runnable selfStatusListener = this::updateSelfStatusText;
+
+    private boolean isShowingSelfStatus() {
+        if (currentStatus != null || !(currentObject instanceof TLGen_User)) {
+            return false;
+        }
+        TLGen_User user = (TLGen_User) currentObject;
+        if (user.bot || user.id != UserConfig.getInstance(currentAccount).getClientUserId()) {
+            return false;
+        }
+        return !subtitleUsername || TextUtils.isEmpty(DialogObject.getPublicUsername(user));
+    }
+
+    private void updateUserStatus(TLGen_User currentUser, boolean requestRefresh) {
+        final String username = DialogObject.getPublicUsername(currentUser);
+        if (currentUser.bot) {
+            statusTextView.setTextColor(statusColor);
+            if (subtitleUsername && !TextUtils.isEmpty(username)) {
+                statusTextView.setText(username);
+            } else if (currentUser.bot_chat_history || isAdmin) {
+                statusTextView.setText(LocaleController.getString(R.string.BotStatusRead));
+            } else {
+                statusTextView.setText(LocaleController.getString(R.string.BotStatusCantRead));
+            }
             return;
         }
-        if (currentObject instanceof TLRPC.User) {
-            TLRPC.User currentUser = (TLRPC.User) currentObject;
+        if (subtitleUsername && !TextUtils.isEmpty(username)) {
+            statusTextView.setText(username);
+            statusTextView.setTextColor(statusColor);
+            return;
+        }
+        boolean isOnline;
+        if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId()) {
+            AyuGhostController ghost = AyuGhostController.getInstance(currentAccount);
+            if (requestRefresh) {
+                ghost.refreshSelfLastOnline(false);
+            }
+            isOnline = ghost.isSelfOnline();
+        } else {
+            isOnline = currentUser.status != null && currentUser.status.expires > ConnectionsManager.getInstance(currentAccount).getCurrentTime()
+                    || MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(currentUser.id);
+        }
+        if (isOnline) {
+            statusTextView.setTextColor(statusOnlineColor);
+            statusTextView.setText(LocaleController.getString(R.string.Online));
+        } else {
+            statusTextView.setTextColor(statusColor);
+            statusTextView.setText(LocaleController.formatUserStatus(currentAccount, currentUser));
+        }
+    }
+
+    private void updateSelfStatusText() {
+        if (isShowingSelfStatus()) {
+            updateUserStatus((TLGen_User) currentObject, false);
+        }
+    }
+
+    private void updateSelfStatusObserver(boolean attached) {
+        boolean shouldObserve = attached && isShowingSelfStatus();
+        if (shouldObserve == observingSelfStatus) {
+            return;
+        }
+        observingSelfStatus = shouldObserve;
+        if (shouldObserve) {
+            AyuGhostController.getInstance(currentAccount).addSelfStatusListener(selfStatusListener);
+        } else {
+            AyuGhostController.getInstance(currentAccount).removeSelfStatusListener(selfStatusListener);
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        updateSelfStatusObserver(true);
+        if (observingSelfStatus) {
+            updateUserStatus((TLGen_User) currentObject, true);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        updateSelfStatusObserver(false);
+    }
+
+    public void update(int mask) {
+        if (currentObject == null) {
+            updateSelfStatusObserver(false);
+            return;
+        }
+        if (currentObject instanceof TLGen_User) {
+            TLGen_User currentUser = (TLGen_User) currentObject;
 
             TLRPC.FileLocation photo = null;
             String newName = null;
@@ -231,7 +387,7 @@ public class ManageChatUserCell extends FrameLayout {
                 }
             }
 
-            avatarDrawable.setInfo(currentUser);
+            avatarDrawable.setInfo(currentAccount, currentUser);
             if (currentUser.status != null) {
                 lastStatus = currentUser.status.expires;
             } else {
@@ -243,33 +399,18 @@ public class ManageChatUserCell extends FrameLayout {
                 nameTextView.setText(currentName);
             } else {
                 lastName = newName == null ? UserObject.getUserName(currentUser) : newName;
-                nameTextView.setText(Emoji.replaceEmoji(lastName, nameTextView.getPaint().getFontMetricsInt(), AndroidUtilities.dp(15), false));
+                nameTextView.setText(Emoji.replaceEmoji(lastName, nameTextView.getPaint().getFontMetricsInt(), false));
             }
-            if (currrntStatus != null) {
+            if (currentStatus != null) {
                 statusTextView.setTextColor(statusColor);
-                statusTextView.setText(currrntStatus);
+                statusTextView.setText(currentStatus);
             } else {
-                if (currentUser.bot) {
-                    statusTextView.setTextColor(statusColor);
-                    if (currentUser.bot_chat_history || isAdmin) {
-                        statusTextView.setText(LocaleController.getString("BotStatusRead", R.string.BotStatusRead));
-                    } else {
-                        statusTextView.setText(LocaleController.getString("BotStatusCantRead", R.string.BotStatusCantRead));
-                    }
-                } else {
-                    if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId() || currentUser.status != null && currentUser.status.expires > ConnectionsManager.getInstance(currentAccount).getCurrentTime() || MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(currentUser.id)) {
-                        statusTextView.setTextColor(statusOnlineColor);
-                        statusTextView.setText(LocaleController.getString("Online", R.string.Online));
-                    } else {
-                        statusTextView.setTextColor(statusColor);
-                        statusTextView.setText(LocaleController.formatUserStatus(currentAccount, currentUser));
-                    }
-                }
+                updateUserStatus(currentUser, true);
             }
             lastAvatar = photo;
             avatarImageView.setForUserOrChat(currentUser, avatarDrawable);
-        } else if (currentObject instanceof TLRPC.Chat) {
-            TLRPC.Chat currentChat = (TLRPC.Chat) currentObject;
+        } else if (currentObject instanceof TLGen_Chat) {
+            TLGen_Chat currentChat = (TLGen_Chat) currentObject;
 
             TLRPC.FileLocation photo = null;
             String newName = null;
@@ -295,7 +436,7 @@ public class ManageChatUserCell extends FrameLayout {
                 }
             }
 
-            avatarDrawable.setInfo(currentChat);
+            avatarDrawable.setInfo(currentAccount, currentChat);
 
             if (currentName != null) {
                 lastName = null;
@@ -304,9 +445,9 @@ public class ManageChatUserCell extends FrameLayout {
                 lastName = newName == null ? currentChat.title : newName;
                 nameTextView.setText(lastName);
             }
-            if (currrntStatus != null) {
+            if (currentStatus != null) {
                 statusTextView.setTextColor(statusColor);
-                statusTextView.setText(currrntStatus);
+                statusTextView.setText(currentStatus);
             } else {
                 statusTextView.setTextColor(statusColor);
                 if (currentChat.participants_count != 0) {
@@ -316,11 +457,11 @@ public class ManageChatUserCell extends FrameLayout {
                         statusTextView.setText(LocaleController.formatPluralString("Members", currentChat.participants_count));
                     }
                 } else if (currentChat.has_geo) {
-                    statusTextView.setText(LocaleController.getString("MegaLocation", R.string.MegaLocation));
+                    statusTextView.setText(LocaleController.getString(R.string.MegaLocation));
                 } else if (!ChatObject.isPublic(currentChat)) {
-                    statusTextView.setText(LocaleController.getString("MegaPrivate", R.string.MegaPrivate));
+                    statusTextView.setText(LocaleController.getString(R.string.MegaPrivate));
                 } else {
-                    statusTextView.setText(LocaleController.getString("MegaPublic", R.string.MegaPublic));
+                    statusTextView.setText(LocaleController.getString(R.string.MegaPublic));
                 }
             }
             lastAvatar = photo;
@@ -328,10 +469,11 @@ public class ManageChatUserCell extends FrameLayout {
         } else if (currentObject instanceof Integer) {
             nameTextView.setText(currentName);
             statusTextView.setTextColor(statusColor);
-            statusTextView.setText(currrntStatus);
+            statusTextView.setText(currentStatus);
             avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_SHARES);
             avatarImageView.setImage(null, "50_50", avatarDrawable);
         }
+        updateSelfStatusObserver(isAttachedToWindow());
     }
 
     public void recycle() {
@@ -353,11 +495,20 @@ public class ManageChatUserCell extends FrameLayout {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (needDivider && !ExteraConfig.disableDividers) {
+        if (needDivider) {
             if (dividerColor >= 0) {
                 Theme.dividerExtraPaint.setColor(Theme.getColor(dividerColor, resourcesProvider));
             }
             canvas.drawLine(LocaleController.isRTL ? 0 : AndroidUtilities.dp(68), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? AndroidUtilities.dp(68) : 0), getMeasuredHeight() - 1, dividerColor >= 0 ? Theme.dividerExtraPaint : Theme.dividerPaint);
+        }
+    }
+
+    @Override
+    public void updateColors() {
+        try {
+            refreshStatusColors();
+        } catch (Exception e) {
+            FileLog.e(e);
         }
     }
 }

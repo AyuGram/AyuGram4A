@@ -17,6 +17,9 @@ import android.text.TextUtils;
 import androidx.core.app.RemoteInput;
 
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
+
+import java.util.ArrayList;
 
 public class WearReplyReceiver extends BroadcastReceiver {
 
@@ -33,53 +36,69 @@ public class WearReplyReceiver extends BroadcastReceiver {
         }
         long dialogId = intent.getLongExtra("dialog_id", 0);
         int maxId = intent.getIntExtra("max_id", 0);
-        int topicId = intent.getIntExtra("topic_id", 0);
+        long topicId = intent.getLongExtra("topic_id", 0);
         int currentAccount = intent.getIntExtra("currentAccount", 0);
+        int[] voiceMsgIds = intent.getIntArrayExtra("voice_msg_ids");
         if (dialogId == 0 || maxId == 0 || !UserConfig.isValidAccount(currentAccount)) {
             return;
         }
         AccountInstance accountInstance = AccountInstance.getInstance(currentAccount);
         if (DialogObject.isUserDialog(dialogId)) {
-            TLRPC.User user = accountInstance.getMessagesController().getUser(dialogId);
+            TLGen_User user = accountInstance.getMessagesController().getUser(dialogId);
             if (user == null) {
                 Utilities.globalQueue.postRunnable(() -> {
-                    TLRPC.User user1 = accountInstance.getMessagesStorage().getUserSync(dialogId);
+                    TLGen_User user1 = accountInstance.getMessagesStorage().getUserSync(dialogId);
                     AndroidUtilities.runOnUIThread(() -> {
                         accountInstance.getMessagesController().putUser(user1, true);
-                        sendMessage(accountInstance, text, dialogId, topicId, maxId);
+                        sendMessage(accountInstance, text, dialogId, topicId, maxId, voiceMsgIds);
                     });
                 });
                 return;
             }
         } else if (DialogObject.isChatDialog(dialogId)) {
-            TLRPC.Chat chat = accountInstance.getMessagesController().getChat(-dialogId);
+            TLGen_Chat chat = accountInstance.getMessagesController().getChat(-dialogId);
             if (chat == null) {
                 Utilities.globalQueue.postRunnable(() -> {
-                    TLRPC.Chat chat1 = accountInstance.getMessagesStorage().getChatSync(-dialogId);
+                    TLGen_Chat chat1 = accountInstance.getMessagesStorage().getChatSync(-dialogId);
                     AndroidUtilities.runOnUIThread(() -> {
                         accountInstance.getMessagesController().putChat(chat1, true);
-                        sendMessage(accountInstance, text, dialogId, topicId, maxId);
+                        sendMessage(accountInstance, text, dialogId, topicId, maxId, voiceMsgIds);
                     });
                 });
                 return;
             }
         }
-        sendMessage(accountInstance, text, dialogId, topicId, maxId);
+        sendMessage(accountInstance, text, dialogId, topicId, maxId, voiceMsgIds);
     }
 
-    private void sendMessage(AccountInstance accountInstance, CharSequence text, long dialog_id, int topicId, int max_id) {
+    private void sendMessage(AccountInstance accountInstance, CharSequence text, long dialog_id, long topicId, int max_id, int[] voiceMsgIds) {
         MessageObject replyToMsgId = null;
+        MessageObject replyToTopMsgId = null;
+        if (max_id != 0) {
+            TLRPC.TL_message replyMessage = new TLRPC.TL_message();
+            replyMessage.message = "";
+            replyMessage.id = max_id;
+            replyMessage.peer_id = accountInstance.getMessagesController().getPeer(dialog_id);
+            replyToMsgId = new MessageObject(accountInstance.getCurrentAccount(), replyMessage, false, false);
+        }
         if (topicId != 0) {
             TLRPC.TL_message topicStartMessage = new TLRPC.TL_message();
             topicStartMessage.message = "";
-            topicStartMessage.id = topicId;
+            topicStartMessage.id = (int) topicId;
             topicStartMessage.peer_id = accountInstance.getMessagesController().getPeer(dialog_id);
-            topicStartMessage.action = new TLRPC.TL_messageActionTopicCreate();
+            topicStartMessage.action = new TLGen_MessageAction_messageActionTopicCreate();
             topicStartMessage.action.title = "";
-            replyToMsgId = new MessageObject(accountInstance.getCurrentAccount(), topicStartMessage, false, false);
+            replyToTopMsgId = new MessageObject(accountInstance.getCurrentAccount(), topicStartMessage, false, false);
         }
 
-        accountInstance.getSendMessagesHelper().sendMessage(text.toString(), dialog_id, replyToMsgId, null, null, true, null, null, null, true, 0, null, false);
+        accountInstance.getSendMessagesHelper().sendMessage(SendMessagesHelper.SendMessageParams.of(text.toString(), dialog_id, replyToMsgId, replyToTopMsgId, null, true, null, null, null, true, 0, 0, null, false));
+
+        if (voiceMsgIds != null && voiceMsgIds.length > 0) {
+            ArrayList<Integer> ids = new ArrayList<>(voiceMsgIds.length);
+            for (int id : voiceMsgIds) ids.add(id);
+            accountInstance.getMessagesStorage().markVoiceMessageContentAsRead(dialog_id, ids);
+        }
+
         //TODO handle topics
         if (topicId == 0) {
             accountInstance.getMessagesController().markDialogAsRead(dialog_id, max_id, max_id, 0, false, topicId, 0, true, 0);

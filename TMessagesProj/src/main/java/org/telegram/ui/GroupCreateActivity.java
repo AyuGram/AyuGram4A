@@ -8,49 +8,43 @@
 
 package org.telegram.ui;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
+import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.LocaleController.getString;
+
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
-import android.animation.StateListAnimator;
-import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Outline;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
+import android.graphics.Paint;
 import android.graphics.Rect;
-import android.graphics.drawable.Drawable;
+import android.graphics.RectF;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
-import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
-import android.util.TypedValue;
-import android.view.ActionMode;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.Menu;
-import android.view.MenuItem;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
-import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
-import android.widget.ImageView;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 
-import androidx.annotation.Keep;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.collection.LongSparseArray;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
@@ -59,291 +53,178 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Adapters.SearchAdapterHelper;
 import org.telegram.ui.Cells.CheckBoxCell;
+import org.telegram.ui.Cells.GraySectionCell;
 import org.telegram.ui.Cells.GroupCreateSectionCell;
 import org.telegram.ui.Cells.GroupCreateUserCell;
 import org.telegram.ui.Cells.TextCell;
+import org.telegram.ui.Components.ForegroundColorSpanThemable;
+import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.ColoredImageSpan;
+import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.FlickerLoadingView;
-import org.telegram.ui.Components.GroupCreateDividerItemDecoration;
+import org.telegram.ui.Components.FragmentFloatingButton;
+import org.telegram.ui.Components.FragmentSearchField;
+import org.telegram.ui.Components.FragmentSpansContainer;
 import org.telegram.ui.Components.GroupCreateSpan;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.PermanentLinkBottomSheet;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.StickerEmptyView;
 import org.telegram.ui.Components.TypefaceSpan;
-import org.telegram.ui.Components.VerticalPositionAutoAnimator;
+import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
+import org.telegram.ui.Components.blur3.ViewGroupPartRenderer;
+import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
+import org.telegram.utils.glass.source.GlassSourceRenderNode;
+import org.telegram.ui.Components.inset.WindowAnimatedInsetsProvider;
+import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.HashSet;
 
-import com.exteragram.messenger.ExteraConfig;
-import com.exteragram.messenger.utils.CanvasUtils;
+import me.vkryl.android.animator.BoolAnimator;
+import me.vkryl.android.animator.FactorAnimator;
 
-public class GroupCreateActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, View.OnClickListener {
+public class GroupCreateActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target, View.OnClickListener, WindowAnimatedInsetsProvider.Listener {
+    private final int ADDITIONAL_LIST_HEIGHT_DP = Build.VERSION.SDK_INT >= 31 ? 48 : 0;
 
-    private ScrollView scrollView;
-    private SpansContainer spansContainer;
-    private EditTextBoldCursor editText;
+    private static final int ANIMATOR_ID_SELECTED_CONTAINER_HEIGHT = 3;
+    private static final int ANIMATOR_ID_CALL_BUTTONS_VISIBLE = 4;
+
+    private final FactorAnimator animatorSelectorContainerHeight = new FactorAnimator(ANIMATOR_ID_SELECTED_CONTAINER_HEIGHT,
+        this, CubicBezierInterpolator.EASE_OUT_QUINT, 350);
+    private final BoolAnimator animatorCallButtonsVisible = new BoolAnimator(ANIMATOR_ID_CALL_BUTTONS_VISIBLE,
+            this, CubicBezierInterpolator.EASE_OUT_QUINT, 350);
+
+    private View actionBarBackgroundView;
+    private HeaderShadowView headerShadowView;
+    private FragmentSearchField searchField;
+
+    private FragmentSpansContainer spansContainer;
+
     private RecyclerListView listView;
+    private LinearLayoutManager layoutManager;
     private StickerEmptyView emptyView;
     private GroupCreateAdapter adapter;
     private GroupCreateActivityDelegate delegate;
     private ContactsAddActivityDelegate delegate2;
-    private GroupCreateDividerItemDecoration itemDecoration;
-    private AnimatorSet currentDoneButtonAnimation;
-    private ImageView floatingButton;
+    private FragmentFloatingButton floatingButton;
     private boolean doneButtonVisible;
-    private boolean ignoreScrollEvent;
+    private FrameLayout buttonsContainer;
 
-    private int measuredContainerHeight;
-    private int containerHeight;
-
-    private long chatId;
-    private long channelId;
-    private TLRPC.ChatFull info;
+    private final long chatId;
+    private final long channelId;
+    private TLGen_ChatFull info;
 
     private LongSparseArray<TLObject> ignoreUsers;
 
-    private int maxCount = getMessagesController().maxMegagroupCount;
-    private int chatType = ChatObject.CHAT_TYPE_CHAT;
-    private boolean forImport;
-    private boolean isAlwaysShare;
-    private boolean isNeverShare;
-    private boolean addToGroup;
+    private final int maxCount;
+    private String customTitle;
+    private final int chatType;
+    private final boolean forImport;
+    private final boolean isAlwaysShare;
+    private final boolean isNeverShare;
+    private final boolean isCall;
+    private final boolean addToGroup;
     private boolean searchWas;
     private boolean searching;
-    private int chatAddType;
+    private final int chatAddType;
+    private final boolean allowPremium;
+    private final boolean allowMiniApps;
+    private GroupCreateSpan selectedPremium;
+    private GroupCreateSpan selectedMiniApps;
     private LongSparseArray<GroupCreateSpan> selectedContacts = new LongSparseArray<>();
     private ArrayList<GroupCreateSpan> allSpans = new ArrayList<>();
     private GroupCreateSpan currentDeletingSpan;
 
-    private int fieldY;
+    public void setTitle(String title) {
+        this.customTitle = title;
+    }
 
-    private AnimatorSet currentAnimation;
     int maxSize;
 
     private final static int done_button = 1;
     private PermanentLinkBottomSheet sharedLinkBottomSheet;
 
     public interface GroupCreateActivityDelegate {
-        void didSelectUsers(ArrayList<Long> ids);
-    }
-
-    public interface GroupCreateActivityImportDelegate {
-        void didCreateChat(int id);
+        void didSelectUsers(boolean withPremium, boolean withMiniApps, ArrayList<Long> ids);
     }
 
     public interface ContactsAddActivityDelegate {
-        void didSelectUsers(ArrayList<TLRPC.User> users, int fwdCount);
+        void didSelectUsers(ArrayList<TLGen_User> users, int fwdCount);
 
-        default void needAddBot(TLRPC.User user) {
+        default void needAddBot(TLGen_User user) {
 
         }
     }
 
-    private class SpansContainer extends ViewGroup {
+    private boolean showDiscardConfirm;
+    public void setShowDiscardConfirm(boolean show) {
+        this.showDiscardConfirm = show;
+    }
 
-        private boolean animationStarted;
-        private ArrayList<Animator> animators = new ArrayList<>();
-        private View addingSpan;
-        private View removingSpan;
-        private int animationIndex = -1;
+    private final HashSet<Long> initialIds = new HashSet<>();
+    private boolean initialPremium, initialMiniApps;
 
-        public SpansContainer(Context context) {
-            super(context);
+    private ArrayList<Long> toSelectIds;
+    private boolean toSelectPremium;
+    private boolean toSelectMiniApps;
+    public void select(ArrayList<Long> ids, boolean premium, boolean miniApps) {
+        initialIds.clear();
+        initialIds.addAll(ids);
+        initialPremium = premium;
+        initialMiniApps = miniApps;
+        if (spansContainer == null) {
+            toSelectIds = ids;
+            toSelectPremium = premium;
+            toSelectMiniApps = miniApps;
+            return;
         }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            int count = getChildCount();
-            int width = MeasureSpec.getSize(widthMeasureSpec);
-            int maxWidth = width - AndroidUtilities.dp(26);
-            int currentLineWidth = 0;
-            int y = AndroidUtilities.dp(10);
-            int allCurrentLineWidth = 0;
-            int allY = AndroidUtilities.dp(10);
-            int x;
-            for (int a = 0; a < count; a++) {
-                View child = getChildAt(a);
-                if (!(child instanceof GroupCreateSpan)) {
-                    continue;
-                }
-                child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(32), MeasureSpec.EXACTLY));
-                if (child != removingSpan && currentLineWidth + child.getMeasuredWidth() > maxWidth) {
-                    y += child.getMeasuredHeight() + AndroidUtilities.dp(8);
-                    currentLineWidth = 0;
-                }
-                if (allCurrentLineWidth + child.getMeasuredWidth() > maxWidth) {
-                    allY += child.getMeasuredHeight() + AndroidUtilities.dp(8);
-                    allCurrentLineWidth = 0;
-                }
-                x = AndroidUtilities.dp(13) + currentLineWidth;
-                if (!animationStarted) {
-                    if (child == removingSpan) {
-                        child.setTranslationX(AndroidUtilities.dp(13) + allCurrentLineWidth);
-                        child.setTranslationY(allY);
-                    } else if (removingSpan != null) {
-                        if (child.getTranslationX() != x) {
-                            animators.add(ObjectAnimator.ofFloat(child, "translationX", x));
-                        }
-                        if (child.getTranslationY() != y) {
-                            animators.add(ObjectAnimator.ofFloat(child, "translationY", y));
-                        }
-                    } else {
-                        child.setTranslationX(x);
-                        child.setTranslationY(y);
-                    }
-                }
-                if (child != removingSpan) {
-                    currentLineWidth += child.getMeasuredWidth() + AndroidUtilities.dp(9);
-                }
-                allCurrentLineWidth += child.getMeasuredWidth() + AndroidUtilities.dp(9);
-            }
-            int minWidth;
-            if (AndroidUtilities.isTablet()) {
-                minWidth = AndroidUtilities.dp(530 - 26 - 18 - 57 * 2) / 3;
+        if (premium && selectedPremium == null) {
+            selectedPremium = new GroupCreateSpan(getContext(), "premium");
+            spansContainer.addSpan(selectedPremium);
+            selectedPremium.setOnClickListener(GroupCreateActivity.this);
+        } else if (!premium && selectedPremium != null) {
+            spansContainer.removeSpan(selectedPremium);
+            selectedPremium = null;
+        }
+        if (miniApps && selectedMiniApps == null) {
+            selectedMiniApps = new GroupCreateSpan(getContext(), "miniApps");
+            spansContainer.addSpan(selectedMiniApps);
+            selectedMiniApps.setOnClickListener(GroupCreateActivity.this);
+        } else if (!miniApps && selectedMiniApps != null) {
+            spansContainer.removeSpan(selectedMiniApps);
+            selectedMiniApps = null;
+        }
+        for (long id : ids) {
+            TLObject obj;
+            if (id < 0) {
+                obj = getMessagesController().getChat(-id);
             } else {
-                minWidth = (Math.min(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y) - AndroidUtilities.dp(26 + 18 + 57 * 2)) / 3;
+                obj = getMessagesController().getUser(id);
             }
-            if (maxWidth - currentLineWidth < minWidth) {
-                currentLineWidth = 0;
-                y += AndroidUtilities.dp(32 + 8);
-            }
-            if (maxWidth - allCurrentLineWidth < minWidth) {
-                allY += AndroidUtilities.dp(32 + 8);
-            }
-            editText.measure(MeasureSpec.makeMeasureSpec(maxWidth - currentLineWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(32), MeasureSpec.EXACTLY));
-            if (!animationStarted) {
-                int currentHeight = allY + AndroidUtilities.dp(32 + 10);
-                int fieldX = currentLineWidth + AndroidUtilities.dp(16);
-                fieldY = y;
-                if (currentAnimation != null) {
-                    int resultHeight = y + AndroidUtilities.dp(32 + 10);
-                    if (containerHeight != resultHeight) {
-                        animators.add(ObjectAnimator.ofInt(GroupCreateActivity.this, "containerHeight", resultHeight));
-                    }
-                    measuredContainerHeight = Math.max(containerHeight, resultHeight);
-                    if (editText.getTranslationX() != fieldX) {
-                        animators.add(ObjectAnimator.ofFloat(editText, "translationX", fieldX));
-                    }
-                    if (editText.getTranslationY() != fieldY) {
-                        animators.add(ObjectAnimator.ofFloat(editText, "translationY", fieldY));
-                    }
-                    editText.setAllowDrawCursor(false);
-                    currentAnimation.playTogether(animators);
-                    currentAnimation.addListener(new AnimatorListenerAdapter() {
-                        @Override
-                        public void onAnimationEnd(Animator animation) {
-                            getNotificationCenter().onAnimationFinish(animationIndex);
-                            requestLayout();
-                        }
-                    });
-                    animationIndex = getNotificationCenter().setAnimationInProgress(animationIndex, null);
-                    currentAnimation.start();
-                    animationStarted = true;
-                } else {
-                    measuredContainerHeight = containerHeight = currentHeight;
-                    editText.setTranslationX(fieldX);
-                    editText.setTranslationY(fieldY);
-                }
-            } else if (currentAnimation != null) {
-                if (!ignoreScrollEvent && removingSpan == null) {
-                    editText.bringPointIntoView(editText.getSelectionStart());
-                }
-            }
-            setMeasuredDimension(width, measuredContainerHeight);
-            listView.setTranslationY(0);
+            if (obj == null) continue;
+            GroupCreateSpan span = new GroupCreateSpan(getContext(), obj);
+            spansContainer.addSpan(span);
+            span.setOnClickListener(this);
         }
-
-        @Override
-        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-            int count = getChildCount();
-            for (int a = 0; a < count; a++) {
-                View child = getChildAt(a);
-                child.layout(0, 0, child.getMeasuredWidth(), child.getMeasuredHeight());
-            }
-        }
-
-        public void addSpan(final GroupCreateSpan span) {
-            allSpans.add(span);
-            selectedContacts.put(span.getUid(), span);
-
-            editText.setHintVisible(false, TextUtils.isEmpty(editText.getText()));
-            if (currentAnimation != null && currentAnimation.isRunning()) {
-                currentAnimation.setupEndValues();
-                currentAnimation.cancel();
-            }
-            animationStarted = false;
-            currentAnimation = new AnimatorSet();
-            currentAnimation.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animator) {
-                    addingSpan = null;
-                    currentAnimation = null;
-                    animationStarted = false;
-                    editText.setAllowDrawCursor(true);
-                }
-            });
-            currentAnimation.setDuration(150);
-            addingSpan = span;
-            animators.clear();
-            animators.add(ObjectAnimator.ofFloat(addingSpan, View.SCALE_X, 0.01f, 1.0f));
-            animators.add(ObjectAnimator.ofFloat(addingSpan, View.SCALE_Y, 0.01f, 1.0f));
-            animators.add(ObjectAnimator.ofFloat(addingSpan, View.ALPHA, 0.0f, 1.0f));
-            addView(span);
-        }
-
-        public void removeSpan(final GroupCreateSpan span) {
-            ignoreScrollEvent = true;
-            selectedContacts.remove(span.getUid());
-            allSpans.remove(span);
-            span.setOnClickListener(null);
-
-            if (currentAnimation != null) {
-                currentAnimation.setupEndValues();
-                currentAnimation.cancel();
-            }
-            animationStarted = false;
-            currentAnimation = new AnimatorSet();
-            currentAnimation.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animator) {
-                    removeView(span);
-                    removingSpan = null;
-                    currentAnimation = null;
-                    animationStarted = false;
-                    editText.setAllowDrawCursor(true);
-                    if (allSpans.isEmpty()) {
-                        editText.setHintVisible(true, true);
-                    }
-                }
-            });
-            currentAnimation.setDuration(150);
-            removingSpan = span;
-            animators.clear();
-            animators.add(ObjectAnimator.ofFloat(removingSpan, View.SCALE_X, 1.0f, 0.01f));
-            animators.add(ObjectAnimator.ofFloat(removingSpan, View.SCALE_Y, 1.0f, 0.01f));
-            animators.add(ObjectAnimator.ofFloat(removingSpan, View.ALPHA, 1.0f, 0.0f));
-            requestLayout();
-        }
-    }
-
-    public GroupCreateActivity() {
-        super();
+        spansContainer.endAnimation();
+        AndroidUtilities.updateVisibleRows(listView);
     }
 
     public GroupCreateActivity(Bundle args) {
@@ -352,22 +233,35 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         forImport = args.getBoolean("forImport", false);
         isAlwaysShare = args.getBoolean("isAlwaysShare", false);
         isNeverShare = args.getBoolean("isNeverShare", false);
+        isCall = args.getBoolean("isCall", false);
         addToGroup = args.getBoolean("addToGroup", false);
         chatAddType = args.getInt("chatAddType", 0);
+        allowPremium = args.getBoolean("allowPremium", false);
+        allowMiniApps = args.getBoolean("allowMiniapps", false);
         chatId = args.getLong("chatId");
         channelId = args.getLong("channelId");
         if (isAlwaysShare || isNeverShare || addToGroup) {
             maxCount = 0;
+        } else if (isCall) {
+            maxCount = getMessagesController().config.conferenceCallSizeLimit.get() - 1;
         } else {
             maxCount = chatType == ChatObject.CHAT_TYPE_CHAT ? getMessagesController().maxMegagroupCount : getMessagesController().maxBroadcastCount;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            scrollableViewNoiseSuppressor = new DownscaleScrollableNoiseSuppressor();
+            iBlur3SourceGlassFrosted = new GlassSourceRenderNode(null);
+        } else {
+            scrollableViewNoiseSuppressor = null;
+            iBlur3SourceGlassFrosted = null;
         }
     }
 
     @Override
     public boolean onFragmentCreate() {
-        getNotificationCenter().addObserver(this, NotificationCenter.contactsDidLoad);
-        getNotificationCenter().addObserver(this, NotificationCenter.updateInterfaces);
-        getNotificationCenter().addObserver(this, NotificationCenter.chatDidCreated);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.contactsDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.chatDidCreated);
 
         getUserConfig().loadGlobalTTl();
         return super.onFragmentCreate();
@@ -411,208 +305,152 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             doneButtonVisible = !addToGroup;
         }
 
+        actionBar.setBackgroundColor(0);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(true);
-        if (chatType == ChatObject.CHAT_TYPE_CHANNEL) {
-            actionBar.setTitle(LocaleController.getString("ChannelAddSubscribers", R.string.ChannelAddSubscribers));
-        } else {
-            if (addToGroup) {
-                if (channelId != 0) {
-                    actionBar.setTitle(LocaleController.getString("ChannelAddSubscribers", R.string.ChannelAddSubscribers));
-                } else {
-                    actionBar.setTitle(LocaleController.getString("GroupAddMembers", R.string.GroupAddMembers));
-                }
-            } else if (isAlwaysShare) {
-                if (chatAddType == 2) {
-                    actionBar.setTitle(LocaleController.getString("FilterAlwaysShow", R.string.FilterAlwaysShow));
-                } else if (chatAddType == 1) {
-                    actionBar.setTitle(LocaleController.getString("AlwaysAllow", R.string.AlwaysAllow));
-                } else {
-                    actionBar.setTitle(LocaleController.getString("AlwaysShareWithTitle", R.string.AlwaysShareWithTitle));
-                }
-            } else if (isNeverShare) {
-                if (chatAddType == 2) {
-                    actionBar.setTitle(LocaleController.getString("FilterNeverShow", R.string.FilterNeverShow));
-                } else if (chatAddType == 1) {
-                    actionBar.setTitle(LocaleController.getString("NeverAllow", R.string.NeverAllow));
-                } else {
-                    actionBar.setTitle(LocaleController.getString("NeverShareWithTitle", R.string.NeverShareWithTitle));
-                }
+        if (!TextUtils.isEmpty(customTitle)) {
+            actionBar.setTitle(customTitle);
+        } else if (chatType == ChatObject.CHAT_TYPE_CHANNEL) {
+            actionBar.setTitle(getString(R.string.ChannelAddSubscribers));
+        } else if (isCall) {
+            actionBar.setTitle(getString(R.string.NewCall));
+        } else if (addToGroup) {
+            if (channelId != 0) {
+                actionBar.setTitle(getString(R.string.ChannelAddSubscribers));
             } else {
-                actionBar.setTitle(chatType == ChatObject.CHAT_TYPE_CHAT ? LocaleController.getString("NewGroup", R.string.NewGroup) : LocaleController.getString("NewBroadcastList", R.string.NewBroadcastList));
+                actionBar.setTitle(getString(R.string.GroupAddMembers));
             }
+        } else if (isAlwaysShare) {
+            if (chatAddType == 2) {
+                actionBar.setTitle(getString(R.string.FilterAlwaysShow));
+            } else if (chatAddType == 1) {
+                actionBar.setTitle(getString(R.string.AlwaysAllow));
+            } else {
+                actionBar.setTitle(getString(R.string.AlwaysShareWithTitle));
+            }
+        } else if (isNeverShare) {
+            if (chatAddType == 2) {
+                actionBar.setTitle(getString(R.string.FilterNeverShow));
+            } else if (chatAddType == 1) {
+                actionBar.setTitle(getString(R.string.NeverAllow));
+            } else {
+                actionBar.setTitle(getString(R.string.NeverShareWithTitle));
+            }
+        } else {
+            actionBar.setTitle(chatType == ChatObject.CHAT_TYPE_CHAT ? getString(R.string.NewGroup) : getString(R.string.NewBroadcastList));
         }
 
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
-                    finishFragment();
+                    if (checkDiscard(true)) {
+                        finishFragment();
+                    }
                 } else if (id == done_button) {
                     onDonePressed(true);
                 }
             }
         });
 
-        fragmentView = new ViewGroup(context) {
-
-            private VerticalPositionAutoAnimator verticalPositionAutoAnimator;
-
+        searchField = new FragmentSearchField(context, resourceProvider);
+        FrameLayout contentView;
+        fragmentView = contentView = new FrameLayout(context) {
             @Override
-            public void onViewAdded(View child) {
-                if (child == floatingButton && verticalPositionAutoAnimator == null) {
-                    verticalPositionAutoAnimator = VerticalPositionAutoAnimator.attach(child);
+            protected void dispatchDraw(@NonNull Canvas canvas) {
+                if (Build.VERSION.SDK_INT >= 31 && scrollableViewNoiseSuppressor != null) {
+                    blur3_InvalidateBlur();
+                    final int width = getMeasuredWidth();
+                    final int height = getMeasuredHeight();
+                    if (iBlur3SourceGlassFrosted != null && !iBlur3SourceGlassFrosted.inRecording()) {
+                        if (iBlur3SourceGlassFrosted.needUpdateDisplayList(width, height) || iBlur3Invalidated) {
+                            final Canvas c = iBlur3SourceGlassFrosted.beginRecording(width, height);
+                            scrollableViewNoiseSuppressor.draw(c, DownscaleScrollableNoiseSuppressor.DRAW_FROSTED_GLASS);
+                            iBlur3SourceGlassFrosted.endRecording();
+                        }
+                    }
+                    iBlur3Invalidated = false;
                 }
-            }
 
-            @Override
-            protected void onAttachedToWindow() {
-                super.onAttachedToWindow();
-                if (verticalPositionAutoAnimator != null) {
-                    verticalPositionAutoAnimator.ignoreNextLayout();
-                }
+                super.dispatchDraw(canvas);
+                AndroidUtilities.drawNavigationBarProtection(canvas, this, getThemedColor(Theme.key_windowBackgroundWhite), navigationBarHeight);
             }
 
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int width = MeasureSpec.getSize(widthMeasureSpec);
-                int height = MeasureSpec.getSize(heightMeasureSpec);
-                setMeasuredDimension(width, height);
+                final int width = MeasureSpec.getSize(widthMeasureSpec);
+                final int height = MeasureSpec.getSize(heightMeasureSpec);
                 if (AndroidUtilities.isTablet() || height > width) {
-                    maxSize = AndroidUtilities.dp(144);
+                    maxSize = dp(144);
                 } else {
-                    maxSize = AndroidUtilities.dp(56);
+                    maxSize = dp(56);
                 }
 
-                scrollView.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(maxSize, MeasureSpec.AT_MOST));
-                listView.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height - scrollView.getMeasuredHeight(), MeasureSpec.EXACTLY));
-                emptyView.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height - scrollView.getMeasuredHeight(), MeasureSpec.EXACTLY));
-                if (floatingButton != null) {
-                    int w = AndroidUtilities.dp(56);
-                    floatingButton.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY));
-                }
+                measureChildWithMargins(actionBar, widthMeasureSpec, 0, heightMeasureSpec, 0);
+                ((MarginLayoutParams) emptyView.getLayoutParams()).topMargin = actionBar.getMeasuredHeight() + dp(DialogsActivity.SEARCH_FIELD_HEIGHT);
+                ((MarginLayoutParams) headerShadowView.getLayoutParams()).topMargin = actionBar.getMeasuredHeight();
+                ((MarginLayoutParams) searchField.getLayoutParams()).topMargin = actionBar.getMeasuredHeight();
+                ((MarginLayoutParams) spansContainer.getLayoutParams()).topMargin = actionBar.getMeasuredHeight();
+                spansContainer.getLayoutParams().height = maxSize;
+
+                MarginLayoutParams lp = (MarginLayoutParams) actionBarBackgroundView.getLayoutParams();
+                lp.height = actionBar.getMeasuredHeight() + dp(DialogsActivity.SEARCH_FIELD_HEIGHT + 5) + maxSize;
+
+                checkUi_listViewPadding();
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             }
 
             @Override
             protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-                scrollView.layout(0, 0, scrollView.getMeasuredWidth(), scrollView.getMeasuredHeight());
-                listView.layout(0, scrollView.getMeasuredHeight(), listView.getMeasuredWidth(), scrollView.getMeasuredHeight() + listView.getMeasuredHeight());
-                emptyView.layout(0, scrollView.getMeasuredHeight(), emptyView.getMeasuredWidth(), scrollView.getMeasuredHeight() + emptyView.getMeasuredHeight());
+                super.onLayout(changed, left, top, right, bottom);
 
-                if (floatingButton != null) {
-                    int l = LocaleController.isRTL ? AndroidUtilities.dp(14) : (right - left) - AndroidUtilities.dp(14) - floatingButton.getMeasuredWidth();
-                    int t = bottom - top - AndroidUtilities.dp(14) - floatingButton.getMeasuredHeight();
-                    floatingButton.layout(l, t, l + floatingButton.getMeasuredWidth(), t + floatingButton.getMeasuredHeight());
-                }
-            }
-
-            @Override
-            protected void dispatchDraw(Canvas canvas) {
-                super.dispatchDraw(canvas);
-                parentLayout.drawHeaderShadow(canvas, Math.min(maxSize, measuredContainerHeight + containerHeight - measuredContainerHeight));
-            }
-
-            @Override
-            protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
-                if (child == listView) {
-                    canvas.save();
-                    canvas.clipRect(child.getLeft(), Math.min(maxSize, measuredContainerHeight + containerHeight - measuredContainerHeight), child.getRight(), child.getBottom());
-                    boolean result = super.drawChild(canvas, child, drawingTime);
-                    canvas.restore();
-                    return result;
-                } else if (child == scrollView) {
-                    canvas.save();
-                    canvas.clipRect(child.getLeft(), child.getTop(), child.getRight(), Math.min(maxSize, measuredContainerHeight + containerHeight - measuredContainerHeight));
-                    boolean result = super.drawChild(canvas, child, drawingTime);
-                    canvas.restore();
-                    return result;
-                } else {
-                    return super.drawChild(canvas, child, drawingTime);
-                }
+                checkUi_bottomButtons();
+                checkUi_floatingButton();
+                checkUi_searchFieldY();
+                checkUi_listClip();
+                checkUi_headerShadowY();
             }
         };
-        ViewGroup frameLayout = (ViewGroup) fragmentView;
-        frameLayout.setFocusableInTouchMode(true);
-        frameLayout.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        contentView.setFocusableInTouchMode(true);
+        contentView.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
 
-        scrollView = new ScrollView(context) {
+        spansContainer = new FragmentSpansContainer(context, currentAccount) {
             @Override
-            public boolean requestChildRectangleOnScreen(View child, Rect rectangle, boolean immediate) {
-                if (ignoreScrollEvent) {
-                    ignoreScrollEvent = false;
-                    return false;
+            public void addSpan(GroupCreateSpan span) {
+                super.addSpan(span);
+                updateButtonsVisibility();
+            }
+
+            @Override
+            public void removeSpan(GroupCreateSpan span) {
+                if (span == selectedPremium) {
+                    selectedPremium = null;
                 }
-                rectangle.offset(child.getLeft() - child.getScrollX(), child.getTop() - child.getScrollY());
-                rectangle.top += fieldY + AndroidUtilities.dp(20);
-                rectangle.bottom += fieldY + AndroidUtilities.dp(50);
-                return super.requestChildRectangleOnScreen(child, rectangle, immediate);
+                if (span == selectedMiniApps) {
+                    selectedMiniApps = null;
+                }
+                super.removeSpan(span);
+                updateButtonsVisibility();
+            }
+
+            @Override
+            public void removeAllSpans(boolean animated) {
+                super.removeAllSpans(animated);
+                updateButtonsVisibility();
             }
         };
-        scrollView.setClipChildren(false);
-        frameLayout.setClipChildren(false);
-        scrollView.setVerticalScrollBarEnabled(false);
-        AndroidUtilities.setScrollViewEdgeEffectColor(scrollView, Theme.getColor(Theme.key_windowBackgroundWhite));
-        frameLayout.addView(scrollView);
-
-        spansContainer = new SpansContainer(context);
-        scrollView.addView(spansContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        spansContainer.setOnClickListener(v -> {
-            editText.clearFocus();
-            editText.requestFocus();
-            AndroidUtilities.showKeyboard(editText);
+        spansContainer.setDelegate(height -> animatorSelectorContainerHeight.animateTo(Math.min(height, maxSize)));
+        spansContainer.getSpansContainer().setOnClickListener(v -> {
+            searchField.editText.clearFocus();
+            searchField.editText.requestFocus();
+            AndroidUtilities.showKeyboard(searchField.editText);
         });
+        selectedContacts = spansContainer.selectedContacts;
+        allSpans = spansContainer.allSpans;
 
-        editText = new EditTextBoldCursor(context) {
-            @Override
-            public boolean onTouchEvent(MotionEvent event) {
-                if (currentDeletingSpan != null) {
-                    currentDeletingSpan.cancelDeleteAnimation();
-                    currentDeletingSpan = null;
-                }
-                if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                    if (!AndroidUtilities.showKeyboard(this)) {
-                        clearFocus();
-                        requestFocus();
-                    }
-                }
-                return super.onTouchEvent(event);
-            }
-        };
-        editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        editText.setHintColor(Theme.getColor(Theme.key_groupcreate_hintText));
-        editText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        editText.setCursorColor(Theme.getColor(Theme.key_groupcreate_cursor));
-        editText.setCursorWidth(1.5f);
-        editText.setInputType(InputType.TYPE_TEXT_VARIATION_FILTER | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        editText.setSingleLine(true);
-        editText.setBackgroundDrawable(null);
-        editText.setVerticalScrollBarEnabled(false);
-        editText.setHorizontalScrollBarEnabled(false);
-        editText.setTextIsSelectable(false);
-        editText.setPadding(0, 0, 0, 0);
-        editText.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        editText.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
-        spansContainer.addView(editText);
         updateEditTextHint();
-        editText.setCustomSelectionActionModeCallback(new ActionMode.Callback() {
-            public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
-                return false;
-            }
-
-            public void onDestroyActionMode(ActionMode mode) {
-
-            }
-
-            public boolean onCreateActionMode(ActionMode mode, Menu menu) {
-                return false;
-            }
-
-            public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
-                return false;
-            }
-        });
-        editText.setOnEditorActionListener((v, actionId, event) -> actionId == EditorInfo.IME_ACTION_DONE && onDonePressed(true));
-        editText.setOnKeyListener(new View.OnKeyListener() {
+        searchField.editText.setOnEditorActionListener((v, actionId, event) -> actionId == EditorInfo.IME_ACTION_DONE && onDonePressed(true));
+        searchField.editText.setOnKeyListener(new View.OnKeyListener() {
 
             private boolean wasEmpty;
 
@@ -620,7 +458,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             public boolean onKey(View v, int keyCode, KeyEvent event) {
                 if (keyCode == KeyEvent.KEYCODE_DEL) {
                     if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                        wasEmpty = editText.length() == 0;
+                        wasEmpty = searchField.editText.length() == 0;
                     } else if (event.getAction() == KeyEvent.ACTION_UP && wasEmpty && !allSpans.isEmpty()){
                         spansContainer.removeSpan(allSpans.get(allSpans.size() - 1));
                         updateHint();
@@ -631,7 +469,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 return false;
             }
         });
-        editText.addTextChangedListener(new TextWatcher() {
+        searchField.editText.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence charSequence, int start, int count, int after) {
 
@@ -644,22 +482,25 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
             @Override
             public void afterTextChanged(Editable editable) {
-                if (editText.length() != 0) {
+                if (searchField.editText.length() != 0) {
                     if (!adapter.searching) {
                         searching = true;
                         searchWas = true;
                         adapter.setSearching(true);
-                        itemDecoration.setSearching(true);
                         listView.setFastScrollVisible(false);
                         listView.setVerticalScrollBarEnabled(true);
                     }
-                    adapter.searchDialogs(editText.getText().toString());
+                    adapter.searchDialogs(searchField.editText.getText().toString());
                     emptyView.showProgress(true, false);
                 } else {
                     closeSearch();
                 }
             }
         });
+
+        if (toSelectIds != null) {
+            select(toSelectIds, toSelectPremium, toSelectMiniApps);
+        }
 
         FlickerLoadingView flickerLoadingView = new FlickerLoadingView(context);
         flickerLoadingView.setViewType(FlickerLoadingView.USERS_TYPE);
@@ -668,173 +509,321 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         emptyView = new StickerEmptyView(context, flickerLoadingView, StickerEmptyView.STICKER_TYPE_SEARCH);
         emptyView.addView(flickerLoadingView);
         emptyView.showProgress(true, false);
-        emptyView.title.setText(LocaleController.getString("NoResult", R.string.NoResult));
+        emptyView.title.setText(getString(R.string.NoResult));
 
-        frameLayout.addView(emptyView);
-
-        LinearLayoutManager linearLayoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false);
-
+        layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false);
         listView = new RecyclerListView(context);
         listView.setFastScrollEnabled(RecyclerListView.FastScroll.LETTER_TYPE);
         listView.setEmptyView(emptyView);
         listView.setAdapter(adapter = new GroupCreateAdapter(context));
-        listView.setLayoutManager(linearLayoutManager);
+        listView.setLayoutManager(layoutManager);
         listView.setVerticalScrollBarEnabled(false);
+        listView.setClipToPadding(false);
         listView.setVerticalScrollbarPosition(LocaleController.isRTL ? View.SCROLLBAR_POSITION_LEFT : View.SCROLLBAR_POSITION_RIGHT);
-        listView.addItemDecoration(itemDecoration = new GroupCreateDividerItemDecoration());
-        frameLayout.addView(listView);
+        contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 0, -ADDITIONAL_LIST_HEIGHT_DP, 0,  -ADDITIONAL_LIST_HEIGHT_DP));
+        contentView.addView(emptyView);
         listView.setOnItemClickListener((view, position) -> {
-            if (position == 0 && adapter.inviteViaLink != 0 && !adapter.searching) {
+            if (position == adapter.createCallLinkRow) {
+                CallLogActivity.createCallLink(context, currentAccount, resourceProvider, this::finishFragment);
+            } else if (position == 0 && adapter.inviteViaLink != 0 && !adapter.searching) {
                 sharedLinkBottomSheet = new PermanentLinkBottomSheet(context, false, this, info, chatId, channelId != 0);
                 showDialog(sharedLinkBottomSheet);
             } else if (view instanceof GroupCreateUserCell) {
                 GroupCreateUserCell cell = (GroupCreateUserCell) view;
+                if (cell.currentPremium) {
+                    if (selectedPremium == null) {
+                        selectedPremium = new GroupCreateSpan(searchField.editText.getContext(), "premium");
+                        spansContainer.addSpan(selectedPremium);
+                        selectedPremium.setOnClickListener(GroupCreateActivity.this);
+                    } else {
+                        spansContainer.removeSpan(selectedPremium);
+                        selectedPremium = null;
+                    }
+                    checkVisibleRows();
+                    return;
+                }
+                if (cell.currentMiniapps) {
+                    if (selectedMiniApps == null) {
+                        selectedMiniApps = new GroupCreateSpan(searchField.editText.getContext(), "miniapps");
+                        spansContainer.addSpan(selectedMiniApps);
+                        selectedMiniApps.setOnClickListener(GroupCreateActivity.this);
+                    } else {
+                        spansContainer.removeSpan(selectedMiniApps);
+                        selectedMiniApps = null;
+                    }
+                    checkVisibleRows();
+                    return;
+                }
                 Object object = cell.getObject();
                 long id;
-                if (object instanceof TLRPC.User) {
-                    id = ((TLRPC.User) object).id;
-                } else if (object instanceof TLRPC.Chat) {
-                    id = -((TLRPC.Chat) object).id;
+                if (object instanceof TLGen_User) {
+                    id = ((TLGen_User) object).id;
+                } else if (object instanceof TLGen_Chat) {
+                    id = -((TLGen_Chat) object).id;
                 } else {
                     return;
                 }
                 if (ignoreUsers != null && ignoreUsers.indexOfKey(id) >= 0) {
                     return;
                 }
-                boolean exists;
-                if (exists = selectedContacts.indexOfKey(id) >= 0) {
-                    GroupCreateSpan span = selectedContacts.get(id);
-                    spansContainer.removeSpan(span);
+                if (cell.isBlocked()) {
+                    showPremiumBlockedToast(cell, id);
+                    return;
+                }
+                final GroupCreateSpan selectedSpan = selectedContacts.get(id);
+                if (selectedSpan != null) {
+                    spansContainer.removeSpan(selectedSpan);
                 } else {
                     if (maxCount != 0 && selectedContacts.size() == maxCount) {
                         return;
                     }
                     if (chatType == ChatObject.CHAT_TYPE_CHAT && selectedContacts.size() == getMessagesController().maxGroupCount) {
                         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                        builder.setTitle(LocaleController.getString("AppName", R.string.AppName));
-                        builder.setMessage(LocaleController.getString("SoftUserLimitAlert", R.string.SoftUserLimitAlert));
-                        builder.setPositiveButton(LocaleController.getString("OK", R.string.OK), null);
+                        builder.setTitle(getString(R.string.AppName));
+                        builder.setMessage(getString(R.string.SoftUserLimitAlert));
+                        builder.setPositiveButton(getString(R.string.OK), null);
                         showDialog(builder.create());
                         return;
                     }
-                    if (object instanceof TLRPC.User) {
-                        TLRPC.User user = (TLRPC.User) object;
+                    if (object instanceof TLGen_User) {
+                        TLGen_User user = (TLGen_User) object;
                         if (addToGroup && user.bot) {
                             if (channelId == 0 && user.bot_nochats) {
                                 try {
-                                    BulletinFactory.of(this).createErrorBulletin(LocaleController.getString("BotCantJoinGroups", R.string.BotCantJoinGroups)).show();
+                                    BulletinFactory.of(this).createErrorBulletin(getString(R.string.BotCantJoinGroups)).show();
                                 } catch (Exception e) {
                                     FileLog.e(e);
                                 }
                                 return;
                             }
                             if (channelId != 0) {
-                                TLRPC.Chat chat = getMessagesController().getChat(channelId);
+                                TLGen_Chat chat = getMessagesController().getChat(channelId);
                                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                                 if (ChatObject.canAddAdmins(chat)) {
-                                    builder.setTitle(LocaleController.getString("AddBotAdminAlert", R.string.AddBotAdminAlert));
-                                    builder.setMessage(LocaleController.getString("AddBotAsAdmin", R.string.AddBotAsAdmin));
-                                    builder.setPositiveButton(LocaleController.getString("AddAsAdmin", R.string.AddAsAdmin), (dialogInterface, i) -> {
+                                    builder.setTitle(getString(R.string.AddBotAdminAlert));
+                                    builder.setMessage(getString(R.string.AddBotAsAdmin));
+                                    builder.setPositiveButton(getString(R.string.AddAsAdmin), (dialogInterface, i) -> {
                                         delegate2.needAddBot(user);
-                                        if (editText.length() > 0) {
-                                            editText.setText(null);
+                                        if (searchField.editText.length() > 0) {
+                                            searchField.editText.setText(null);
                                         }
                                     });
-                                    builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+                                    builder.setNegativeButton(getString(R.string.Cancel), null);
                                 } else {
-                                    builder.setMessage(LocaleController.getString("CantAddBotAsAdmin", R.string.CantAddBotAsAdmin));
-                                    builder.setPositiveButton(LocaleController.getString("OK", R.string.OK), null);
+                                    builder.setMessage(getString(R.string.CantAddBotAsAdmin));
+                                    builder.setPositiveButton(getString(R.string.OK), null);
                                 }
                                 showDialog(builder.create());
                                 return;
                             }
                         }
                         getMessagesController().putUser(user, !searching);
-                    } else {
-                        TLRPC.Chat chat = (TLRPC.Chat) object;
+                    } else if (object instanceof TLGen_Chat) {
+                        TLGen_Chat chat = (TLGen_Chat) object;
                         getMessagesController().putChat(chat, !searching);
                     }
-                    GroupCreateSpan span = new GroupCreateSpan(editText.getContext(), object);
+                    GroupCreateSpan span = new GroupCreateSpan(searchField.editText.getContext(), object);
                     spansContainer.addSpan(span);
                     span.setOnClickListener(GroupCreateActivity.this);
                 }
                 updateHint();
                 if (searching || searchWas) {
-                    AndroidUtilities.showKeyboard(editText);
+                    AndroidUtilities.showKeyboard(searchField.editText);
                 } else {
-                    cell.setChecked(!exists, true);
+                    checkVisibleRows();
                 }
-                if (editText.length() > 0) {
-                    editText.setText(null);
+                if (searchField.editText.length() > 0) {
+                    searchField.editText.setText(null);
                 }
             }
         });
         listView.setOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
-            public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
+            public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                final int firstVisibleItem = layoutManager.findFirstVisibleItemPosition();
+                final View topChild = listView.getChildAt(0);
+                final int firstViewTop = topChild != null ? topChild.getTop() : 0;
+
+                final boolean shadowVisible = !(firstVisibleItem == 0 && firstViewTop >= listView.getPaddingTop());
+                headerShadowView.setShadowVisible(shadowVisible, true);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scrollableViewNoiseSuppressor != null) {
+                    scrollableViewNoiseSuppressor.onScrolled(dx, dy);
+                    blur3_InvalidateBlur();
+                }
+            }
+
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
                 if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
-                    editText.hideActionMode();
-                    AndroidUtilities.hideKeyboard(editText);
+                    searchField.editText.hideActionMode();
+                    AndroidUtilities.hideKeyboard(searchField.editText);
                 }
             }
         });
         listView.setAnimateEmptyView(true, RecyclerListView.EMPTY_VIEW_ANIMATION_TYPE_ALPHA);
 
-        floatingButton = new ImageView(context);
-        floatingButton.setScaleType(ImageView.ScaleType.CENTER);
-
-        Drawable drawable = CanvasUtils.createFabBackground();
-        floatingButton.setBackgroundDrawable(drawable);
-        floatingButton.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chats_actionIcon), PorterDuff.Mode.MULTIPLY));
+        floatingButton = new FragmentFloatingButton(context, resourceProvider);
         if (isNeverShare || isAlwaysShare || addToGroup) {
-            floatingButton.setImageResource(R.drawable.floating_check);
+            floatingButton.imageView.setImageResource(R.drawable.floating_check);
         } else {
             BackDrawable backDrawable = new BackDrawable(false);
             backDrawable.setArrowRotation(180);
-            floatingButton.setImageDrawable(backDrawable);
+            floatingButton.imageView.setImageDrawable(backDrawable);
         }
-        StateListAnimator animator = new StateListAnimator();
-        animator.addState(new int[]{android.R.attr.state_pressed}, ObjectAnimator.ofFloat(floatingButton, "translationZ", AndroidUtilities.dp(2), AndroidUtilities.dp(4)).setDuration(200));
-        animator.addState(new int[]{}, ObjectAnimator.ofFloat(floatingButton, "translationZ", AndroidUtilities.dp(4), AndroidUtilities.dp(2)).setDuration(200));
-        floatingButton.setStateListAnimator(animator);
-        floatingButton.setOutlineProvider(new ViewOutlineProvider() {
-            @SuppressLint("NewApi")
-            @Override
-            public void getOutline(View view, Outline outline) {
-                if (ExteraConfig.squareFab) {
-                    outline.setRoundRect(0, 0, AndroidUtilities.dp(56), AndroidUtilities.dp(56), AndroidUtilities.dp(16));
-                } else {
-                    outline.setOval(0, 0, AndroidUtilities.dp(56), AndroidUtilities.dp(56));
-                }
-            }
-        });
-        frameLayout.addView(floatingButton);
+        if (!isCall) {
+            contentView.addView(floatingButton, FragmentFloatingButton.createDefaultLayoutParams());
+        }
         floatingButton.setOnClickListener(v -> onDonePressed(true));
-        if (!doneButtonVisible) {
-            floatingButton.setVisibility(View.INVISIBLE);
-            floatingButton.setScaleX(0.0f);
-            floatingButton.setScaleY(0.0f);
-            floatingButton.setAlpha(0.0f);
+        floatingButton.setButtonVisible(doneButtonVisible, false);
+        floatingButton.setContentDescription(getString(R.string.Next));
+
+        if (isCall) {
+            buttonsContainer = new FrameLayout(context) {
+                private final RectF rectTmp = new RectF();
+                private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+                @Override
+                protected void dispatchDraw(@NonNull Canvas canvas) {
+                    paint.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+                    canvas.save();
+                    canvas.translate(0, -getTop());
+                    rectTmp.set(0, 0, getWidth(), getHeight());
+                    rectTmp.offset(0, getTop());
+                    drawBlurRect(canvas, rectTmp, paint);
+                    canvas.restore();
+                    super.dispatchDraw(canvas);
+                }
+            };
+            View buttonShadow = new View(context);
+            ThemeBind.backgroundColor(buttonShadow, Theme.key_divider, resourceProvider);
+            buttonsContainer.addView(buttonShadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1f / AndroidUtilities.density, Gravity.TOP | Gravity.FILL_HORIZONTAL, 0, 0, 0, 0));
+
+            LinearLayout buttonsLayout = new LinearLayout(context);
+            buttonsLayout.setOrientation(LinearLayout.HORIZONTAL);
+            buttonsLayout.setPadding(dp(14), dp(14), dp(14), dp(14));
+            buttonsContainer.addView(buttonsLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL));
+
+            ButtonWithCounterView voiceButton = new ButtonWithCounterView(context, resourceProvider);
+            voiceButton.setRound();
+            SpannableStringBuilder sb = new SpannableStringBuilder();
+            sb.append("x  ");
+            sb.setSpan(new ColoredImageSpan(R.drawable.profile_phone), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.append(getString(R.string.GroupCallCreateVoice));
+            voiceButton.setText(sb, false);
+            buttonsLayout.addView(voiceButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 1, Gravity.FILL, 0, 0, 6, 0));
+            voiceButton.setOnClickListener(v -> onCallUsersSelected(getSelectedUsers(), false));
+
+            ButtonWithCounterView videoButton = new ButtonWithCounterView(context, resourceProvider);
+            videoButton.setRound();
+            sb = new SpannableStringBuilder();
+            sb.append("x  ");
+            sb.setSpan(new ColoredImageSpan(R.drawable.profile_video), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.append(getString(R.string.GroupCallCreateVideo));
+            videoButton.setText(sb, false);
+            buttonsLayout.addView(videoButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 1, Gravity.FILL, 6, 0, 0, 0));
+            videoButton.setOnClickListener(v -> onCallUsersSelected(getSelectedUsers(), false));
+
+            contentView.addView(buttonsContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL));
+            checkUi_bottomButtons();
         }
-        floatingButton.setContentDescription(LocaleController.getString("Next", R.string.Next));
 
         updateHint();
+
+        actionBarBackgroundView = new View(context) {
+            private final RectF rectTmp = new RectF();
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            protected void dispatchDraw(@NonNull Canvas canvas) {
+                super.dispatchDraw(canvas);
+                final int searchH = dp(DialogsActivity.SEARCH_FIELD_HEIGHT) + (int) (animatorSelectorContainerHeight.getFactor());
+
+                paint.setColor(getThemedColor(Theme.key_actionBarDefault));
+                rectTmp.set(0, 0, getMeasuredWidth(), actionBar.getMeasuredHeight() + searchH);
+                drawBlurRect(canvas, rectTmp, paint);
+            }
+        };
+        contentView.addView(actionBarBackgroundView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.TOP));
+        contentView.addView(actionBar);
+        contentView.addView(searchField, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 40, Gravity.TOP, 11, 0, 11, 0));
+        contentView.addView(spansContainer);
+
+        iBlur3Capture = new ViewGroupPartRenderer(listView, contentView, listView::drawChild);
+        listView.addEdgeEffectListener(() -> listView.postOnAnimation(() -> {
+            checkUi_listClip();
+            blur3_InvalidateBlur();
+        }));
+
+        headerShadowView = new HeaderShadowView(context, parentLayout);
+        headerShadowView.setShadowVisible(false, false);
+        contentView.addView(headerShadowView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 5, Gravity.TOP));
+
+        if (LaunchActivity.instance != null) {
+            LaunchActivity.instance.getRootAnimatedInsetsListener().subscribeToWindowInsetsAnimation(this);
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onApplyWindowInsets);
         return fragmentView;
     }
 
+    private void drawBlurRect(Canvas canvas, RectF rect, Paint paint) {
+        canvas.drawRect(rect, paint);
+        if (!SharedConfig.chatBlurEnabled() || iBlur3SourceGlassFrosted == null) {
+            return;
+        }
+
+        iBlur3SourceGlassFrosted.draw(canvas, rect.left, rect.top, rect.right, rect.bottom);
+        final int oldScrimAlpha = paint.getAlpha();
+        paint.setAlpha(ChatActivity.ACTION_BAR_BLUR_ALPHA);
+        canvas.drawRect(rect, paint);
+        paint.setAlpha(oldScrimAlpha);
+    }
+
+    @Override
+    public ActionBar createActionBar(Context context) {
+        ActionBar actionBar = super.createActionBar(context);
+        actionBar.setAddToContainer(false);
+        return actionBar;
+    }
+
+    private void updateButtonsVisibility() {
+        if (buttonsContainer == null) return;
+        final boolean show = !selectedContacts.isEmpty();
+        animatorCallButtonsVisible.setValue(show, true);
+    }
+
+    private int shiftDp = -4;
+    private void showPremiumBlockedToast(View view, long dialogId) {
+        AndroidUtilities.shakeViewSpring(view, shiftDp = -shiftDp);
+        BotWebViewVibrationEffect.APP_ERROR.vibrate();
+        String username = "";
+        if (dialogId >= 0) {
+            username = UserObject.getUserName(MessagesController.getInstance(currentAccount).getUser(dialogId));
+        }
+        Bulletin bulletin;
+        if (MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
+            bulletin = BulletinFactory.of(this).createSimpleBulletin(R.raw.star_premium_2, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.UserBlockedNonPremium, username)));
+        } else {
+            bulletin = BulletinFactory.of(this).createSimpleBulletin(R.raw.star_premium_2, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.UserBlockedNonPremium, username)), getString(R.string.UserBlockedNonPremiumButton), () -> presentFragment(new PremiumPreviewFragment("noncontacts")));
+        }
+        bulletin.show();
+    }
+
     private void updateEditTextHint() {
-        if (editText == null) {
+        if (searchField.editText == null) {
             return;
         }
         if (chatType == ChatObject.CHAT_TYPE_CHANNEL) {
-            editText.setHintText(LocaleController.getString("AddMutual", R.string.AddMutual));
+            searchField.editText.setHint(getString(R.string.AddMutual));
         } else {
             if (addToGroup || (adapter != null && adapter.noContactsStubRow == 0)) {
-                editText.setHintText(LocaleController.getString("SearchForPeople", R.string.SearchForPeople));
+                searchField.editText.setHint(getString(R.string.SearchForPeople));
             } else if (isAlwaysShare || isNeverShare) {
-                editText.setHintText(LocaleController.getString("SearchForPeopleAndGroups", R.string.SearchForPeopleAndGroups));
+                searchField.editText.setHint(getString(R.string.SearchForPeopleAndGroups));
+            } else if (isCall) {
+                searchField.editText.setHint(getString(R.string.NewCallSearch));
             } else {
-                editText.setHintText(LocaleController.getString("SendMessageTo", R.string.SendMessageTo));
+                searchField.editText.setHint(getString(R.string.SendMessageTo));
             }
         }
     }
@@ -843,35 +832,23 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         if (isPaused) {
             return;
         }
-        listView.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
-            @Override
-            public boolean onPreDraw() {
-                listView.getViewTreeObserver().removeOnPreDrawListener(this);
-                int n = listView.getChildCount();
-                AnimatorSet animatorSet = new AnimatorSet();
-                for (int i = 0; i < n; i++) {
-                    View child = listView.getChildAt(i);
-                    if (listView.getChildAdapterPosition(child) < from) {
-                        continue;
-                    }
-                    child.setAlpha(0);
-                    int s = Math.min(listView.getMeasuredHeight(), Math.max(0, child.getTop()));
-                    int delay = (int) ((s / (float) listView.getMeasuredHeight()) * 100);
-                    ObjectAnimator a = ObjectAnimator.ofFloat(child, View.ALPHA, 0, 1f);
-                    a.setStartDelay(delay);
-                    a.setDuration(200);
-                    animatorSet.playTogether(a);
+        AndroidUtilities.doOnPreDraw(listView, () -> {
+            final AnimatorSet animatorSet = new AnimatorSet();
+            for (int i = 0, N = listView.getChildCount(); i < N; i++) {
+                final View child = listView.getChildAt(i);
+                if (listView.getChildAdapterPosition(child) < from) {
+                    continue;
                 }
-                animatorSet.start();
-                return true;
+                child.setAlpha(0);
+                int s = Math.min(listView.getMeasuredHeight(), Math.max(0, child.getTop()));
+                int delay = (int) ((s / (float) listView.getMeasuredHeight()) * 100);
+                ObjectAnimator a = ObjectAnimator.ofFloat(child, View.ALPHA, 0, 1f);
+                a.setStartDelay(delay);
+                a.setDuration(200);
+                animatorSet.playTogether(a);
             }
+            animatorSet.start();
         });
-    }
-
-    @Override
-    public void onResume() {
-        super.onResume();
-        AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
     }
 
     @Override
@@ -902,24 +879,8 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         ignoreUsers = users;
     }
 
-    public void setInfo(TLRPC.ChatFull chatFull) {
+    public void setInfo(TLGen_ChatFull chatFull) {
         info = chatFull;
-    }
-
-    @Keep
-    public void setContainerHeight(int value) {
-        int dy = containerHeight - value;
-        containerHeight = value;
-        int measuredH = Math.min(maxSize, measuredContainerHeight);
-        int currentH = Math.min(maxSize, containerHeight);
-        scrollView.scrollTo(0, Math.max(0, scrollView.getScrollY() - dy));
-        listView.setTranslationY(currentH - measuredH);
-        fragmentView.invalidate();
-    }
-
-    @Keep
-    public int getContainerHeight() {
-        return containerHeight;
     }
 
     private void checkVisibleRows() {
@@ -930,10 +891,18 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 GroupCreateUserCell cell = (GroupCreateUserCell) child;
                 Object object = cell.getObject();
                 long id;
-                if (object instanceof TLRPC.User) {
-                    id = ((TLRPC.User) object).id;
-                } else if (object instanceof TLRPC.Chat) {
-                    id = -((TLRPC.Chat) object).id;
+                if (object instanceof TLGen_User) {
+                    id = ((TLGen_User) object).id;
+                } else if (object instanceof TLGen_Chat) {
+                    id = -((TLGen_Chat) object).id;
+                } else if (object instanceof String && "premium".equalsIgnoreCase((String) object)) {
+                    cell.setChecked(selectedPremium != null, true);
+                    cell.setCheckBoxEnabled(true);
+                    continue;
+                } else if (object instanceof String && "miniapps".equalsIgnoreCase((String) object)) {
+                    cell.setChecked(selectedMiniApps != null, true);
+                    cell.setCheckBoxEnabled(true);
+                    continue;
                 } else {
                     id = 0;
                 }
@@ -946,14 +915,27 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                         cell.setCheckBoxEnabled(true);
                     }
                 }
+            } else if (child instanceof GraySectionCell) {
+                int position = listView.getChildAdapterPosition(child);
+                if (position == adapter.firstSectionRow) {
+                    GraySectionCell cell = (GraySectionCell) child;
+                    cell.setRightText(selectedPremium != null || !selectedContacts.isEmpty() ? getString(R.string.DeselectAll) : "", true, v -> {
+                        selectedPremium = null;
+                        selectedContacts.clear();
+                        spansContainer.removeAllSpans(true);
+                        checkVisibleRows();
+                        updateEditTextHint();
+                        updateHint();
+                    });
+                }
             }
         }
     }
 
     private void onAddToGroupDone(int count) {
-        ArrayList<TLRPC.User> result = new ArrayList<>();
+        ArrayList<TLGen_User> result = new ArrayList<>();
         for (int a = 0; a < selectedContacts.size(); a++) {
-            TLRPC.User user = getMessagesController().getUser(selectedContacts.keyAt(a));
+            TLGen_User user = getMessagesController().getUser(selectedContacts.keyAt(a));
             result.add(user);
         }
         if (delegate2 != null) {
@@ -962,8 +944,63 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         finishFragment();
     }
 
+    @Override
+    public boolean canBeginSlide() {
+        return checkDiscard(true);
+    }
+
+    @Override
+    public boolean onBackPressed(boolean invoked) {
+        if (!checkDiscard(invoked)) {
+            return false;
+        }
+        return super.onBackPressed(invoked);
+    }
+
+    private boolean checkDiscard(boolean invoked) {
+        if (!showDiscardConfirm)
+            return true;
+        final HashSet<Long> current = new HashSet<>();
+        for (int a = 0; a < selectedContacts.size(); a++) {
+            current.add(selectedContacts.keyAt(a));
+        }
+        boolean hasChanges = initialPremium == (selectedPremium == null) || initialMiniApps == (selectedMiniApps == null) || current.size() != initialIds.size();
+        if (!hasChanges) {
+            for (long id : current) {
+                if (!initialIds.contains(id)) {
+                    hasChanges = true;
+                    break;
+                }
+            }
+        }
+        if (hasChanges) {
+            if (invoked) {
+                final AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                builder.setTitle(getString(R.string.UserRestrictionsApplyChanges));
+                builder.setMessage(getString(R.string.PrivacySettingsChangedAlert));
+                builder.setPositiveButton(getString(R.string.ApplyTheme), (dialogInterface, i) -> onDonePressed(true));
+                builder.setNegativeButton(getString(R.string.PassportDiscard), (dialog, which) -> finishFragment());
+                showDialog(builder.create());
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private HashSet<Long> getSelectedUsers() {
+        final HashSet<Long> set = new HashSet<>();
+        for (int a = 0; a < selectedContacts.size(); a++) {
+            set.add(selectedContacts.keyAt(a));
+        }
+        return set;
+    }
+
+    protected void onCallUsersSelected(HashSet<Long> users, boolean video) {
+
+    }
+
     private boolean onDonePressed(boolean alert) {
-        if (selectedContacts.size() == 0 && (chatType != ChatObject.CHAT_TYPE_CHANNEL && addToGroup)) {
+        if (selectedContacts.isEmpty() && (chatType != ChatObject.CHAT_TYPE_CHANNEL && addToGroup)) {
             return false;
         }
         if (alert && addToGroup) {
@@ -975,7 +1012,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             StringBuilder stringBuilder = new StringBuilder();
             for (int a = 0; a < selectedContacts.size(); a++) {
                 long uid = selectedContacts.keyAt(a);
-                TLRPC.User user = getMessagesController().getUser(uid);
+                TLGen_User user = getMessagesController().getUser(uid);
                 if (user == null) {
                     continue;
                 }
@@ -984,45 +1021,45 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 }
                 stringBuilder.append("**").append(ContactsController.formatName(user.first_name, user.last_name)).append("**");
             }
-            TLRPC.Chat chat = getMessagesController().getChat(chatId != 0 ? chatId : channelId);
+            TLGen_Chat chat = getMessagesController().getChat(chatId != 0 ? chatId : channelId);
             if (selectedContacts.size() > 5) {
                 SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder(AndroidUtilities.replaceTags(LocaleController.formatPluralString("AddManyMembersAlertNamesText", selectedContacts.size(), chat == null ? "" : chat.title)));
                 String countString = String.format("%d", selectedContacts.size());
                 int index = TextUtils.indexOf(spannableStringBuilder, countString);
                 if (index >= 0) {
-                    spannableStringBuilder.setSpan(new TypefaceSpan(AndroidUtilities.getTypeface("fonts/rmedium.ttf")), index, index + countString.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    spannableStringBuilder.setSpan(new TypefaceSpan(AndroidUtilities.bold()), index, index + countString.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 builder.setMessage(spannableStringBuilder);
             } else {
-                builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString("AddMembersAlertNamesText", R.string.AddMembersAlertNamesText, stringBuilder, chat == null ? "" : chat.title)));
+                builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString(R.string.AddMembersAlertNamesText, stringBuilder, chat == null ? "" : chat.title)));
             }
             CheckBoxCell[] cells = new CheckBoxCell[1];
             if (!ChatObject.isChannel(chat)) {
                 LinearLayout linearLayout = new LinearLayout(getParentActivity());
                 linearLayout.setOrientation(LinearLayout.VERTICAL);
-                cells[0] = new CheckBoxCell(getParentActivity(), 1);
-                cells[0].setBackgroundDrawable(Theme.getSelectorDrawable(false));
+                cells[0] = new CheckBoxCell(getParentActivity(), 1, resourceProvider);
+                cells[0].setBackground(Theme.getSelectorDrawable(false));
                 cells[0].setMultiline(true);
                 if (selectedContacts.size() == 1) {
-                    TLRPC.User user = getMessagesController().getUser(selectedContacts.keyAt(0));
-                    cells[0].setText(AndroidUtilities.replaceTags(LocaleController.formatString("AddOneMemberForwardMessages", R.string.AddOneMemberForwardMessages, UserObject.getFirstName(user))), "", true, false);
+                    TLGen_User user = getMessagesController().getUser(selectedContacts.keyAt(0));
+                    cells[0].setText(AndroidUtilities.replaceTags(LocaleController.formatString(R.string.AddOneMemberForwardMessages, UserObject.getFirstName(user))), "", true, false);
                 } else {
-                    cells[0].setText(LocaleController.getString("AddMembersForwardMessages", R.string.AddMembersForwardMessages), "", true, false);
+                    cells[0].setText(getString(R.string.AddMembersForwardMessages), "", true, false);
                 }
-                cells[0].setPadding(LocaleController.isRTL ? AndroidUtilities.dp(16) : AndroidUtilities.dp(8), 0, LocaleController.isRTL ? AndroidUtilities.dp(8) : AndroidUtilities.dp(16), 0);
+                cells[0].setPadding(LocaleController.isRTL ? dp(16) : dp(8), 0, LocaleController.isRTL ? dp(8) : dp(16), 0);
                 linearLayout.addView(cells[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 cells[0].setOnClickListener(v -> cells[0].setChecked(!cells[0].isChecked(), true));
 
                 builder.setView(linearLayout);
             }
-            builder.setPositiveButton(LocaleController.getString("Add", R.string.Add), (dialogInterface, i) -> onAddToGroupDone(cells[0] != null && cells[0].isChecked() ? 100 : 0));
-            builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+            builder.setPositiveButton(getString(R.string.Add), (dialogInterface, i) -> onAddToGroupDone(cells[0] != null && cells[0].isChecked() ? 100 : 0));
+            builder.setNegativeButton(getString(R.string.Cancel), null);
             showDialog(builder.create());
         } else {
             if (chatType == ChatObject.CHAT_TYPE_CHANNEL) {
-                ArrayList<TLRPC.InputUser> result = new ArrayList<>();
+                ArrayList<TLGen_InputUser> result = new ArrayList<>();
                 for (int a = 0; a < selectedContacts.size(); a++) {
-                    TLRPC.InputUser user = getMessagesController().getInputUser(getMessagesController().getUser(selectedContacts.keyAt(a)));
+                    TLGen_InputUser user = getMessagesController().getInputUser(getMessagesController().getUser(selectedContacts.keyAt(a)));
                     if (user != null) {
                         result.add(user);
                     }
@@ -1046,7 +1083,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                     }
                     if (isAlwaysShare || isNeverShare) {
                         if (delegate != null) {
-                            delegate.didSelectUsers(result);
+                            delegate.didSelectUsers(selectedPremium != null, selectedMiniApps != null, result);
                         }
                         finishFragment();
                     } else {
@@ -1070,7 +1107,6 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
     private void closeSearch() {
         searching = false;
         searchWas = false;
-        itemDecoration.setSearching(false);
         adapter.setSearching(false);
         adapter.searchDialogs(null);
         listView.setFastScrollVisible(true);
@@ -1083,8 +1119,8 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             if (chatType == ChatObject.CHAT_TYPE_CHANNEL) {
                 actionBar.setSubtitle(LocaleController.formatPluralString("Members", selectedContacts.size()));
             } else {
-                if (selectedContacts.size() == 0) {
-                    actionBar.setSubtitle(LocaleController.formatString("MembersCountZero", R.string.MembersCountZero, LocaleController.formatPluralString("Members", maxCount)));
+                if (selectedContacts.isEmpty()) {
+                    actionBar.setSubtitle(LocaleController.formatString(R.string.MembersCountZero, LocaleController.formatPluralString("Members", maxCount + (isCall ? 1 : 0))));
                 } else {
                     String str = LocaleController.getPluralString("MembersCountSelected", selectedContacts.size());
                     actionBar.setSubtitle(String.format(str, selectedContacts.size(), maxCount));
@@ -1093,33 +1129,10 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         }
         if (chatType != ChatObject.CHAT_TYPE_CHANNEL && addToGroup) {
             if (doneButtonVisible && allSpans.isEmpty()) {
-                if (currentDoneButtonAnimation != null) {
-                    currentDoneButtonAnimation.cancel();
-                }
-                currentDoneButtonAnimation = new AnimatorSet();
-                currentDoneButtonAnimation.playTogether(ObjectAnimator.ofFloat(floatingButton, View.SCALE_X, 0.0f),
-                        ObjectAnimator.ofFloat(floatingButton, View.SCALE_Y, 0.0f),
-                        ObjectAnimator.ofFloat(floatingButton, View.ALPHA, 0.0f));
-                currentDoneButtonAnimation.addListener(new AnimatorListenerAdapter() {
-                    @Override
-                    public void onAnimationEnd(Animator animation) {
-                        floatingButton.setVisibility(View.INVISIBLE);
-                    }
-                });
-                currentDoneButtonAnimation.setDuration(180);
-                currentDoneButtonAnimation.start();
+                floatingButton.setButtonVisible(false, true);
                 doneButtonVisible = false;
             } else if (!doneButtonVisible && !allSpans.isEmpty()) {
-                if (currentDoneButtonAnimation != null) {
-                    currentDoneButtonAnimation.cancel();
-                }
-                currentDoneButtonAnimation = new AnimatorSet();
-                floatingButton.setVisibility(View.VISIBLE);
-                currentDoneButtonAnimation.playTogether(ObjectAnimator.ofFloat(floatingButton, View.SCALE_X, 1.0f),
-                        ObjectAnimator.ofFloat(floatingButton, View.SCALE_Y, 1.0f),
-                        ObjectAnimator.ofFloat(floatingButton, View.ALPHA, 1.0f));
-                currentDoneButtonAnimation.setDuration(180);
-                currentDoneButtonAnimation.start();
+                floatingButton.setButtonVisible(true, true);
                 doneButtonVisible = true;
             }
         }
@@ -1129,19 +1142,41 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         delegate = groupCreateActivityDelegate;
     }
 
-    public void setDelegate(ContactsAddActivityDelegate contactsAddActivityDelegate) {
+    public void setDelegate2(ContactsAddActivityDelegate contactsAddActivityDelegate) {
         delegate2 = contactsAddActivityDelegate;
+    }
+
+    public static class Comparator implements java.util.Comparator<TLObject> {
+        private static String getName(TLObject object) {
+            if (object instanceof TLGen_User) {
+                TLGen_User user = (TLGen_User) object;
+                return ContactsController.formatName(user.first_name, user.last_name);
+            } else if (object instanceof TLGen_Chat) {
+                TLGen_Chat chat = (TLGen_Chat) object;
+                return chat.title;
+            }
+            return "";
+        }
+        @Override
+        public int compare(TLObject o1, TLObject o2) {
+            return getName(o1).compareTo(getName(o2));
+        }
     }
 
     public class GroupCreateAdapter extends RecyclerListView.FastScrollAdapter {
 
-        private Context context;
+        private final Context context;
         private ArrayList<Object> searchResult = new ArrayList<>();
         private ArrayList<CharSequence> searchResultNames = new ArrayList<>();
-        private SearchAdapterHelper searchAdapterHelper;
+        private final SearchAdapterHelper searchAdapterHelper;
         private Runnable searchRunnable;
         private boolean searching;
-        private ArrayList<TLObject> contacts = new ArrayList<>();
+        private final ArrayList<TLObject> contacts = new ArrayList<>();
+        private int userTypesHeaderRow;
+        private int firstSectionRow;
+        private int createCallLinkRow;
+        private int premiumRow;
+        private int miniAppsRow;
         private int usersStartRow;
         private int inviteViaLink;
         private int noContactsStubRow;
@@ -1156,43 +1191,53 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         public GroupCreateAdapter(Context ctx) {
             context = ctx;
 
-            ArrayList<TLRPC.TL_contact> arrayList = getContactsController().contacts;
+            final HashSet<Long> addedContacts = new HashSet<>();
+            ArrayList<TLGen_Contact> arrayList = getContactsController().contacts;
             for (int a = 0; a < arrayList.size(); a++) {
-                TLRPC.User user = getMessagesController().getUser(arrayList.get(a).user_id);
+                TLGen_User user = getMessagesController().getUser(arrayList.get(a).user_id);
                 if (user == null || user.self || user.deleted) {
                     continue;
                 }
                 contacts.add(user);
+                addedContacts.add(user.id);
             }
-            if (isNeverShare || isAlwaysShare) {
-                ArrayList<TLRPC.Dialog> dialogs = getMessagesController().getAllDialogs();
-                for (int a = 0, N = dialogs.size(); a < N; a++) {
-                    TLRPC.Dialog dialog = dialogs.get(a);
-                    if (!DialogObject.isChatDialog(dialog.id)) {
-                        continue;
-                    }
-                    TLRPC.Chat chat = getMessagesController().getChat(-dialog.id);
-                    if (chat == null || chat.migrated_to != null || ChatObject.isChannel(chat) && !chat.megagroup) {
-                        continue;
-                    }
-                    contacts.add(chat);
-                }
-                Collections.sort(contacts, new Comparator<TLObject>() {
-                    private String getName(TLObject object) {
-                        if (object instanceof TLRPC.User) {
-                            TLRPC.User user = (TLRPC.User) object;
-                            return ContactsController.formatName(user.first_name, user.last_name);
-                        } else {
-                            TLRPC.Chat chat = (TLRPC.Chat) object;
-                            return chat.title;
+            if (isNeverShare || isAlwaysShare || isCall) {
+                ArrayList<TLGen_Dialog> dialogs = getMessagesController().getAllDialogs();
+                if (isCall) {
+                    for (int a = 0, N = dialogs.size(); a < N; a++) {
+                        TLGen_Dialog dialog = dialogs.get(a);
+                        if (!DialogObject.isUserDialog(dialog.id) || addedContacts.contains(dialog.id)) {
+                            continue;
                         }
+                        TLGen_User user = getMessagesController().getUser(dialog.id);
+                        if (user == null || UserObject.isDeleted(user) || UserObject.isUserSelf(user) || UserObject.isBot(user) || UserObject.isService(dialog.id) || MessagesController.isSupportUser(user)) {
+                            continue;
+                        }
+                        contacts.add(user);
+                        addedContacts.add(user.id);
                     }
-
-                    @Override
-                    public int compare(TLObject o1, TLObject o2) {
-                        return getName(o1).compareTo(getName(o2));
+                } else {
+                    for (int a = 0, N = dialogs.size(); a < N; a++) {
+                        TLGen_Dialog dialog = dialogs.get(a);
+                        if (!DialogObject.isChatDialog(dialog.id)) {
+                            continue;
+                        }
+                        TLGen_Chat chat = getMessagesController().getChat(-dialog.id);
+                        if (chat == null || chat.migrated_to != null || ChatObject.isChannel(chat) && !chat.megagroup) {
+                            continue;
+                        }
+                        contacts.add(chat);
                     }
-                });
+                }
+                Collections.sort(contacts, new Comparator());
+                TLObject lastContact = null;
+                for (int i = 0; i < contacts.size(); ++i) {
+                    TLObject contact = contacts.get(i);
+                    if (lastContact == null || !firstLetter(Comparator.getName(lastContact)).equals(firstLetter(Comparator.getName(contact)))) {
+                        contacts.add(i, new Letter(firstLetter(Comparator.getName(contact))));
+                    }
+                    lastContact = contact;
+                }
             }
 
             searchAdapterHelper = new SearchAdapterHelper(false);
@@ -1203,6 +1248,11 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 }
                 notifyDataSetChanged();
             });
+        }
+
+        private String firstLetter(String string) {
+            if (TextUtils.isEmpty(string)) return "";
+            return string.substring(0, 1);
         }
 
         public void setSearching(boolean value) {
@@ -1221,12 +1271,14 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             TLObject object = contacts.get(position - usersStartRow);
             String firstName;
             String lastName;
-            if (object instanceof TLRPC.User) {
-                TLRPC.User user = (TLRPC.User) object;
+            if (object instanceof Letter) {
+                return ((Letter) object).letter;
+            } else if (object instanceof TLGen_User) {
+                TLGen_User user = (TLGen_User) object;
                 firstName = user.first_name;
                 lastName = user.last_name;
             } else {
-                TLRPC.Chat chat = (TLRPC.Chat) object;
+                TLGen_Chat chat = (TLGen_Chat) object;
                 firstName = chat.title;
                 lastName = "";
             }
@@ -1250,6 +1302,11 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         public int getItemCount() {
             int count;
             noContactsStubRow = -1;
+            userTypesHeaderRow = -1;
+            createCallLinkRow = -1;
+            firstSectionRow = -1;
+            premiumRow = -1;
+            miniAppsRow = -1;
             if (searching) {
                 count = searchResult.size();
                 int localServerCount = searchAdapterHelper.getLocalServerSearch().size();
@@ -1261,19 +1318,33 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 currentItemsCount = count;
                 return count;
             } else {
-                count = contacts.size();
+                count = 0;
+                if (isCall) {
+                    createCallLinkRow = count++;
+                }
+                if (allowPremium) {
+                    userTypesHeaderRow = firstSectionRow = count++;
+                    premiumRow = count++;
+                } else if (allowMiniApps) {
+                    userTypesHeaderRow = firstSectionRow = count++;
+                    miniAppsRow = count++;
+                } else {
+                    firstSectionRow = count;
+                }
+                usersStartRow = count;
+                count += contacts.size();
                 if (addToGroup) {
                     if (chatId != 0) {
-                        TLRPC.Chat chat = getMessagesController().getChat(chatId);
+                        TLGen_Chat chat = getMessagesController().getChat(chatId);
                         inviteViaLink = ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_INVITE) ? 1 : 0;
                     } else if (channelId != 0) {
-                        TLRPC.Chat chat = getMessagesController().getChat(channelId);
+                        TLGen_Chat chat = getMessagesController().getChat(channelId);
                         inviteViaLink = ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_INVITE) && !ChatObject.isPublic(chat) ? 2 : 0;
                     } else {
                         inviteViaLink = 0;
                     }
                     if (inviteViaLink != 0) {
-                        usersStartRow = 1;
+                        usersStartRow++;
                         count++;
                     }
                 }
@@ -1286,15 +1357,16 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             return count;
         }
 
+        @NonNull
         @Override
-        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             View view;
             switch (viewType) {
                 case 0:
-                    view = new GroupCreateSectionCell(context);
+                    view = new GraySectionCell(context);
                     break;
                 case 1:
-                    view = new GroupCreateUserCell(context, 1, 0, false);
+                    view = new GroupCreateUserCell(context, 1, 0, false);//.showPremiumBlocked();
                     break;
                 case 3:
                     StickerEmptyView stickerEmptyView = new StickerEmptyView(context, null, StickerEmptyView.STICKER_TYPE_NO_CONTACTS) {
@@ -1306,7 +1378,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                     };
                     stickerEmptyView.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                     stickerEmptyView.subtitle.setVisibility(View.GONE);
-                    stickerEmptyView.title.setText(LocaleController.getString("NoContacts", R.string.NoContacts));
+                    stickerEmptyView.title.setText(getString(R.string.NoContacts));
                     stickerEmptyView.setAnimateLayoutChange(true);
                     view = stickerEmptyView;
                     break;
@@ -1322,9 +1394,26 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
             switch (holder.getItemViewType()) {
                 case 0: {
-                    GroupCreateSectionCell cell = (GroupCreateSectionCell) holder.itemView;
+                    GraySectionCell cell = (GraySectionCell) holder.itemView;
                     if (searching) {
-                        cell.setText(LocaleController.getString("GlobalSearch", R.string.GlobalSearch));
+                        cell.setText(getString(R.string.GlobalSearch));
+                    } else if (position == userTypesHeaderRow) {
+                        cell.setText(getString(R.string.PrivacyUserTypes));
+                    } else if (position - usersStartRow >= 0 && position - usersStartRow < contacts.size()) {
+                        TLObject object = contacts.get(position - usersStartRow);
+                        if (object instanceof Letter) {
+                            cell.setText(((Letter) object).letter.toUpperCase());
+                        }
+                    }
+                    if (position == firstSectionRow) {
+                        cell.setRightText(selectedPremium != null || !selectedContacts.isEmpty() ? getString(R.string.DeselectAll) : "", true, v -> {
+                            selectedPremium = null;
+                            selectedContacts.clear();
+                            spansContainer.removeAllSpans(true);
+                            checkVisibleRows();
+                            updateEditTextHint();
+
+                        });
                     }
                     break;
                 }
@@ -1349,10 +1438,12 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                         }
                         if (object != null) {
                             String objectUserName;
-                            if (object instanceof TLRPC.User) {
-                                objectUserName = ((TLRPC.User) object).username;
+                            if (object instanceof TLGen_User) {
+                                objectUserName = ((TLGen_User) object).username;
+                            } else if (object instanceof TLGen_Chat) {
+                                objectUserName = ChatObject.getPublicUsername((TLGen_Chat) object);
                             } else {
-                                objectUserName = ChatObject.getPublicUsername((TLRPC.Chat) object);
+                                return;
                             }
                             if (position < localCount) {
                                 name = searchResultNames.get(position);
@@ -1379,7 +1470,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                                         } else {
                                             index++;
                                         }
-                                        spannableStringBuilder.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4)), index, index + len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                        spannableStringBuilder.setSpan(new ForegroundColorSpanThemable(Theme.key_windowBackgroundWhiteBlueText4), index, index + len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                                     }
                                     username = spannableStringBuilder;
                                 } catch (Exception e) {
@@ -1388,14 +1479,23 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                             }
                         }
                     } else {
+                        if (position == premiumRow) {
+                            cell.setPremium();
+                            cell.setChecked(selectedPremium != null, false);
+                            return;
+                        } else if (position == miniAppsRow) {
+                            cell.setMiniapps();
+                            cell.setChecked(selectedMiniApps != null, false);
+                            return;
+                        }
                         object = contacts.get(position - usersStartRow);
                     }
                     cell.setObject(object, name, username);
                     long id;
-                    if (object instanceof TLRPC.User) {
-                        id = ((TLRPC.User) object).id;
-                    } else if (object instanceof TLRPC.Chat) {
-                        id = -((TLRPC.Chat) object).id;
+                    if (object instanceof TLGen_User) {
+                        id = ((TLGen_User) object).id;
+                    } else if (object instanceof TLGen_Chat) {
+                        id = -((TLGen_Chat) object).id;
                     } else {
                         id = 0;
                     }
@@ -1412,10 +1512,15 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 }
                 case 2: {
                     TextCell textCell = (TextCell) holder.itemView;
-                    if (inviteViaLink == 2) {
-                        textCell.setTextAndIcon(LocaleController.getString("ChannelInviteViaLink", R.string.ChannelInviteViaLink), R.drawable.msg_link2, false);
+                    if (position == createCallLinkRow) {
+                        textCell.setTextAndIcon(getString(R.string.GroupCallCreateLink), R.drawable.menu_link_create2, false);
+                        textCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
+                    } else if (inviteViaLink == 2) {
+                        textCell.setTextAndIcon(getString(R.string.ChannelInviteViaLink), R.drawable.msg_link2, false);
+                        textCell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteBlackText);
                     } else {
-                        textCell.setTextAndIcon(LocaleController.getString("InviteToGroupByLink", R.string.InviteToGroupByLink), R.drawable.msg_link2, false);
+                        textCell.setTextAndIcon(getString(R.string.InviteToGroupByLink), R.drawable.msg_link2, false);
+                        textCell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteBlackText);
                     }
                     break;
                 }
@@ -1430,11 +1535,24 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 }
                 return 1;
             } else {
+                if (position == createCallLinkRow) {
+                    return 2;
+                }
+                if (position == userTypesHeaderRow) {
+                    return 0;
+                }
+                if (position == premiumRow || position == miniAppsRow) {
+                    return 1;
+                }
                 if (inviteViaLink != 0 && position == 0) {
                     return 2;
                 }
                 if (noContactsStubRow == position) {
                     return 3;
+                }
+                if (position - usersStartRow >= 0 && position - usersStartRow < contacts.size()) {
+                    if (contacts.get(position - usersStartRow) instanceof Letter)
+                        return 0;
                 }
                 return 1;
             }
@@ -1455,11 +1573,12 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+            if (holder.getItemViewType() == 0) return false;
             if (ignoreUsers != null && holder.itemView instanceof GroupCreateUserCell) {
                 GroupCreateUserCell cell = (GroupCreateUserCell) holder.itemView;
                 Object object = cell.getObject();
-                if (object instanceof TLRPC.User) {
-                    TLRPC.User user = (TLRPC.User) object;
+                if (object instanceof TLGen_User) {
+                    TLGen_User user = (TLGen_User) object;
                     return ignoreUsers.indexOfKey(user.id) < 0;
                 }
             }
@@ -1483,12 +1602,12 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                     searchAdapterHelper.queryServerSearch(query, true, isAlwaysShare || isNeverShare, true, false, false, 0, false, 0, 0);
                     Utilities.searchQueue.postRunnable(searchRunnable = () -> {
                         String search1 = query.trim().toLowerCase();
-                        if (search1.length() == 0) {
+                        if (search1.isEmpty()) {
                             updateSearchResults(new ArrayList<>(), new ArrayList<>());
                             return;
                         }
                         String search2 = LocaleController.getInstance().getTranslitString(search1);
-                        if (search1.equals(search2) || search2.length() == 0) {
+                        if (search1.equals(search2) || search2.isEmpty()) {
                             search2 = null;
                         }
                         String[] search = new String[1 + (search2 != null ? 1 : 0)];
@@ -1506,14 +1625,16 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                             String name;
                             String username;
 
-                            if (object instanceof TLRPC.User) {
-                                TLRPC.User user = (TLRPC.User) object;
+                            if (object instanceof TLGen_User) {
+                                TLGen_User user = (TLGen_User) object;
                                 name = ContactsController.formatName(user.first_name, user.last_name).toLowerCase();
                                 username = UserObject.getPublicUsername(user);
-                            } else {
-                                TLRPC.Chat chat = (TLRPC.Chat) object;
+                            } else if (object instanceof TLGen_Chat) {
+                                TLGen_Chat chat = (TLGen_Chat) object;
                                 name = chat.title;
                                 username = ChatObject.getPublicUsername(chat);
+                            } else {
+                                continue;
                             }
                             String tName = LocaleController.getInstance().getTranslitString(name);
                             if (name.equals(tName)) {
@@ -1530,11 +1651,11 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
                                 if (found != 0) {
                                     if (found == 1) {
-                                        if (object instanceof TLRPC.User) {
-                                            TLRPC.User user = (TLRPC.User) object;
+                                        if (object instanceof TLGen_User) {
+                                            TLGen_User user = (TLGen_User) object;
                                             resultArrayNames.add(AndroidUtilities.generateSearchName(user.first_name, user.last_name, q));
-                                        } else {
-                                            TLRPC.Chat chat = (TLRPC.Chat) object;
+                                        } else if (object instanceof TLGen_Chat) {
+                                            TLGen_Chat chat = (TLGen_Chat) object;
                                             resultArrayNames.add(AndroidUtilities.generateSearchName(chat.title, null, q));
                                         }
                                     } else {
@@ -1573,66 +1694,29 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
-            if (listView != null) {
-                int count = listView.getChildCount();
-                for (int a = 0; a < count; a++) {
-                    View child = listView.getChildAt(a);
-                    if (child instanceof GroupCreateUserCell) {
-                        ((GroupCreateUserCell) child).update(0);
-                    }
-                }
-            }
-        };
+        ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
 
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
 
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
-        themeDescriptions.add(new ThemeDescription(scrollView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(spansContainer, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_windowBackgroundWhite));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_FASTSCROLL, null, null, null, null, Theme.key_fastScrollActive));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_FASTSCROLL, null, null, null, null, Theme.key_fastScrollInactive));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_FASTSCROLL, null, null, null, null, Theme.key_fastScrollText));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
         themeDescriptions.add(new ThemeDescription(emptyView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_emptyListPlaceholder));
         themeDescriptions.add(new ThemeDescription(emptyView, ThemeDescription.FLAG_PROGRESSBAR, null, null, null, null, Theme.key_progressCircle));
 
-        themeDescriptions.add(new ThemeDescription(editText, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(editText, ThemeDescription.FLAG_HINTTEXTCOLOR, null, null, null, null, Theme.key_groupcreate_hintText));
-        themeDescriptions.add(new ThemeDescription(editText, ThemeDescription.FLAG_CURSORCOLOR, null, null, null, null, Theme.key_groupcreate_cursor));
-
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{GroupCreateSectionCell.class}, null, null, null, Theme.key_graySection));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{GroupCreateSectionCell.class}, new String[]{"drawable"}, null, null, null, Theme.key_groupcreate_sectionShadow));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateSectionCell.class}, new String[]{"textView"}, null, null, null, Theme.key_groupcreate_sectionText));
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"textView"}, null, null, null, Theme.key_groupcreate_sectionText));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkbox));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxDisabled));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxCheck));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{GroupCreateUserCell.class}, new String[]{"statusTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{GroupCreateUserCell.class}, new String[]{"statusTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{GroupCreateUserCell.class}, null, Theme.avatarDrawables, null, Theme.key_avatar_text));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundRed));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundOrange));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundViolet));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundGreen));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundCyan));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundBlue));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundPink));
 
-        themeDescriptions.add(new ThemeDescription(spansContainer, 0, new Class[]{GroupCreateSpan.class}, null, null, null, Theme.key_groupcreate_spanBackground));
-        themeDescriptions.add(new ThemeDescription(spansContainer, 0, new Class[]{GroupCreateSpan.class}, null, null, null, Theme.key_groupcreate_spanText));
-        themeDescriptions.add(new ThemeDescription(spansContainer, 0, new Class[]{GroupCreateSpan.class}, null, null, null, Theme.key_groupcreate_spanDelete));
-        themeDescriptions.add(new ThemeDescription(spansContainer, 0, new Class[]{GroupCreateSpan.class}, null, null, null, Theme.key_avatar_backgroundBlue));
+        themeDescriptions.add(new ThemeDescription(spansContainer.getSpansContainer(), 0, new Class[]{GroupCreateSpan.class}, null, null, null, Theme.key_groupcreate_spanBackground));
+        themeDescriptions.add(new ThemeDescription(spansContainer.getSpansContainer(), 0, new Class[]{GroupCreateSpan.class}, null, null, null, Theme.key_groupcreate_spanDelete));
 
         themeDescriptions.add(new ThemeDescription(emptyView.title, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(emptyView.subtitle, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText));
@@ -1642,5 +1726,231 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         }
 
         return themeDescriptions;
+    }
+
+    private static class Letter extends TLGen_Contact {
+        public final String letter;
+        public Letter(String letter) {
+            this.letter = letter;
+        }
+    }
+
+    @Override
+    public void onFactorChanged(int id, float factor, float fraction, FactorAnimator callee) {
+        if (id == ANIMATOR_ID_SELECTED_CONTAINER_HEIGHT) {
+            final int oldPaddingTop = listView.getPaddingTop();
+
+            checkUi_listViewPadding();
+            checkUi_searchFieldY();
+            checkUi_listClip();
+            checkUi_headerShadowY();
+            actionBarBackgroundView.invalidate();
+
+            final int newPaddingTop = listView.getPaddingTop();
+            if (newPaddingTop != oldPaddingTop && !headerShadowView.isShadowVisible()) {
+                listView.scrollBy(0, oldPaddingTop - newPaddingTop);
+            }
+        } else if (id == ANIMATOR_ID_CALL_BUTTONS_VISIBLE) {
+            checkUi_bottomButtons();
+            checkUi_listClip();
+        }
+    }
+
+    /* * */
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+    @Override
+    public boolean drawEdgeNavigationBar() {
+        return false;
+    }
+
+    private int navigationBarHeight;
+    private int imeInsetAnimatedHeight;
+
+    @Override
+    public View getAnimatedInsetsTargetView() {
+        return fragmentView;
+    }
+
+    @Override
+    public void onAnimatedInsetsChanged(View view, WindowInsetsCompat insets) {
+        imeInsetAnimatedHeight = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+        checkUi_floatingButton();
+    }
+
+    @NonNull
+    private WindowInsetsCompat onApplyWindowInsets(@NonNull View v, @NonNull WindowInsetsCompat insets) {
+        final Insets systemInsets = AndroidUtilities.getDefaultWindowInsets(insets, false);
+        navigationBarHeight = systemInsets.bottom;
+        if (buttonsContainer != null) {
+            buttonsContainer.setPadding(0, 0, 0, navigationBarHeight);
+        }
+
+        checkUi_listViewPadding();
+        checkUi_floatingButton();
+
+        return WindowInsetsCompat.CONSUMED;
+    }
+
+    private void checkUi_listViewPadding() {
+        final int buttonsH = isCall ? dp(14 + 48 + 14) : 0;
+
+        listView.setPadding(
+                0,
+                dp(ADDITIONAL_LIST_HEIGHT_DP + DialogsActivity.SEARCH_FIELD_HEIGHT) + actionBar.getMeasuredHeight() + ((int) animatorSelectorContainerHeight.getFactor()),
+                0,
+                dp(ADDITIONAL_LIST_HEIGHT_DP) + navigationBarHeight + buttonsH);
+        emptyView.setPadding(0, 0, 0, navigationBarHeight);
+    }
+
+    private void checkUi_searchFieldY() {
+        searchField.setTranslationY(animatorSelectorContainerHeight.getFactor());
+    }
+
+    private void checkUi_headerShadowY() {
+        headerShadowView.setTranslationY(dp(DialogsActivity.SEARCH_FIELD_HEIGHT) + animatorSelectorContainerHeight.getFactor());
+    }
+
+    private void checkUi_bottomButtons() {
+        if (buttonsContainer == null) {
+            return;
+        }
+
+        final float factor = animatorCallButtonsVisible.getFloatValue();
+        buttonsContainer.setTranslationY(dp(12) * (1f - factor));
+        buttonsContainer.setAlpha(factor);
+        buttonsContainer.setVisibility(factor > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void checkUi_floatingButton() {
+        if (floatingButton != null) {
+            floatingButton.setTranslationY(-Math.max(navigationBarHeight, imeInsetAnimatedHeight));
+        }
+    }
+
+    private final Rect tmpClipRect = new Rect();
+    private void checkUi_listClip() {
+        if (listView.hasActiveEdgeEffects()) {
+            listView.setClipBounds(null);
+            return;
+        }
+
+        final int buttonsH = (int) ((navigationBarHeight + dp(14 + 48 + 14)) * animatorCallButtonsVisible.getFloatValue());
+
+        tmpClipRect.set(
+            0,
+            dp(ADDITIONAL_LIST_HEIGHT_DP + DialogsActivity.SEARCH_FIELD_HEIGHT) + actionBar.getMeasuredHeight() + (int) (animatorSelectorContainerHeight.getFactor()),
+            listView.getMeasuredWidth(),
+            listView.getMeasuredHeight() - dp(ADDITIONAL_LIST_HEIGHT_DP) - buttonsH);
+        listView.setClipBounds(tmpClipRect);
+    }
+
+
+
+    /* Blur */
+
+    private final @Nullable DownscaleScrollableNoiseSuppressor scrollableViewNoiseSuppressor;
+    private final @Nullable GlassSourceRenderNode iBlur3SourceGlassFrosted;
+
+    private IBlur3Capture iBlur3Capture;
+    private boolean iBlur3Invalidated;
+
+    private final ArrayList<RectF> iBlur3Positions = new ArrayList<>(2);
+    private final RectF iBlur3PositionActionBar = new RectF();
+    private final RectF iBlur3PositionBottomBar = new RectF();
+    {
+        iBlur3Positions.add(iBlur3PositionActionBar);
+        iBlur3Positions.add(iBlur3PositionBottomBar);
+    }
+
+    private void blur3_InvalidateBlur() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null) {
+            return;
+        }
+
+        final int additionalList = dp(48);
+        final int additionalSearch = dp(DialogsActivity.SEARCH_FIELD_HEIGHT) + maxSize;
+
+        iBlur3PositionActionBar.set(0, 0, fragmentView.getMeasuredWidth(), actionBar.getMeasuredHeight() + additionalSearch);
+        iBlur3PositionActionBar.inset(0, -additionalList);
+        if (buttonsContainer != null) {
+            iBlur3PositionBottomBar.set(0, fragmentView.getMeasuredHeight() - buttonsContainer.getMeasuredHeight(), fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
+            iBlur3PositionBottomBar.inset(0, -additionalList);
+        }
+
+        scrollableViewNoiseSuppressor.setupRenderNodes(iBlur3Positions, buttonsContainer != null && animatorCallButtonsVisible.getFloatValue() > 0 ? 2 : 1);
+        scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture, fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            cellDelegateThemeColors();
+            updateThemeColorsExtra();
+    
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void updateThemeColorsExtra() {
+        try {
+            if (listView != null) {
+                listView.updateFastScrollColors();
+                if (listView.getFastScroll() != null) {
+                    listView.getFastScroll().invalidate();
+                }
+            }
+            if (spansContainer != null && spansContainer.getSpansContainer() != null) {
+                final ViewGroup container = spansContainer.getSpansContainer();
+                for (int a = 0; a < container.getChildCount(); a++) {
+                    final View child = container.getChildAt(a);
+                    if (child instanceof GroupCreateSpan) {
+                        child.invalidate();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void cellDelegateThemeColors() {
+        if (searchField != null) {
+            searchField.updateColors();
+        }
+        if (floatingButton != null) {
+            floatingButton.updateColors();
+        }
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_avatar_backgroundBlue);
+        keys.add(Theme.key_groupcreate_spanText);
+        keys.add(Theme.key_avatar_backgroundPink);
+        keys.add(Theme.key_avatar_backgroundCyan);
+        keys.add(Theme.key_avatar_backgroundGreen);
+        keys.add(Theme.key_avatar_backgroundViolet);
+        keys.add(Theme.key_avatar_backgroundOrange);
+        keys.add(Theme.key_avatar_backgroundRed);
+        keys.add(Theme.key_avatar_text);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText);
+        keys.add(Theme.key_windowBackgroundWhiteBlueText);
+        keys.add(Theme.key_groupcreate_sectionText);
+        keys.add(Theme.key_groupcreate_sectionShadow);
+        keys.add(Theme.key_graySection);
+        keys.add(Theme.key_listSelector);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefault);
+        keys.add(Theme.key_windowBackgroundWhite);
     }
 }

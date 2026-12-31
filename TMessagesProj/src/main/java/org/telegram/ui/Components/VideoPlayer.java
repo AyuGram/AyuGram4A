@@ -8,82 +8,174 @@
 
 package org.telegram.ui.Components;
 
+import static org.telegram.messenger.LocaleController.getString;
+
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.SurfaceTexture;
 import android.media.AudioManager;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
+import android.media.MediaFormat;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
+import android.util.Base64;
+import android.util.LongSparseArray;
 import android.view.Surface;
+import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.ViewGroup;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.DefaultLoadControl;
-import com.google.android.exoplayer2.DefaultRenderersFactory;
-import com.google.android.exoplayer2.ExoPlaybackException;
-import com.google.android.exoplayer2.ExoPlayer;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.MediaItem;
-import com.google.android.exoplayer2.PlaybackException;
-import com.google.android.exoplayer2.PlaybackParameters;
-import com.google.android.exoplayer2.Player;
-import com.google.android.exoplayer2.Renderer;
-import com.google.android.exoplayer2.SimpleExoPlayer;
-import com.google.android.exoplayer2.analytics.AnalyticsListener;
-import com.google.android.exoplayer2.audio.AudioAttributes;
-import com.google.android.exoplayer2.audio.AudioCapabilities;
-import com.google.android.exoplayer2.audio.AudioProcessor;
-import com.google.android.exoplayer2.audio.AudioRendererEventListener;
-import com.google.android.exoplayer2.audio.AudioSink;
-import com.google.android.exoplayer2.audio.DefaultAudioSink;
-import com.google.android.exoplayer2.audio.TeeAudioProcessor;
-import com.google.android.exoplayer2.mediacodec.MediaCodecRenderer;
-import com.google.android.exoplayer2.mediacodec.MediaCodecSelector;
-import com.google.android.exoplayer2.source.LoopingMediaSource;
-import com.google.android.exoplayer2.source.MediaSource;
-import com.google.android.exoplayer2.source.ProgressiveMediaSource;
-import com.google.android.exoplayer2.source.dash.DashMediaSource;
-import com.google.android.exoplayer2.source.hls.HlsMediaSource;
-import com.google.android.exoplayer2.source.smoothstreaming.SsMediaSource;
-import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
-import com.google.android.exoplayer2.trackselection.MappingTrackSelector;
-import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DefaultAllocator;
-import com.google.android.exoplayer2.upstream.DefaultBandwidthMeter;
-import com.google.android.exoplayer2.video.SurfaceNotValidException;
-import com.google.android.exoplayer2.video.VideoListener;
-import com.google.android.exoplayer2.video.VideoSize;
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.Effect;
+import androidx.media3.common.VideoListener;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.TransferListener;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.common.Format;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.SeekParameters;
+import androidx.media3.common.Tracks;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import androidx.media3.exoplayer.audio.TeeAudioProcessor;
+import androidx.media3.exoplayer.dash.DashMediaSource;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException;
+import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer;
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
+import androidx.media3.exoplayer.source.LoopingMediaSource;
+import androidx.media3.exoplayer.source.MediaLoadData;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
+import androidx.media3.common.TrackGroup;
+import androidx.media3.exoplayer.source.TrackGroupArray;
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
+import androidx.media3.exoplayer.trackselection.MappingTrackSelector;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.exoplayer.upstream.DefaultAllocator;
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
+import androidx.media3.common.VideoSize;
+import androidx.media3.exoplayer.video.SurfaceNotValidException;
+import androidx.media3.common.text.CueGroup;
+import androidx.media3.exoplayer.audio.AudioCapabilities;
+import androidx.media3.exoplayer.source.MergingMediaSource;
+import androidx.media3.extractor.Extractor;
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory;
+import androidx.media3.extractor.text.SubtitleExtractor;
+import androidx.media3.extractor.text.SubtitleParser;
+
+import com.exteragram.messenger.ExteraConfig;
+import com.exteragram.messenger.player.rhythm.RhythmTap;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.DispatchQueue;
+import org.telegram.messenger.FileLoader;
+import org.telegram.messenger.FileLog;
+import org.telegram.messenger.FilePathDatabase;
 import org.telegram.messenger.FourierTransform;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.Utilities;
+import org.telegram.messenger.chromecast.ChromecastMedia;
+import org.telegram.messenger.chromecast.ChromecastMediaVariations;
 import org.telegram.messenger.secretmedia.ExtendedDefaultDataSourceFactory;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.Stories.recorder.StoryEntry;
+import org.telegram.utils.roundvideo.ShownFrameClock;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 @SuppressLint("NewApi")
+@OptIn(markerClass = UnstableApi.class)
 public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsListener, NotificationCenter.NotificationCenterDelegate {
+
+    /**
+     * Since media3 1.11 the playback loop is scheduled dynamically and, for audio, runs only when
+     * the AudioTrack needs data, so getCurrentPosition() advances in coarse steps.
+     * Progress bars poll the position every frame, so they need the loop on a fixed interval.
+     */
+    public static ExoPlayer.Builder withSteadyPositionUpdates(ExoPlayer.Builder builder) {
+        return builder.experimentalSetDynamicSchedulingEnabled(false);
+    }
+
+
+    private static int lastPlayerId = 0;
+    public final int playerId = lastPlayerId++;
+    public static final HashSet<Integer> activePlayers = new HashSet<>();
+
+    private DispatchQueue workerQueue;
+    private boolean isStory;
+
+    public boolean createdWithAudioTrack() {
+        return !audioDisabled;
+    }
 
     public interface VideoPlayerDelegate {
         void onStateChanged(boolean playWhenReady, int playbackState);
         void onError(VideoPlayer player, Exception e);
         void onVideoSizeChanged(int width, int height, int unappliedRotationDegrees, float pixelWidthHeightRatio);
         void onRenderedFirstFrame();
-        void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture);
-        boolean onSurfaceDestroyed(SurfaceTexture surfaceTexture);
+        default void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {
+
+        }
+        default boolean onSurfaceDestroyed(SurfaceTexture surfaceTexture) {
+            return false;
+        }
         default void onRenderedFirstFrame(EventTime eventTime) {
 
         }
         default void onSeekStarted(EventTime eventTime) {
 
         }
-        default void onSeekFinished(EventTime eventTime) {
+        default void onSeekFinished(AnalyticsListener.EventTime eventTime) {
+
+        }
+        default void onCues(CueGroup cueGroup) {
+
+        }
+        default void onAudioTrackChanged(int audioTrackState) {
+
+        }
+        default void onTextTracksChanged() {
 
         }
     }
@@ -93,15 +185,44 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         boolean needUpdate();
     }
 
-    private ExoPlayer player;
+    public static final String EXTERNAL_SUBTITLE_ID = "extera_external_subtitle";
+    public static final int TEXT_TRACK_DEFAULT = -1;
+    public static final int TEXT_TRACK_OFF = -2;
+
+    public record ExternalSubtitle(Uri uri, String mimeType, String label) {
+        public Format toFormat() {
+            return new Format.Builder()
+                    .setId(EXTERNAL_SUBTITLE_ID)
+                    .setSampleMimeType(mimeType)
+                    .setLabel(label)
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .build();
+        }
+    }
+
+    public record TextTrack(int index, @Nullable String label, @Nullable String language, boolean external, boolean selected) {
+    }
+
+    /** The decoded audio as the sink gets it, on the playback thread; only with an {@link AudioVisualizerDelegate}. */
+    public interface AudioPcmListener {
+        /** The stream starts over (a new format, a seek): its samples' rate, channels and encoding (C.ENCODING_PCM_*). */
+        void onPcmFlush(int sampleRate, int channelCount, int encoding);
+        /** The next samples, interleaved; the buffer must not be moved. */
+        void onPcm(ByteBuffer buffer);
+    }
+
+    public ExoPlayer player;
     private ExoPlayer audioPlayer;
+    private DefaultBandwidthMeter bandwidthMeter;
     private MappingTrackSelector trackSelector;
-    private DataSource.Factory mediaDataSourceFactory;
+    private ExtendedDefaultDataSourceFactory mediaDataSourceFactory;
     private TextureView textureView;
+    private SurfaceView surfaceView;
     private Surface surface;
     private boolean isStreaming;
     private boolean autoplay;
     private boolean mixedAudio;
+    public boolean allowMultipleInstances;
 
     private boolean triedReinit;
 
@@ -111,13 +232,24 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     private boolean audioPlayerReady;
     private boolean mixedPlayWhenReady;
 
+    public static final int AUDIO_TRACK_STATE_UNKNOWN = 0;
+    public static final int AUDIO_TRACK_STATE_PRESENT = 1;
+    public static final int AUDIO_TRACK_STATE_ABSENT = 2;
+
     private VideoPlayerDelegate delegate;
     private AudioVisualizerDelegate audioVisualizerDelegate;
+    private AudioPcmListener audioPcmListener;
     private int lastReportedPlaybackState;
     private boolean lastReportedPlayWhenReady;
+    private volatile int audioTrackState = AUDIO_TRACK_STATE_UNKNOWN;
 
+    private ArrayList<Quality> videoQualities;
+    private Quality videoQualityToSelect;
+    private VideoUri currentQualityUri;
+    private ArrayList<VideoUri> manifestUris;
     private Uri videoUri, audioUri;
     private String videoType, audioType;
+    private long currentVideoByteOffset;
     private boolean loopingMediaSource;
     private boolean looping;
     private int repeatCount;
@@ -125,46 +257,96 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     private boolean shouldPauseOther;
     MediaSource.Factory dashMediaSourceFactory;
     HlsMediaSource.Factory hlsMediaSourceFactory;
-    SsMediaSource.Factory ssMediaSourceFactory;
     ProgressiveMediaSource.Factory progressiveMediaSourceFactory;
+    private ExternalSubtitle currentExternalSubtitle;
+    private int textTrackSelection = TEXT_TRACK_DEFAULT;
 
     Handler audioUpdateHandler = new Handler(Looper.getMainLooper());
 
+    boolean audioDisabled;
+
     public VideoPlayer() {
-        this(true);
+        this(true, false);
     }
 
-    public VideoPlayer(boolean pauseOther) {
+    static int playerCounter = 0;
+    public VideoPlayer(boolean pauseOther, boolean audioDisabled) {
+        this.audioDisabled = audioDisabled;
         mediaDataSourceFactory = new ExtendedDefaultDataSourceFactory(ApplicationLoader.applicationContext, "Mozilla/5.0 (X11; Linux x86_64; rv:10.0) Gecko/20150101 Firefox/47.0 (Chrome)");
-        trackSelector = new DefaultTrackSelector(ApplicationLoader.applicationContext);
+        trackSelector = new DefaultTrackSelector(ApplicationLoader.applicationContext, new AdaptiveTrackSelection.Factory());
+        if (audioDisabled) {
+            trackSelector.setParameters(trackSelector.getParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build());
+        }
         lastReportedPlaybackState = ExoPlayer.STATE_IDLE;
         shouldPauseOther = pauseOther;
         if (pauseOther) {
             NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.playerDidStartPlaying);
         }
+        playerCounter++;
     }
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.playerDidStartPlaying) {
             VideoPlayer p = (VideoPlayer) args[0];
-            if (p != this && isPlaying()) {
+            if (p != this && isPlaying() && !allowMultipleInstances) {
                 pause();
             }
         }
     }
 
+    private Looper looper;
+    public void setLooper(Looper looper) {
+        this.looper = looper;
+    }
+
+    private List<Effect> videoEffects;
+    private ShownFrameClock shownFrameClock;
+
+    /** GPU effects on the video frames; set before the player is prepared. */
+    public void setVideoEffects(List<Effect> effects) {
+        videoEffects = effects;
+        if (shownFrameClock == null && effects != null && !effects.isEmpty()) {
+            shownFrameClock = new ShownFrameClock();
+        }
+        if (player != null) {
+            player.setVideoEffects(effects);
+            if (shownFrameClock != null) {
+                player.setVideoFrameMetadataListener(shownFrameClock);
+            }
+        }
+    }
+
+    /**
+     * Time of the frame on screen in ms, for drawing that must match the effects' output; the player
+     * position when no frame of this playback is known or after a seek.
+     */
+    public long getShownFrameTimeMs() {
+        final long position = getCurrentPosition();
+        if (shownFrameClock == null) {
+            return position;
+        }
+        final long shown = shownFrameClock.getShownFrameMs(System.nanoTime());
+        return shown < 0 || Math.abs(shown - position) > 500 ? position : shown;
+    }
+
     private void ensurePlayerCreated() {
-        DefaultLoadControl loadControl = new DefaultLoadControl(
-                new DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+            .setAllocator(new DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
+            .setBufferDurationsMs(
                 DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
                 DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                100,
-                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
-                DefaultLoadControl.DEFAULT_TARGET_BUFFER_BYTES,
-                DefaultLoadControl.DEFAULT_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS,
+                isStory ? 1000 : 100,
+                isStory ? 1000
+                        : DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+            .setTargetBufferBytes(DefaultLoadControl.DEFAULT_TARGET_BUFFER_BYTES)
+            .setPrioritizeTimeOverSizeThresholds(
+                DefaultLoadControl.DEFAULT_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS)
+            .setBackBuffer(
                 DefaultLoadControl.DEFAULT_BACK_BUFFER_DURATION_MS,
-                DefaultLoadControl.DEFAULT_RETAIN_BACK_BUFFER_FROM_KEYFRAME);
+                DefaultLoadControl.DEFAULT_RETAIN_BACK_BUFFER_FROM_KEYFRAME)
+            .build();
+
         if (player == null) {
             DefaultRenderersFactory factory;
             if (audioVisualizerDelegate != null) {
@@ -172,10 +354,26 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
             } else {
                 factory = new DefaultRenderersFactory(ApplicationLoader.applicationContext);
             }
-            factory.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
-            player = new ExoPlayer.Builder(ApplicationLoader.applicationContext).setRenderersFactory(factory)
+            factory.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
+            // factory.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
+            ExoPlayer.Builder builder = new ExoPlayer.Builder(ApplicationLoader.applicationContext).setRenderersFactory(factory)
                     .setTrackSelector(trackSelector)
-                    .setLoadControl(loadControl).build();
+                    .setLoadControl(loadControl);
+            withSteadyPositionUpdates(builder);
+            if (looper != null) {
+                builder.setLooper(looper);
+            }
+            player = builder.build();
+            if (videoEffects != null) {
+                player.setVideoEffects(videoEffects);
+            }
+            if (shownFrameClock != null) {
+                player.setVideoFrameMetadataListener(shownFrameClock);
+            }
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(), false);
 
             player.addAnalyticsListener(this);
             player.addListener(this);
@@ -184,15 +382,21 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                 player.setVideoTextureView(textureView);
             } else if (surface != null) {
                 player.setVideoSurface(surface);
+            } else if (surfaceView != null) {
+                player.setVideoSurfaceView(surfaceView);
             }
             player.setPlayWhenReady(autoplay);
             player.setRepeatMode(looping ? ExoPlayer.REPEAT_MODE_ALL : ExoPlayer.REPEAT_MODE_OFF);
         }
         if (mixedAudio) {
             if (audioPlayer == null) {
-                audioPlayer = new ExoPlayer.Builder(ApplicationLoader.applicationContext)
+                audioPlayer = withSteadyPositionUpdates(new ExoPlayer.Builder(ApplicationLoader.applicationContext)
                         .setTrackSelector(trackSelector)
-                        .setLoadControl(loadControl).buildSimpleExoPlayer();
+                        .setLoadControl(loadControl)).build();
+                audioPlayer.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(), false);
                 audioPlayer.addListener(new Player.Listener() {
 
                     @Override
@@ -209,11 +413,17 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     }
 
     public void preparePlayerLoop(Uri videoUri, String videoType, Uri audioUri, String audioType) {
+        setAudioTrackState(AUDIO_TRACK_STATE_UNKNOWN);
+        this.videoQualities = null;
+        this.videoQualityToSelect = null;
+        this.currentQualityUri = null;
+        this.hlsDownstreamDocumentId = 0;
         this.videoUri = videoUri;
         this.audioUri = audioUri;
         this.videoType = videoType;
         this.audioType = audioType;
         this.loopingMediaSource = true;
+        currentStreamIsHls = false;
 
         mixedAudio = true;
         audioPlayerReady = false;
@@ -231,7 +441,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                 type = audioType;
                 uri = audioUri;
             }
-            mediaSource = mediaSourceFromUri(uri, type);
+            mediaSource = mediaSourceFromUri(uri, 0, type, a == 0);
             mediaSource = new LoopingMediaSource(mediaSource);
             if (a == 0) {
                 mediaSource1 = mediaSource;
@@ -243,57 +453,1225 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         player.prepare();
         audioPlayer.setMediaSource(mediaSource2, true);
         audioPlayer.prepare();
+        activePlayers.add(playerId);
     }
 
-    private MediaSource mediaSourceFromUri(Uri uri, String type) {
-        MediaItem mediaItem = new MediaItem.Builder().setUri(uri).build();
+    private MediaSource mediaSourceFromUri(VideoUri videoUri, String type) {
+        currentQualityUri = videoUri;
+        return mediaSourceFromUri(videoUri.uri, videoUri.fileVideoOffset, type, true);
+    }
+
+    private MediaSource mediaSourceFromUri(Uri uri, long videoByteOffset, String type) {
+        return mediaSourceFromUri(uri, videoByteOffset, type, true);
+    }
+
+    private MediaSource mediaSourceFromUri(Uri uri, long videoByteOffset, String type, boolean includeExternalSubtitle) {
+        final MediaItem mediaItem = new MediaItem.Builder().setUri(uri).build();
+        final MediaSource mediaSource;
+        if (videoByteOffset != 0) {
+            mediaSource = new ProgressiveMediaSource.Factory(
+                () -> new OffsetDataSource(mediaDataSourceFactory.createDataSource(), videoByteOffset)
+            ).createMediaSource(mediaItem);
+            return includeExternalSubtitle ? maybeWrapWithExternalSubtitle(mediaSource) : mediaSource;
+        }
         switch (type) {
             case "dash":
                 if (dashMediaSourceFactory == null) {
                     dashMediaSourceFactory = new DashMediaSource.Factory(mediaDataSourceFactory);
                 }
-                return dashMediaSourceFactory.createMediaSource(mediaItem);
+                mediaSource = dashMediaSourceFactory.createMediaSource(mediaItem);
+                break;
             case "hls":
                 if (hlsMediaSourceFactory == null) {
                     hlsMediaSourceFactory = new HlsMediaSource.Factory(mediaDataSourceFactory);
                 }
-                return hlsMediaSourceFactory.createMediaSource(mediaItem);
-            case "ss":
-                if (ssMediaSourceFactory == null) {
-                    ssMediaSourceFactory = new SsMediaSource.Factory(mediaDataSourceFactory);
-                }
-                return ssMediaSourceFactory.createMediaSource(mediaItem);
+                mediaSource = hlsMediaSourceFactory.createMediaSource(mediaItem);
+                break;
             default:
                 if (progressiveMediaSourceFactory == null) {
                     progressiveMediaSourceFactory = new ProgressiveMediaSource.Factory(mediaDataSourceFactory);
                 }
-                return progressiveMediaSourceFactory.createMediaSource(mediaItem);
+                mediaSource = progressiveMediaSourceFactory.createMediaSource(mediaItem);
+                break;
         }
+        return includeExternalSubtitle ? maybeWrapWithExternalSubtitle(mediaSource) : mediaSource;
+    }
+
+    private MediaSource maybeWrapWithExternalSubtitle(MediaSource mediaSource) {
+        if (currentExternalSubtitle == null) {
+            return mediaSource;
+        }
+        final Format format = currentExternalSubtitle.toFormat();
+        final SubtitleParser parser = new DefaultSubtitleParserFactory().create(format);
+        final MediaSource subtitleSource = new ProgressiveMediaSource.Factory(mediaDataSourceFactory, () -> new Extractor[] {new SubtitleExtractor(parser, format)})
+                .createMediaSource(MediaItem.fromUri(currentExternalSubtitle.uri()));
+        return new MergingMediaSource(mediaSource, subtitleSource);
     }
 
     public void preparePlayer(Uri uri, String type) {
+        preparePlayer(uri, type, FileLoader.PRIORITY_HIGH, 0);
+    }
+
+    public void preparePlayer(Uri uri, String type, int priority, long videoByteOffset) {
+        setAudioTrackState(AUDIO_TRACK_STATE_UNKNOWN);
+        this.videoQualities = null;
+        this.videoQualityToSelect = null;
+        this.currentQualityUri = null;
+        this.hlsDownstreamDocumentId = 0;
         this.videoUri = uri;
         this.videoType = type;
         this.audioUri = null;
         this.audioType = null;
+        this.currentVideoByteOffset = videoByteOffset;
         this.loopingMediaSource = false;
+        this.autoIsOriginal = false;
+        this.currentStreamIsHls = false;
 
         videoPlayerReady = false;
         mixedAudio = false;
         currentUri = uri;
-        String scheme = uri.getScheme();
+        String scheme = uri != null ? uri.getScheme() : null;
         isStreaming = scheme != null && !scheme.startsWith("file");
         ensurePlayerCreated();
-        MediaSource mediaSource = mediaSourceFromUri(uri, type);
+        MediaSource mediaSource = mediaSourceFromUri(uri, videoByteOffset, type, true);
         player.setMediaSource(mediaSource, true);
         player.prepare();
+    }
+
+    public void preparePlayer(ArrayList<Quality> qualities, Quality select) {
+        setAudioTrackState(AUDIO_TRACK_STATE_UNKNOWN);
+        this.videoQualities = qualities;
+        this.videoQualityToSelect = select;
+        this.currentQualityUri = null;
+        this.hlsDownstreamDocumentId = 0;
+        this.videoUri = null;
+        this.videoType = "hls";
+        this.audioUri = null;
+        this.audioType = null;
+        this.loopingMediaSource = false;
+        this.autoIsOriginal = false;
+
+        videoPlayerReady = false;
+        mixedAudio = false;
+        currentUri = null;
+        isStreaming = true;
+        ensurePlayerCreated();
+
+        currentStreamIsHls = false;
+        selectedQualityIndex = select == null || videoQualities == null ? QUALITY_AUTO : videoQualities.indexOf(select);
+        setSelectedQuality(true, select);
+        if (autoIsOriginal) {
+            selectedQualityIndex = QUALITY_AUTO;
+        }
+    }
+
+    public static Quality getSavedQuality(ArrayList<Quality> qualities, MessageObject messageObject) {
+        if (ExteraConfig.getPreferOriginalQuality()) {
+            for (Quality q : qualities) {
+                if (q.original) {
+                    return q;
+                }
+            }
+        }
+        if (messageObject == null) return null;
+        return getSavedQuality(qualities, messageObject.getDialogId(), messageObject.getId());
+    }
+
+    public static Quality getSavedQuality(ArrayList<Quality> qualities, long did, int mid) {
+        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
+        final String setting = preferences.getString(did + "_" + mid + "q2", "");
+        if (TextUtils.isEmpty(setting)) return null;
+        for (Quality q : qualities) {
+            final String idx = q.width + "x" + q.height + (q.original ? "s" : "");
+            if (TextUtils.equals(setting, idx)) return q;
+        }
+        return null;
+    }
+
+    public static void saveQuality(Quality q, MessageObject messageObject) {
+        if (messageObject == null) return;
+        saveQuality(q, messageObject.getDialogId(), messageObject.getId());
+    }
+
+    public static void saveQuality(Quality q, long did, int mid) {
+        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
+        final SharedPreferences.Editor editor = preferences.edit();
+        if (q == null) {
+            editor.remove(did + "_" + mid + "q2");
+        } else {
+            editor.putString(did + "_" + mid + "q2", q.width + "x" + q.height + (q.original ? "s" : ""));
+        }
+        editor.apply();
+    }
+
+    public static void saveLooping(boolean looping, MessageObject messageObject) {
+        if (messageObject == null) return;
+        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
+        final String key = messageObject.getDialogId() + "_" + messageObject.getId() + "loop";
+        preferences.edit().putBoolean(key, looping).apply();
+    }
+
+    public static Boolean getLooping(MessageObject messageObject) {
+        if (messageObject == null) return null;
+        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
+        final String key = messageObject.getDialogId() + "_" + messageObject.getId() + "loop";
+        if (!preferences.contains(key)) return null;
+        return preferences.getBoolean(key, false);
+    }
+
+    public static final int QUALITY_AUTO = -1; // HLS
+    private boolean autoIsOriginal = false;
+    private int selectedQualityIndex = QUALITY_AUTO;
+    private boolean currentStreamIsHls;
+
+    public Quality getQuality(int index) {
+        if (videoQualities == null) return getHighestQuality(false);
+        if (index < 0 || index >= videoQualities.size()) return getHighestQuality(false);
+        return videoQualities.get(index);
+    }
+
+    public Quality getOriginalQuality() {
+        for (int i = 0; i < getQualitiesCount(); ++i) {
+            final Quality q = getQuality(i);
+            if (q.original) return q;
+        }
+        return null;
+    }
+
+    public Quality getHighestQuality(Boolean original) {
+        Quality max = null;
+        for (int i = 0; i < getQualitiesCount(); ++i) {
+            final Quality q = getQuality(i);
+            if (original != null && q.original != original) continue;
+            if (max == null || max.width * max.height < q.width * q.height) {
+                max = q;
+            }
+        }
+        return max;
+    }
+
+    public int getHighestQualityIndex(Boolean original) {
+        int maxIndex = -1;
+        Quality max = null;
+        for (int i = 0; i < getQualitiesCount(); ++i) {
+            final Quality q = getQuality(i);
+            if (original != null && q.original != original) continue;
+            if (max == null || max.width * max.height < q.width * q.height) {
+                max = q;
+                maxIndex = i;
+            }
+        }
+        return maxIndex;
+    }
+
+    public Quality getLowestQuality() {
+        Quality min = null;
+        for (int i = 0; i < getQualitiesCount(); ++i) {
+            final Quality q = getQuality(i);
+            if (min == null || min.width * min.height > q.width * q.height) {
+                min = q;
+            }
+        }
+        return min;
+    }
+
+    public int getQualitiesCount() {
+        if (videoQualities == null) return 0;
+        return videoQualities.size();
+    }
+
+    public File getFile() {
+        if (videoQualities != null) {
+            for (Quality q : videoQualities) {
+                for (VideoUri v : q.uris) {
+                    if (v.isCached())
+                        return new File(v.uri.getPath());
+                }
+            }
+        }
+        if (videoUri != null) {
+            if ("file".equalsIgnoreCase(videoUri.getScheme()))
+                return new File(videoUri.getPath());
+        }
+        return null;
+    }
+
+    public File getLowestFile() {
+        if (videoQualities != null) {
+            for (int i = videoQualities.size() - 1; i >= 0; --i) {
+                Quality q = videoQualities.get(i);
+                for (VideoUri v : q.uris) {
+                    if (!v.isCached())
+                        v.updateCached(true);
+                    if (v.isCached())
+                        return new File(v.uri.getPath());
+                }
+            }
+        }
+        if (videoUri != null) {
+            if ("file".equalsIgnoreCase(videoUri.getScheme()))
+                return new File(videoUri.getPath());
+
+        }
+        return null;
+    }
+
+    public int getSelectedQuality() {
+        return selectedQualityIndex;
+    }
+
+    public TLRPC.Document getCurrentDocument() {
+        if (player == null) return null;
+        if (!currentStreamIsHls && currentQualityUri != null && currentQualityUri.document != null) {
+            return currentQualityUri.document;
+        }
+        final Format format = player.getVideoFormat();
+        long documentId = format == null ? 0 : format.documentId;
+        if (documentId == 0 && currentStreamIsHls) {
+            // the renderer's format doesn't carry the variant's DOCID (media3 drops it merging the
+            // manifest's info in): the variant whose chunks are being read is the one reported downstream
+            documentId = hlsDownstreamDocumentId;
+        }
+        if (documentId == 0)
+            return null;
+        if (videoQualities != null) {
+            for (Quality q : videoQualities) {
+                for (VideoUri u : q.uris) {
+                    if (u.docId == documentId)
+                        return u.document;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Of an HLS stream: the document of the variant whose chunks the player reads now (0: none yet). */
+    private long hlsDownstreamDocumentId;
+
+    @Override
+    public void onDownstreamFormatChanged(@NonNull EventTime eventTime, @NonNull MediaLoadData mediaLoadData) {
+        if (mediaLoadData.trackType != C.TRACK_TYPE_DEFAULT && mediaLoadData.trackType != C.TRACK_TYPE_VIDEO) return;
+        final Format trackFormat = mediaLoadData.trackFormat;
+        if (trackFormat == null || trackFormat.documentId == 0 || trackFormat.documentId == hlsDownstreamDocumentId) return;
+        hlsDownstreamDocumentId = trackFormat.documentId;
+        if (onQualityChangeListener != null) {
+            AndroidUtilities.runOnUIThread(onQualityChangeListener);
+        }
+    }
+
+    public int getCurrentQualityIndex() {
+        if (selectedQualityIndex == QUALITY_AUTO) {
+            try {
+                if (autoIsOriginal) {
+                    for (int j = 0; j < getQualitiesCount(); ++j) {
+                        final Quality q = getQuality(j);
+                        if (q.original) {
+                            return j;
+                        }
+                    }
+                }
+
+                if (player == null) return -1;
+                final TLRPC.Document document = currentStreamIsHls ? getCurrentDocument() : null;
+                if (document != null) {
+                    // the variant being played is known by its document: the quality it belongs to
+                    for (int j = 0; j < getQualitiesCount(); ++j) {
+                        final Quality q = getQuality(j);
+                        for (VideoUri u : q.uris) {
+                            if (u.docId == document.id) {
+                                return j;
+                            }
+                        }
+                    }
+                }
+                final Format format = player.getVideoFormat();
+                if (format == null) return -1;
+                for (int j = 0; j < getQualitiesCount(); ++j) {
+                    final Quality q = getQuality(j);
+                    if (!q.original && format.width == q.width && format.height == q.height && format.bitrate == (int) Math.floor(q.uris.get(0).bitrate * 8)) {
+                        return j;
+                    }
+                }
+
+//                final MappingTrackSelector.MappedTrackInfo mapTrackInfo = trackSelector.getCurrentMappedTrackInfo();
+//                for (int renderIndex = 0; renderIndex < mapTrackInfo.getRendererCount(); ++renderIndex) {
+//                    final TrackGroupArray trackGroups = mapTrackInfo.getTrackGroups(renderIndex);
+//                    for (int groupIndex = 0; groupIndex < trackGroups.length; ++groupIndex) {
+//                        final TrackGroup trackGroup = trackGroups.get(groupIndex);
+//                        for (int trackIndex = 0; trackIndex < trackGroup.length; ++trackIndex) {
+//                            final Format format = trackGroup.getFormat(trackIndex);
+//                            int formatIndex;
+//                            try {
+//                                formatIndex = Integer.parseInt(format.id);
+//                            } catch (Exception e) {
+//                                formatIndex = -1;
+//                            }
+//                            if (formatIndex >= 0) {
+//                                int formatOrder = 0;
+//                                for (int j = 0; j < getQualitiesCount(); ++j) {
+//                                    final Quality q = getQuality(j);
+//                                    for (int i = 0; i < q.uris.size(); ++i){
+//                                        if (q.uris.get(i).m3u8uri != null) {
+//                                            if (formatOrder == formatIndex) {
+//                                                return j;
+//                                            }
+//                                            formatOrder++;
+//                                        }
+//                                    }
+//                                }
+//                            }
+//                            for (int j = 0; j < getQualitiesCount(); ++j) {
+//                                final Quality q = getQuality(j);
+//                                if (format.width == q.width && format.height == q.height) {
+//                                    return j;
+//                                }
+//                            }
+//                        }
+//                    }
+//                }
+            } catch (Exception e) {
+                FileLog.e(e);
+                return -1;
+            }
+        }
+        return selectedQualityIndex;
+    }
+
+    private TrackSelectionOverride getQualityTrackSelection(VideoUri videoUri) {
+        try {
+            int qualityOrder = manifestUris.indexOf(videoUri);
+            final MappingTrackSelector.MappedTrackInfo mapTrackInfo = trackSelector.getCurrentMappedTrackInfo();
+            for (int renderIndex = 0; renderIndex < mapTrackInfo.getRendererCount(); ++renderIndex) {
+                final TrackGroupArray trackGroups = mapTrackInfo.getTrackGroups(renderIndex);
+                for (int groupIndex = 0; groupIndex < trackGroups.length; ++groupIndex) {
+                    final TrackGroup trackGroup = trackGroups.get(groupIndex);
+                    for (int trackIndex = 0; trackIndex < trackGroup.length; ++trackIndex) {
+                        final Format format = trackGroup.getFormat(trackIndex);
+
+                        int formatIndex;
+                        try {
+                            formatIndex = Integer.parseInt(format.id);
+                        } catch (Exception e) {
+                            formatIndex = -1;
+                        }
+                        if (formatIndex >= 0) {
+                            if (qualityOrder == formatIndex) {
+                                return new TrackSelectionOverride(trackGroup, trackIndex);
+                            }
+                        }
+                        if (format.width == videoUri.width && format.height == videoUri.height) {
+                            return new TrackSelectionOverride(trackGroup, trackIndex);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        return null;
+    }
+
+    @Override
+    public void onTrackSelectionParametersChanged(TrackSelectionParameters parameters) {
+        Player.Listener.super.onTrackSelectionParametersChanged(parameters);
+        if (onQualityChangeListener != null) {
+            AndroidUtilities.runOnUIThread(onQualityChangeListener);
+        }
+    }
+
+    @Override
+    public void onCues(CueGroup cueGroup) {
+        Player.Listener.super.onCues(cueGroup);
+        if (delegate != null) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (delegate != null) {
+                    delegate.onCues(cueGroup);
+                }
+            });
+        }
+    }
+
+    private long fallbackDuration = C.TIME_UNSET;
+    private long fallbackPosition = C.TIME_UNSET;
+
+    public void setSelectedQuality(int index) {
+        if (player == null) return;
+        if (index != selectedQualityIndex) {
+            selectedQualityIndex = index;
+            Quality q = null;
+            if (videoQualities != null && index >= 0 && index < videoQualities.size())  q = videoQualities.get(index);
+            setSelectedQuality(false, q);
+        }
+    }
+
+    private void setSelectedQuality(boolean start, Quality quality) {
+        if (player == null) return;
+
+        final boolean lastPlaying = player.isPlaying();
+        final long lastPosition = player.getCurrentPosition();
+        if (!start) {
+            fallbackPosition = lastPosition;
+            fallbackDuration = player.getDuration();
+        }
+
+        boolean reset = false;
+
+        videoQualityToSelect = quality;
+        if (quality == null) { // AUTO
+            final Uri hlsManifest = makeManifest(videoQualities);
+            final Quality original = getOriginalQuality();
+            if (original != null && original.uris.size() == 1 && original.uris.get(0).isCached()) {
+                currentStreamIsHls = false;
+                autoIsOriginal = true;
+                quality = original;
+                videoQualityToSelect = quality;
+                player.setMediaSource(mediaSourceFromUri(quality.getDownloadUri(), "other"), false);
+                reset = true;
+            } else if (hlsManifest != null) {
+                autoIsOriginal = false;
+                trackSelector.setParameters(trackSelector.getParameters().buildUpon().clearOverrides().build());
+                if (!currentStreamIsHls) {
+                    currentStreamIsHls = true;
+                    currentQualityUri = null;
+                    hlsDownstreamDocumentId = 0;
+                    player.setMediaSource(mediaSourceFromUri(hlsManifest, 0, "hls"), false);
+                    reset = true;
+                }
+            } else {
+                quality = getHighestQuality(true);
+                if (quality == null) quality = getHighestQuality(false);
+                if (quality == null || quality.uris.isEmpty()) return;
+                currentStreamIsHls = false;
+                videoQualityToSelect = quality;
+                autoIsOriginal = quality.original;
+                player.setMediaSource(mediaSourceFromUri(quality.getDownloadUri(), "other"), false);
+                reset = true;
+            }
+        } else {
+            autoIsOriginal = false;
+            if (quality.uris.isEmpty()) return;
+            Uri hlsManifest = null;
+            if (quality.uris.size() > 1) {
+                hlsManifest = makeManifest(videoQualities);
+            }
+            if (hlsManifest == null || quality.uris.size() == 1 || trackSelector.getCurrentMappedTrackInfo() == null) {
+                currentStreamIsHls = false;
+                player.setMediaSource(mediaSourceFromUri(quality.getDownloadUri(), "other"), false);
+                reset = true;
+            } else {
+                if (!currentStreamIsHls) {
+                    currentStreamIsHls = true;
+                    currentQualityUri = null;
+                    hlsDownstreamDocumentId = 0;
+                    player.setMediaSource(mediaSourceFromUri(hlsManifest, 0, "hls"), false);
+                    reset = true;
+                }
+                TrackSelectionParameters.Builder selector = trackSelector.getParameters().buildUpon().clearOverrides();
+                for (VideoUri uri : quality.uris) {
+                    TrackSelectionOverride override = getQualityTrackSelection(uri);
+                    if (override == null) continue;
+                    selector.addOverride(override);
+                }
+                trackSelector.setParameters(selector.build());
+            }
+        }
+
+        if (reset) {
+            player.prepare();
+            if (!start) {
+                player.seekTo(lastPosition);
+                if (lastPlaying) {
+                    player.play();
+                }
+            }
+            if (onQualityChangeListener != null) {
+                AndroidUtilities.runOnUIThread(onQualityChangeListener);
+            }
+            activePlayers.add(playerId);
+        }
+    }
+
+    public Quality getCurrentQuality() {
+        final int index = getCurrentQualityIndex();
+        if (index < 0 || index >= getQualitiesCount()) return null;
+        return getQuality(index);
+    }
+
+    private Runnable onQualityChangeListener;
+    public void setOnQualityChangeListener(Runnable listener) {
+        this.onQualityChangeListener = listener;
+    }
+
+    public void setExternalSubtitle(@Nullable ExternalSubtitle externalSubtitle) {
+        currentExternalSubtitle = externalSubtitle;
+    }
+
+    public void setTextTrackSelection(int selection) {
+        textTrackSelection = selection;
+        applyTextTrackSelection();
+    }
+
+    public ArrayList<TextTrack> getTextTracks() {
+        final ArrayList<TextTrack> result = new ArrayList<>();
+        if (player == null) {
+            return result;
+        }
+        int index = 0;
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) {
+                continue;
+            }
+            for (int i = 0; i < group.length; i++) {
+                if (!isSelectableTextTrack(group, i)) {
+                    continue;
+                }
+                final Format format = group.getTrackFormat(i);
+                final boolean external = isExternalSubtitle(format);
+                result.add(new TextTrack(external ? -1 : index++, format.label, format.language, external, group.isTrackSelected(i)));
+            }
+        }
+        return result;
+    }
+
+    private void applyTextTrackSelection() {
+        final TrackSelectionParameters current = trackSelector.getParameters();
+        final TrackSelectionParameters.Builder builder = current.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, textTrackSelection == TEXT_TRACK_OFF)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT);
+        final TrackSelectionOverride override = findTextTrackOverride();
+        if (override != null) {
+            builder.setOverrideForType(override);
+        }
+        final TrackSelectionParameters parameters = builder.build();
+        if (!parameters.equals(current)) {
+            trackSelector.setParameters(parameters);
+        }
+    }
+
+    @Nullable
+    private TrackSelectionOverride findTextTrackOverride() {
+        if (player == null || textTrackSelection == TEXT_TRACK_OFF) {
+            return null;
+        }
+        int index = 0;
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) {
+                continue;
+            }
+            for (int i = 0; i < group.length; i++) {
+                if (!isSelectableTextTrack(group, i)) {
+                    continue;
+                }
+                final boolean external = isExternalSubtitle(group.getTrackFormat(i));
+                if (textTrackSelection == TEXT_TRACK_DEFAULT ? external : !external && index == textTrackSelection) {
+                    return new TrackSelectionOverride(group.getMediaTrackGroup(), i);
+                }
+                if (!external) {
+                    index++;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isSelectableTextTrack(Tracks.Group group, int trackIndex) {
+        if (!group.isTrackSupported(trackIndex)) {
+            return false;
+        }
+        final Format format = group.getTrackFormat(trackIndex);
+        final String mimeType = MimeTypes.APPLICATION_MEDIA3_CUES.equals(format.sampleMimeType) ? format.codecs : format.sampleMimeType;
+        return !MimeTypes.APPLICATION_PGS.equals(mimeType) && !MimeTypes.APPLICATION_VOBSUB.equals(mimeType) && !MimeTypes.APPLICATION_DVBSUBS.equals(mimeType);
+    }
+
+    private static boolean isExternalSubtitle(Format format) {
+        return format.id != null && format.id.endsWith(EXTERNAL_SUBTITLE_ID);
+    }
+
+    public boolean reloadCurrentSource() {
+        if (player == null) {
+            return false;
+        }
+        if (videoQualities != null) {
+            setSelectedQuality(false, videoQualityToSelect);
+            return true;
+        }
+        if (videoUri == null) {
+            return false;
+        }
+
+        final boolean lastPlayWhenReady = getPlayWhenReady();
+        final long lastPosition = Math.max(0, getCurrentPosition());
+
+        if (loopingMediaSource && audioUri != null && audioPlayer != null) {
+            MediaSource mediaSource1 = new LoopingMediaSource(mediaSourceFromUri(videoUri, currentVideoByteOffset, videoType));
+            MediaSource mediaSource2 = new LoopingMediaSource(mediaSourceFromUri(audioUri, 0, audioType, false));
+            player.setMediaSource(mediaSource1, false);
+            player.prepare();
+            audioPlayer.setMediaSource(mediaSource2, false);
+            audioPlayer.prepare();
+            if (lastPosition > 0) {
+                player.seekTo(lastPosition);
+                audioPlayer.seekTo(lastPosition);
+            }
+            setPlayWhenReady(lastPlayWhenReady);
+            activePlayers.add(playerId);
+            return true;
+        }
+
+        player.setMediaSource(mediaSourceFromUri(videoUri, currentVideoByteOffset, videoType), false);
+        player.prepare();
+        if (lastPosition > 0) {
+            player.seekTo(lastPosition);
+        }
+        setPlayWhenReady(lastPlayWhenReady);
+        activePlayers.add(playerId);
+        return true;
+    }
+
+    public static ArrayList<Quality> getQualities(int currentAccount, TLRPC.Document original, ArrayList<TLRPC.Document> alt_documents, int reference, boolean forThumb) {
+        return getQualities(currentAccount, original, alt_documents, reference, forThumb, true);
+    }
+    public static ArrayList<Quality> getQualities(int currentAccount, TLRPC.Document original, ArrayList<TLRPC.Document> alt_documents, int reference, boolean forThumb, boolean useFileDatabaseQueue) {
+        ArrayList<TLRPC.Document> documents = new ArrayList<>();
+        if (original != null) {
+            documents.add(original);
+        }
+        if (!MessagesController.getInstance(currentAccount).config.videoIgnoreAltDocuments.get() && alt_documents != null) {
+            documents.addAll(alt_documents);
+        }
+
+        final LongSparseArray<TLRPC.Document> manifests = new LongSparseArray<>();
+        for (int i = 0; i < documents.size(); ++i) {
+            final TLRPC.Document document = documents.get(i);
+            if ("application/x-mpegurl".equalsIgnoreCase(document.mime_type)) {
+                if (document.file_name_fixed == null || !document.file_name_fixed.startsWith("mtproto")) continue;
+                try {
+                    long videoDocumentId = Long.parseLong(document.file_name_fixed.substring(7));
+                    manifests.put(videoDocumentId, document);
+                    documents.remove(i);
+                    i--;
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            }
+        }
+
+        ArrayList<VideoUri> result = new ArrayList<>();
+        for (int i = 0; i < documents.size(); ++i) {
+            try {
+                final TLRPC.Document document = documents.get(i);
+                if (
+                    "application/x-mpegurl".equalsIgnoreCase(document.mime_type) ||
+                    "application/x-tgstoryboard".equalsIgnoreCase(document.mime_type) ||
+                    "application/x-tgstoryboardmap".equalsIgnoreCase(document.mime_type)
+                ) {
+                    continue;
+                }
+                VideoUri q = VideoUri.of(currentAccount, document, manifests.get(document.id), reference, useFileDatabaseQueue, false);
+                if (q.width <= 0 || q.height <= 0) {
+                    continue;
+                }
+                if (document == original) {
+                    q.original = true;
+                }
+                result.add(q);
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        ArrayList<VideoUri> filtered = new ArrayList<>();
+        for (int i = 0; i < result.size(); ++i) {
+            final VideoUri q = result.get(i);
+            if (q.codec != null) {
+                if (forThumb) {
+                    if (!("avc".equals(q.codec) || "h264".equals(q.codec) || "vp9".equals(q.codec) || "vp8".equals(q.codec) || ("av1".equals(q.codec) || "av01".equals(q.codec)) && supportsHardwareDecoder(q.codec))) {
+                        continue;
+                    }
+                } else {
+                    if (("av1".equals(q.codec) || "av01".equals(q.codec) || "hevc".equals(q.codec) || "h265".equals(q.codec) || "vp9".equals(q.codec)) && !supportsHardwareDecoder(q.codec)) {
+                        continue;
+                    }
+                }
+            }
+            filtered.add(q);
+        }
+
+        ArrayList<VideoUri> qualities = new ArrayList<>();
+        if (filtered.isEmpty())
+            qualities.addAll(result);
+        else
+            qualities.addAll(filtered);
+
+        for (int i = 0; i < qualities.size(); ++i) {
+            qualities.get(i).updateCached(useFileDatabaseQueue);
+        }
+
+        return Quality.group(qualities);
+    }
+
+    public static ArrayList<Quality> getQualities(int currentAccount, TLRPC.MessageMedia media, boolean useFileDatabaseQueue) {
+        if (!(media instanceof TLRPC.TL_messageMediaDocument))
+            return new ArrayList<>();
+        return getQualities(currentAccount, media.document, media.alt_documents, 0, false, useFileDatabaseQueue);
+    }
+
+    public static boolean hasQualities(int currentAccount, TLRPC.MessageMedia media) {
+        if (!(media instanceof TLRPC.TL_messageMediaDocument))
+            return false;
+        ArrayList<Quality> qualities = getQualities(currentAccount, media.document, media.alt_documents, 0, false);
+        return qualities != null && qualities.size() > 1;
+    }
+
+    public static TLRPC.Document getDocumentForThumb(int currentAccount, TLRPC.MessageMedia media) {
+        if (!(media instanceof TLRPC.TL_messageMediaDocument))
+            return null;
+        final VideoUri videoUri = getQualityForThumb(getQualities(currentAccount, media.document, media.alt_documents, 0, true));
+        return videoUri == null ? null : videoUri.document;
+    }
+
+    public static VideoUri getQualityForThumb(ArrayList<Quality> qualities) {
+        for (final Quality q : qualities) {
+            for (final VideoUri v : q.uris) {
+                if (v.isCached())
+                    return v;
+            }
+        }
+
+        final int MAX_SIZE = 900;
+        VideoUri uri = null;
+        for (final Quality q : qualities) {
+            for (final VideoUri v : q.uris) {
+                if (!v.original && (uri == null || uri.width * uri.height > v.width * v.height || v.bitrate < uri.bitrate) && v.width <= MAX_SIZE && v.height <= MAX_SIZE) {
+                    uri = v;
+                }
+            }
+        }
+        if (uri == null) {
+            for (final Quality q : qualities) {
+                for (final VideoUri v : q.uris) {
+                    if ((uri == null || uri.width * uri.height > v.width * v.height || v.bitrate < uri.bitrate)) {
+                        uri = v;
+                    }
+                }
+            }
+        }
+        return uri;
+    }
+
+    public static VideoUri getCachedQuality(ArrayList<Quality> qualities) {
+        if (qualities == null) return null;
+        for (final Quality q : qualities)
+        for (final VideoUri v : q.uris)
+            if (v.isCached())
+                return v;
+        return null;
+    }
+
+    public static VideoUri getQualityForPlayer(ArrayList<Quality> qualities) {
+        for (final Quality q : qualities) {
+            for (final VideoUri v : q.uris) {
+                if (v.original && v.isCached())
+                    return v;
+            }
+        }
+
+        VideoUri uri = null;
+        if (uri == null) {
+            for (final Quality q : qualities) {
+                for (final VideoUri v : q.uris) {
+                    if (!v.original && VideoPlayer.supportsHardwareDecoder(v.codec) && (uri == null || v.width * v.height > uri.width * uri.height || v.width * v.height == uri.width * uri.height && v.bitrate < uri.bitrate)) {
+                        uri = v;
+                    }
+                }
+            }
+        }
+        if (uri == null) {
+            for (final Quality q : qualities) {
+                for (final VideoUri v : q.uris) {
+                    if (uri == null || uri.width * uri.height > v.width * v.height || v.bitrate < uri.bitrate) {
+                        uri = v;
+                    }
+                }
+            }
+        }
+        return uri;
+    }
+
+    public static String toMime(String codec) {
+        if (codec == null) return null;
+        switch (codec) {
+            case "h264":
+            case "avc": return "video/avc";
+            case "vp8": return "video/x-vnd.on2.vp8";
+            case "vp9": return "video/x-vnd.on2.vp9";
+            case "h265":
+            case "hevc": return "video/hevc";
+            case "av1": case "av01": return "video/av01";
+            default: return "video/" + codec;
+        }
+    }
+
+    private static HashMap<String, Boolean> cachedSupportedCodec;
+    public static boolean supportsHardwareDecoder(String codec) {
+        try {
+            final String mime = toMime(codec);
+            if (mime == null) return false;
+            if (cachedSupportedCodec == null) cachedSupportedCodec = new HashMap<>();
+            Boolean cached = cachedSupportedCodec.get(mime);
+            if (cached != null) return cached;
+            if (MessagesController.getGlobalMainSettings().getBoolean("unsupport_" + mime, false)) {
+                return false;
+            }
+            final int count = MediaCodecList.getCodecCount();
+            for (int i = 0; i < count; i++) {
+                final MediaCodecInfo info = MediaCodecList.getCodecInfoAt(i);
+                if (info.isEncoder()) continue;
+                if (!MediaCodecUtil.isHardwareAccelerated(info, mime)) continue;
+                final String[] supportedTypes = info.getSupportedTypes();
+                for (int j = 0; j < supportedTypes.length; ++j) {
+                    if (supportedTypes[j].equalsIgnoreCase(mime)) {
+                        cachedSupportedCodec.put(mime, true);
+                        return true;
+                    }
+                }
+            }
+            cachedSupportedCodec.put(mime, false);
+            return false;
+        } catch (Exception e) {
+            FileLog.e(e);
+            return false;
+        }
+    }
+
+    public Uri makeManifest(ArrayList<Quality> qualities) {
+        final StringBuilder sb = new StringBuilder();
+        sb.append("#EXTM3U\n");
+        sb.append("#EXT-X-VERSION:6\n");
+        sb.append("#EXT-X-INDEPENDENT-SEGMENTS\n\n");
+        manifestUris = new ArrayList<>();
+        boolean hasManifests = false;
+        ArrayList<String> streams = new ArrayList<>();
+        for (Quality q : qualities) {
+            for (VideoUri v : q.uris) {
+                mediaDataSourceFactory.putDocumentUri(v.docId, v.uri);
+                mediaDataSourceFactory.putDocumentUri(v.manifestDocId, v.m3u8uri);
+                if (v.m3u8uri != null) {
+                    manifestUris.add(v);
+                    final StringBuilder stream = new StringBuilder();
+                    stream.append("#EXT-X-STREAM-INF:BANDWIDTH=").append((int) Math.floor(v.bitrate * 8)).append(",RESOLUTION=").append(v.width).append("x").append(v.height);
+                    final String mime = toMime(v.codec);
+                    if (mime != null) {
+                        stream.append(",MIME=\"").append(mime).append("\"");
+                    }
+                    if (v.isCached() && v.isManifestCached()) {
+                        stream.append(",CACHED=\"true\"");
+                    }
+                    stream.append(",DOCID=\"").append(v.docId).append("\"");
+                    stream.append(",ACCOUNT=\"").append(v.currentAccount).append("\"");
+                    stream.append("\n");
+                    if (v.isManifestCached()) {
+                        stream.append(v.m3u8uri).append("\n\n");
+                    } else {
+                        stream.append("mtproto:").append(v.manifestDocId).append("\n\n");
+                    }
+                    hasManifests = true;
+                    streams.add(stream.toString());
+                }
+            }
+        }
+        if (!hasManifests) return null;
+        Collections.reverse(streams);
+        sb.append(TextUtils.join("", streams));
+        final String base64 = Base64.encodeToString(sb.toString().getBytes(), Base64.NO_WRAP);
+        return Uri.parse("data:application/x-mpegurl;base64," + base64);
+    }
+
+    public static class Quality {
+
+        public boolean original;
+        public int width, height;
+        public final ArrayList<VideoUri> uris = new ArrayList<>();
+
+        public Quality(VideoUri uri) {
+            original = uri.original;
+            width = uri.width;
+            height = uri.height;
+            uris.add(uri);
+        }
+
+        public static ArrayList<Quality> group(ArrayList<VideoUri> uris) {
+            final ArrayList<Quality> qualities = new ArrayList<>();
+
+            for (VideoUri uri : uris) {
+                if (uri.original) {
+                    qualities.add(new Quality(uri));
+                    continue;
+                }
+
+                Quality q = null;
+                for (Quality _q : qualities) {
+                    if (!_q.original && _q.width == uri.width && _q.height == uri.height) {
+                        q = _q;
+                        break;
+                    }
+                }
+
+                if (q != null && !SharedConfig.debugVideoQualities) {
+                    q.uris.add(uri);
+                } else {
+                    qualities.add(new Quality(uri));
+                }
+            }
+
+//            if (BuildVars.LOGS_ENABLED) {
+//                for (Quality q : qualities) {
+//                    FileLog.d("debug_loading_player: Quality "+q.p()+"p (" + q.width + "x" + q.height + ")" + (q.original ? " (source)" : "") + ":");
+//                    for (VideoUri uri : q.uris) {
+//                        FileLog.d("debug_loading_player: - video " + uri.width + "x" + uri.height + ", codec=" + uri.codec + ", bitrate=" + (int) (uri.bitrate*8) + ", doc#" + uri.docId + (uri.isCached() ? " (cached)" : "") + ", manifest#" + uri.manifestDocId + (uri.isManifestCached() ? " (cached)" : ""));
+//                    }
+//                }
+//                FileLog.d("debug_loading_player: ");
+//            }
+
+            return qualities;
+        }
+
+        public static ArrayList<Quality> filterByCodec(ArrayList<Quality> qualities) {
+            if (qualities == null) return null;
+            for (int i = 0; i < qualities.size(); ++i) {
+                Quality q = qualities.get(i);
+                for (int j = 0; j < q.uris.size(); ++j) {
+                    VideoUri u = q.uris.get(j);
+                    if (!TextUtils.isEmpty(u.codec) && !supportsHardwareDecoder(u.codec)) {
+                        q.uris.remove(j);
+                        j--;
+                    }
+                }
+                if (q.uris.isEmpty()) {
+                    qualities.remove(i);
+                    i--;
+                }
+            }
+            return qualities;
+        }
+
+        @NonNull
+        @Override
+        public String toString() {
+            if (SharedConfig.debugVideoQualities) {
+                return width + "x" + height +
+                    (original ? " (" + getString(R.string.QualitySource) + ")" : "") + "\n" +
+                    AndroidUtilities.formatFileSize((long) uris.get(0).bitrate).replace(" ", "") + "/s" +
+                    (uris.get(0).codec != null ? ", " + uris.get(0).codec : "");
+            } else {
+                return p() + "p" + (original ? " (" + getString(R.string.QualitySource) + ")" : "");
+            }
+        }
+
+        public int p() {
+            int p = Math.min(width, height);
+            if      (Math.abs(p - 2160) < 55) p = 2160;
+            else if (Math.abs(p - 1440) < 55) p = 1440;
+            else if (Math.abs(p - 1080) < 55) p = 1080;
+            else if (Math.abs(p - 720) <  55) p = 720;
+            else if (Math.abs(p - 480) <  55) p = 480;
+            else if (Math.abs(p - 360) <  55) p = 360;
+            else if (Math.abs(p - 240) <  55) p = 240;
+            else if (Math.abs(p - 144) <  55) p = 144;
+            return p;
+        }
+
+        public TLRPC.Document getDownloadDocument() {
+            if (uris.isEmpty()) return null;
+            for (VideoUri uri : uris) {
+                if (uri.isCached())
+                    return uri.document;
+            }
+            long min_size = Long.MAX_VALUE;
+            VideoUri selected_uri = null;
+            for (int i = 0; i < uris.size(); ++i) {
+                VideoUri uri = uris.get(i);
+                if (uri.size < min_size && supportsHardwareDecoder(uri.codec)) {
+                    min_size = uri.size;
+                    selected_uri = uri;
+                }
+            }
+            if (selected_uri != null) {
+                return selected_uri.document;
+            }
+            return uris.get(0).document;
+        }
+
+        public VideoUri getDownloadUri() {
+            if (uris.isEmpty()) return null;
+            for (VideoUri uri : uris) {
+                if (uri.isCached())
+                    return uri;
+            }
+            long min_size = Long.MAX_VALUE;
+            VideoUri selected_uri = null;
+            for (int i = 0; i < uris.size(); ++i) {
+                VideoUri uri = uris.get(i);
+                if (uri.size < min_size && supportsHardwareDecoder(uri.codec)) {
+                    min_size = uri.size;
+                    selected_uri = uri;
+                }
+            }
+            if (selected_uri != null) {
+                return selected_uri;
+            }
+            return uris.get(0);
+        }
+    }
+
+    public static class VideoUri {
+
+        public int currentAccount;
+        public boolean original;
+        public long docId;
+        public Uri uri;
+        public long manifestDocId;
+        public Uri m3u8uri;
+        public long fileVideoOffset;
+
+        public TLRPC.Document document;
+        public TLRPC.Document manifestDocument;
+
+        public boolean isCached() {
+            return uri != null && "file".equalsIgnoreCase(uri.getScheme());
+        }
+
+        public boolean isManifestCached() {
+            return m3u8uri != null && "file".equalsIgnoreCase(m3u8uri.getScheme());
+        }
+
+        public void updateCached(boolean useFileDatabaseQueue) {
+            if (!isCached() && document != null) {
+                File file = FileLoader.getInstance(currentAccount).getPathToAttach(document, null, false, useFileDatabaseQueue);
+                if (FilePathDatabase.fileExists(file)) {
+                    this.uri = Uri.fromFile(file);
+                } else {
+                    file = FileLoader.getInstance(currentAccount).getPathToAttach(document, null, true, useFileDatabaseQueue);
+                    if (FilePathDatabase.fileExists(file)) {
+                        this.uri = Uri.fromFile(file);
+                    }
+                }
+            }
+            if (!isManifestCached() && manifestDocument != null) {
+                File file = FileLoader.getInstance(currentAccount).getPathToAttach(manifestDocument, null, false, useFileDatabaseQueue);
+                if (FilePathDatabase.fileExists(file)) {
+                    this.m3u8uri = Uri.fromFile(file);
+                } else {
+                    file = FileLoader.getInstance(currentAccount).getPathToAttach(manifestDocument, null, true, useFileDatabaseQueue);
+                    if (FilePathDatabase.fileExists(file)) {
+                        this.m3u8uri = Uri.fromFile(file);
+                    }
+                }
+            }
+        }
+
+        public int width, height;
+        public double duration;
+        public long size;
+        public double bitrate;
+
+        public String codec;
+        public MediaItem mediaItem;
+
+        public static Uri getUri(int currentAccount, TLRPC.Document document, int reference) throws UnsupportedEncodingException {
+            final String params =
+                "?account=" + currentAccount +
+                "&id=" + document.id +
+                "&hash=" + document.access_hash +
+                "&dc=" + document.dc_id +
+                "&size=" + document.size +
+                "&mime=" + URLEncoder.encode(document.mime_type, "UTF-8") +
+                "&rid=" + reference +
+                "&name=" + URLEncoder.encode(FileLoader.getDocumentFileName(document), "UTF-8") +
+                "&reference=" + Utilities.bytesToHex(document.file_reference != null ? document.file_reference : new byte[0]);
+            return Uri.parse("tg://" + MessageObject.getFileName(document) + params);
+        }
+
+        public static VideoUri of(int currentAccount, TLRPC.Document document, TLRPC.Document manifest, int reference, boolean useFileDatabaseQueue) throws UnsupportedEncodingException {
+            return of(currentAccount, document, manifest, reference, useFileDatabaseQueue, true);
+        }
+
+        public static VideoUri of(int currentAccount, TLRPC.Document document, TLRPC.Document manifest, int reference, boolean useFileDatabaseQueue, boolean checkCached) throws UnsupportedEncodingException {
+            final VideoUri videoUri = new VideoUri();
+            TLRPC.TL_documentAttributeVideo attributeVideo = null;
+            for (int i = 0; i < document.attributes.size(); ++i) {
+                final TLRPC.DocumentAttribute attribute = document.attributes.get(i);
+                if (attribute instanceof TLRPC.TL_documentAttributeVideo) {
+                    attributeVideo = (TLRPC.TL_documentAttributeVideo) attribute;
+                    break;
+                }
+            }
+            final String codec = attributeVideo == null || attributeVideo.video_codec == null ? null : attributeVideo.video_codec.toLowerCase();
+
+            videoUri.currentAccount = currentAccount;
+            videoUri.document = document;
+            videoUri.docId = document.id;
+            videoUri.uri = getUri(currentAccount, document, reference);
+            if (manifest != null) {
+                videoUri.manifestDocument = manifest;
+                videoUri.manifestDocId = manifest.id;
+                videoUri.m3u8uri = getUri(currentAccount, manifest, reference);
+            }
+
+            videoUri.codec = codec;
+            videoUri.size = document.size;
+            if (attributeVideo != null) {
+                videoUri.duration = attributeVideo.duration;
+                videoUri.width = attributeVideo.w;
+                videoUri.height = attributeVideo.h;
+
+                videoUri.bitrate = videoUri.size / videoUri.duration;
+            }
+
+            if (checkCached) {
+                videoUri.updateCached(useFileDatabaseQueue);
+            }
+
+            return videoUri;
+        }
+
+        public MediaItem getMediaItem() {
+            if (mediaItem == null) {
+                mediaItem = new MediaItem.Builder().setUri(uri).build();
+            }
+            return mediaItem;
+        }
+
     }
 
     public boolean isPlayerPrepared() {
         return player != null;
     }
 
+    public void releasePlayerDeferred(long releaseDelay) {
+        if (player != null) {
+            final ExoPlayer stoppedPlayer = player;
+            player = null;
+            stoppedPlayer.removeAnalyticsListener(this);
+            stoppedPlayer.removeListener(this);
+            stoppedPlayer.removeVideoListener(this);
+            stoppedPlayer.clearVideoSurface();
+            stoppedPlayer.stop();
+            AndroidUtilities.runOnUIThread(stoppedPlayer::release, releaseDelay);
+        }
+        releasePlayer(true);
+    }
+
+    public void stopPausingOthers() {
+        if (shouldPauseOther) {
+            shouldPauseOther = false;
+            NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.playerDidStartPlaying);
+        }
+    }
+
     public void releasePlayer(boolean async) {
+        activePlayers.remove(playerId);
         if (player != null) {
             player.release();
             player = null;
@@ -305,6 +1683,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         if (shouldPauseOther) {
             NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.playerDidStartPlaying);
         }
+        playerCounter--;
     }
 
     @Override
@@ -314,15 +1693,29 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         }
     }
 
+    private final ArrayList<Runnable> seekFinishedListeners = new ArrayList<>();
+
     @Override
-    public void onSeekProcessed(EventTime eventTime) {
-        if (delegate != null) {
-            delegate.onSeekFinished(eventTime);
+    public void onPositionDiscontinuity(
+            EventTime eventTime,
+            Player.PositionInfo oldPosition,
+            Player.PositionInfo newPosition,
+            int reason) {
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+            if (delegate != null) {
+                delegate.onSeekFinished(eventTime);
+            }
+            for (Runnable r : seekFinishedListeners) {
+                r.run();
+            }
+            seekFinishedListeners.clear();
         }
     }
 
     @Override
     public void onRenderedFirstFrame(EventTime eventTime, Object output, long renderTimeMs) {
+        fallbackPosition = C.TIME_UNSET;
+        fallbackDuration = C.TIME_UNSET;
         if (delegate != null) {
             delegate.onRenderedFirstFrame(eventTime);
         }
@@ -332,11 +1725,26 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         if (textureView == texture) {
             return;
         }
+        final TextureView previous = textureView;
         textureView = texture;
         if (player == null) {
             return;
         }
+        if (previous != null && textureView != null && videoEffects != null && !videoEffects.isEmpty()) {
+            player.setVideoTextureView(null);
+        }
         player.setVideoTextureView(textureView);
+    }
+
+    public void setSurfaceView(SurfaceView surfaceView) {
+        if (this.surfaceView == surfaceView) {
+            return;
+        }
+        this.surfaceView = surfaceView;
+        if (player == null) {
+            return;
+        }
+        player.setVideoSurfaceView(surfaceView);
     }
 
     public void setSurface(Surface s) {
@@ -358,11 +1766,24 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         return player.getPlaybackState();
     }
 
+    private boolean loadingStopped;
+
     public Uri getCurrentUri() {
         return currentUri;
     }
 
+    public void stopLoading() {
+        if (player != null) {
+            player.stop();
+            loadingStopped = true;
+        }
+    }
+
     public void play() {
+        if (loadingStopped && player != null) {
+            loadingStopped = false;
+            player.prepare();
+        }
         mixedPlayWhenReady = true;
         if (mixedAudio) {
             if (!audioPlayerReady || !videoPlayerReady) {
@@ -399,9 +1820,22 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     }
 
     public void setPlaybackSpeed(float speed) {
-        if (player != null) {
-            player.setPlaybackParameters(new PlaybackParameters(speed, speed > 1.0f ? 0.98f : 1.0f));
-        }
+        setPlaybackSpeed(speed, false);
+    }
+
+    public void setPlaybackSpeed(float speed, boolean changePitch) {
+        try {
+            if (player != null) {
+                player.setPlaybackParameters(new PlaybackParameters(speed, changePitch ? speed : speed > 1.0f ? 0.98f : 1.0f));
+            }
+        } catch (Exception ignore) {}
+    }
+
+    public float getPlaybackSpeed() {
+        if (player == null) return 1.0f;
+        final PlaybackParameters params = player.getPlaybackParameters();
+        if (params == null) return 1.0f;
+        return params.speed;
     }
 
     public void setPlayWhenReady(boolean playWhenReady) {
@@ -427,10 +1861,16 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     }
 
     public long getDuration() {
+        if (fallbackDuration != C.TIME_UNSET) {
+            return fallbackDuration;
+        }
         return player != null ? player.getDuration() : 0;
     }
 
     public long getCurrentPosition() {
+        if (fallbackPosition != C.TIME_UNSET) {
+            return fallbackPosition;
+        }
         return player != null ? player.getCurrentPosition() : 0;
     }
 
@@ -452,11 +1892,6 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
     }
 
-    @Override
-    public void onSurfaceSizeChanged(int width, int height) {
-
-    }
-
     public void setVolume(float volume) {
         if (player != null) {
             player.setVolume(volume);
@@ -466,8 +1901,58 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         }
     }
 
-    public void seekTo(long positionMs) {
+    public float getVolume() {
         if (player != null) {
+            return player.getVolume();
+        }
+        return 1.0f;
+    }
+
+    public void seekTo(long positionMs) {
+        seekTo(positionMs, false);
+    }
+
+    /**
+     * The video can be seeked in. Not a fragmented MP4 without an index, for one: the player can only start it over,
+     * a seek to anywhere lands on its beginning.
+     */
+    public boolean isSeekable() {
+        return player != null && player.isCurrentMediaItemSeekable();
+    }
+
+    public void seekTo(long positionMs, boolean fast) {
+        if (player != null) {
+            player.setSeekParameters(fast ? SeekParameters.CLOSEST_SYNC : SeekParameters.EXACT);
+            player.seekTo(positionMs);
+        }
+    }
+
+    public void seekTo(long positionMs, boolean fast, Runnable whenDone) {
+        if (player != null) {
+            if (whenDone != null) {
+                seekFinishedListeners.add(whenDone);
+            }
+            player.setSeekParameters(fast ? SeekParameters.CLOSEST_SYNC : SeekParameters.EXACT);
+            player.seekTo(positionMs);
+        }
+    }
+
+    public void seekToBack(long positionMs, boolean fast, Runnable whenDone) {
+        if (player != null) {
+            if (whenDone != null) {
+                seekFinishedListeners.add(whenDone);
+            }
+            player.setSeekParameters(fast ? SeekParameters.PREVIOUS_SYNC : SeekParameters.EXACT);
+            player.seekTo(positionMs);
+        }
+    }
+
+    public void seekToForward(long positionMs, boolean fast, Runnable whenDone) {
+        if (player != null) {
+            if (whenDone != null) {
+                seekFinishedListeners.add(whenDone);
+            }
+            player.setSeekParameters(fast ? SeekParameters.NEXT_SYNC : SeekParameters.EXACT);
             player.seekTo(positionMs);
         }
     }
@@ -476,8 +1961,30 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         delegate = videoPlayerDelegate;
     }
 
+    public int getAudioTrackState() {
+        return audioTrackState;
+    }
+
+    public boolean hasAudioTrack() {
+        return audioTrackState == AUDIO_TRACK_STATE_PRESENT;
+    }
+
+    private void setAudioTrackState(int audioTrackState) {
+        if (this.audioTrackState == audioTrackState) {
+            return;
+        }
+        this.audioTrackState = audioTrackState;
+        if (delegate != null) {
+            delegate.onAudioTrackChanged(audioTrackState);
+        }
+    }
+
     public void setAudioVisualizerDelegate(AudioVisualizerDelegate audioVisualizerDelegate) {
         this.audioVisualizerDelegate = audioVisualizerDelegate;
+    }
+
+    public void setAudioPcmListener(AudioPcmListener audioPcmListener) {
+        this.audioPcmListener = audioPcmListener;
     }
 
     public int getBufferedPercentage() {
@@ -500,15 +2007,26 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         return player != null && lastReportedPlaybackState == ExoPlayer.STATE_BUFFERING;
     }
 
+
+    private boolean handleAudioFocus = false;
+    public void handleAudioFocus(boolean handleAudioFocus) {
+        this.handleAudioFocus = handleAudioFocus;
+        if (player != null) {
+            player.setAudioAttributes(player.getAudioAttributes(), handleAudioFocus);
+        }
+    }
+
     public void setStreamType(int type) {
         if (player != null) {
             player.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(type == AudioManager.STREAM_VOICE_CALL ? C.USAGE_VOICE_COMMUNICATION : C.USAGE_MEDIA)
-                .build(), false);
+                .setContentType(type == AudioManager.STREAM_VOICE_CALL ? C.AUDIO_CONTENT_TYPE_SPEECH : C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(), handleAudioFocus);
         }
         if (audioPlayer != null) {
             audioPlayer.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(type == AudioManager.STREAM_VOICE_CALL ? C.USAGE_VOICE_COMMUNICATION : C.USAGE_MEDIA)
+                .setContentType(type == AudioManager.STREAM_VOICE_CALL ? C.AUDIO_CONTENT_TYPE_SPEECH : C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build(), true);
         }
     }
@@ -535,7 +2053,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     @Override
     public void onPlayerStateChanged(boolean playWhenReady, int playbackState) {
         maybeReportPlayerState();
-        if (playWhenReady && playbackState == Player.STATE_READY && !isMuted() && shouldPauseOther) {
+        if (playWhenReady && playbackState == Player.STATE_READY && !isMuted() && shouldPauseOther && hasAudioTrack()) {
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.playerDidStartPlaying, this);
         }
         if (!videoPlayerReady && playbackState == Player.STATE_READY) {
@@ -561,6 +2079,21 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     public void onPlayerError(PlaybackException error) {
         AndroidUtilities.runOnUIThread(() -> {
             Throwable cause = error.getCause();
+            if (cause instanceof MediaCodecDecoderException) {
+                if (cause.toString().contains("av1") || cause.toString().contains("av01")) {
+                    FileLog.e(error);
+                    FileLog.e("av1 codec failed, we think this codec is not supported");
+                    MessagesController.getGlobalMainSettings().edit().putBoolean("unsupport_video/av01", true).commit();
+                    if (cachedSupportedCodec != null) {
+                        cachedSupportedCodec.clear();
+                    }
+                    videoQualities = Quality.filterByCodec(videoQualities);
+                    if (videoQualities != null) {
+                        preparePlayer(videoQualities, videoQualityToSelect);
+                    }
+                    return;
+                }
+            }
             if (textureView != null && (!triedReinit && cause instanceof MediaCodecRenderer.DecoderInitializationException || cause instanceof SurfaceNotValidException)) {
                 triedReinit = true;
                 if (player != null) {
@@ -570,24 +2103,49 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                         parent.removeView(textureView);
                         parent.addView(textureView, i);
                     }
-                    player.clearVideoTextureView(textureView);
-                    player.setVideoTextureView(textureView);
-                    if (loopingMediaSource) {
-                        preparePlayerLoop(videoUri, videoType, audioUri, audioType);
+                    if (workerQueue != null) {
+                        workerQueue.postRunnable(() -> {
+                            if (player != null) {
+                                player.clearVideoTextureView(textureView);
+                                player.setVideoTextureView(textureView);
+                                if (videoQualities != null) {
+                                    preparePlayer(videoQualities, videoQualityToSelect);
+                                } else if (loopingMediaSource) {
+                                    preparePlayerLoop(videoUri, videoType, audioUri, audioType);
+                                } else {
+                                    preparePlayer(videoUri, videoType);
+                                }
+                                play();
+                            }
+                        });
                     } else {
-                        preparePlayer(videoUri, videoType);
+                        player.clearVideoTextureView(textureView);
+                        player.setVideoTextureView(textureView);
+                        if (videoQualities != null) {
+                            preparePlayer(videoQualities, videoQualityToSelect);
+                        } else if (loopingMediaSource) {
+                            preparePlayerLoop(videoUri, videoType, audioUri, audioType);
+                        } else {
+                            preparePlayer(videoUri, videoType);
+                        }
+                        play();
                     }
-                    play();
                 }
-            } else {
+            } else if (delegate != null) {
                 delegate.onError(this, error);
             }
         });
     }
 
+    public VideoSize getVideoSize() {
+        return player != null ? player.getVideoSize() : null;
+    }
+
     @Override
     public void onVideoSizeChanged(VideoSize videoSize) {
-        delegate.onVideoSizeChanged(videoSize.width, videoSize.height, videoSize.unappliedRotationDegrees, videoSize.pixelWidthHeightRatio);
+        if (!Objects.equals(videoSize, VideoSize.UNKNOWN)) {
+            delegate.onVideoSizeChanged(videoSize.width, videoSize.height, videoSize.unappliedRotationDegrees, videoSize.pixelWidthHeightRatio);
+        }
         Player.Listener.super.onVideoSizeChanged(videoSize);
     }
 
@@ -636,17 +2194,19 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
         @Nullable
         @Override
-        protected AudioSink buildAudioSink(Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams, boolean enableOffload) {
-            return new DefaultAudioSink.Builder()
-                    .setAudioCapabilities(AudioCapabilities.getCapabilities(context))
+        protected AudioSink buildAudioSink(
+                @NonNull Context context,
+                boolean enableFloatOutput,
+                boolean enableAudioTrackPlaybackParams) {
+            final RhythmTap rhythmTap = new RhythmTap();
+            return rhythmTap.wrap(new DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(new AudioProcessor[] {new TeeAudioProcessor(new VisualizerBufferSink())})
-                    .setOffloadMode(
-                            enableOffload
-                                    ? DefaultAudioSink.OFFLOAD_MODE_ENABLED_GAPLESS_REQUIRED
-                                    : DefaultAudioSink.OFFLOAD_MODE_DISABLED)
-                    .build();
+                    .setAudioProcessors(new AudioProcessor[]{
+                            new TeeAudioProcessor(new VisualizerBufferSink()),
+                            rhythmTap.createProcessor()
+                    })
+                    .build());
         }
     }
 
@@ -666,7 +2226,10 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
         @Override
         public void flush(int sampleRateHz, int channelCount, int encoding) {
-            
+            final AudioPcmListener listener = audioPcmListener;
+            if (listener != null) {
+                listener.onPcmFlush(sampleRateHz, channelCount, encoding);
+            }
         }
 
 
@@ -674,6 +2237,10 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
         @Override
         public void handleBuffer(ByteBuffer buffer) {
+            final AudioPcmListener listener = audioPcmListener;
+            if (listener != null && buffer != AudioProcessor.EMPTY_BUFFER) {
+                listener.onPcm(buffer);
+            }
             if (audioVisualizerDelegate == null) {
                 return;
             }
@@ -778,4 +2345,154 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         } catch (Exception ignore) {}
         return false;
     }
+
+
+    public StoryEntry.HDRInfo getHDRStaticInfo(StoryEntry.HDRInfo hdrInfo) {
+        if (hdrInfo == null) {
+            hdrInfo = new StoryEntry.HDRInfo();
+        }
+        try {
+            MediaFormat mediaFormat = ((MediaCodecRenderer) player.getRenderer(0)).getCodecOutputMediaFormat();
+            ByteBuffer byteBuffer = mediaFormat.getByteBuffer(MediaFormat.KEY_HDR_STATIC_INFO);
+            byteBuffer.order(ByteOrder.LITTLE_ENDIAN);
+            if (byteBuffer.get() == 0) {
+                hdrInfo.maxlum = byteBuffer.getShort(17);
+                hdrInfo.minlum = byteBuffer.getShort(19) * 0.0001f;
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                if (mediaFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                    hdrInfo.colorTransfer = mediaFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER);
+                }
+                if (mediaFormat.containsKey(MediaFormat.KEY_COLOR_STANDARD)) {
+                    hdrInfo.colorStandard = mediaFormat.getInteger(MediaFormat.KEY_COLOR_STANDARD);
+                }
+                if (mediaFormat.containsKey(MediaFormat.KEY_COLOR_RANGE)) {
+                    hdrInfo.colorRange = mediaFormat.getInteger(MediaFormat.KEY_COLOR_RANGE);
+                }
+            }
+        } catch (Exception ignore) {
+            hdrInfo.maxlum = hdrInfo.minlum = 0;
+        }
+        return hdrInfo;
+    }
+
+    public void setWorkerQueue(DispatchQueue dispatchQueue) {
+        workerQueue = dispatchQueue;
+        if (dispatchQueue != null) {
+            player.setWorkerQueue(dispatchQueue::postRunnable);
+        } else {
+            player.setWorkerQueue(null);
+        }
+    }
+
+    public void setIsStory() {
+        isStory = true;
+    }
+
+    @Override
+    public void onTracksChanged(Tracks tracks) {
+        Player.Listener.super.onTracksChanged(tracks);
+        if (mixedAudio) {
+            setAudioTrackState(AUDIO_TRACK_STATE_PRESENT);
+        } else if (tracks.getGroups().isEmpty()) {
+            setAudioTrackState(AUDIO_TRACK_STATE_UNKNOWN);
+        } else {
+            setAudioTrackState(tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) ? AUDIO_TRACK_STATE_PRESENT : AUDIO_TRACK_STATE_ABSENT);
+        }
+        if (onQualityChangeListener != null) {
+            AndroidUtilities.runOnUIThread(onQualityChangeListener);
+        }
+        applyTextTrackSelection();
+        if (delegate != null) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (delegate != null) {
+                    delegate.onTextTracksChanged();
+                }
+            });
+        }
+    }
+
+    public ChromecastMediaVariations getCurrentChromecastMedia(String defaultId, String title, String subtitle) {
+        if (videoQualities == null) {
+            if (videoUri == null) {
+                return null;
+            }
+
+            final String path = "/mtproto_" + defaultId;
+            String mime = videoUri.getQueryParameter("mime");
+            if (TextUtils.isEmpty(mime)) {
+                mime = ChromecastMedia.VIDEO_MP4;
+            }
+            final ChromecastMedia media = ChromecastMedia.Builder.fromUri(videoUri, path, mime)
+                    .setTitle(title)
+                    .setSubtitle(subtitle)
+                    .build();
+
+            return ChromecastMediaVariations.of(media);
+        }
+
+        final ChromecastMediaVariations.Builder builder = new ChromecastMediaVariations.Builder();
+        for (Quality quality : videoQualities) {
+            for (VideoUri vUri : quality.uris) {
+                final String path = "/mtproto_" + vUri.docId;
+                String mime = null;
+                if (vUri.document != null) {
+                    mime = vUri.document.mime_type;
+                }
+                if (TextUtils.isEmpty(mime)) {
+                    mime = ChromecastMedia.VIDEO_MP4;
+                }
+                final ChromecastMedia media = ChromecastMedia.Builder.fromUri(vUri.uri, path, mime)
+                        .setTitle(title)
+                        .setSubtitle(subtitle)
+                        .setSize(vUri.width, vUri.height)
+                        .build();
+
+                builder.add(media);
+            }
+        }
+
+        return builder.build();
+    }
+
+    public static class OffsetDataSource implements DataSource {
+        private final DataSource upstream;
+        private final long byteOffset;
+
+        public OffsetDataSource(DataSource upstream, long byteOffset) {
+            this.upstream = upstream;
+            this.byteOffset = byteOffset;
+        }
+
+        @Override
+        public void addTransferListener(TransferListener transferListener) {
+            upstream.addTransferListener(transferListener);
+        }
+
+        @Override
+        public long open(DataSpec dataSpec) throws IOException {
+            DataSpec offsetDataSpec = dataSpec.buildUpon()
+                .setPosition(dataSpec.position + byteOffset)
+                .build();
+            return upstream.open(offsetDataSpec);
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            return upstream.read(buffer, offset, length);
+        }
+
+        @Override
+        public Uri getUri() { return upstream.getUri(); }
+
+        @Override
+        public void close() throws IOException { upstream.close(); }
+
+        @Override
+        public Map<String, List<String>> getResponseHeaders() {
+            return upstream.getResponseHeaders();
+        }
+    }
+
 }

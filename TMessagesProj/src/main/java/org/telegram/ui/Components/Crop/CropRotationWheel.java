@@ -15,6 +15,8 @@ import android.view.MotionEvent;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
+import com.exteragram.messenger.utils.system.VibratorUtils;
+import com.exteragram.messenger.utils.ui.MonetUtils;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
@@ -41,7 +43,7 @@ public class CropRotationWheel extends FrameLayout {
 
     private ImageView aspectRatioButton;
     private ImageView rotation90Button;
-    private ImageView mirrorButton;
+    private ImageView  mirrorButton;
 //    private TextView degreesLabel;
     private String degreesText;
     private TextPaint degreesTextPaint;
@@ -51,9 +53,15 @@ public class CropRotationWheel extends FrameLayout {
     private float prevX;
 
     private RotationWheelListener rotationListener;
+    private final Theme.ResourcesProvider resourcesProvider;
 
     public CropRotationWheel(Context context) {
+        this(context, MonetUtils.DARK_SURFACE_RESOURCES_PROVIDER);
+    }
+
+    public CropRotationWheel(Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
+        this.resourcesProvider = resourcesProvider;
 
         tempRect = new RectF(0, 0, 0, 0);
 
@@ -82,7 +90,7 @@ public class CropRotationWheel extends FrameLayout {
             aspectRatioButton.callOnClick();
             return true;
         });
-        mirrorButton.setContentDescription(LocaleController.getString("AccDescrMirror", R.string.AccDescrMirror));
+        mirrorButton.setContentDescription(LocaleController.getString(R.string.AccDescrMirror));
         addView(mirrorButton, LayoutHelper.createFrame(70, 64, Gravity.LEFT | Gravity.CENTER_VERTICAL));
 
         aspectRatioButton = new ImageView(context);
@@ -95,7 +103,7 @@ public class CropRotationWheel extends FrameLayout {
             }
         });
         aspectRatioButton.setVisibility(GONE);
-        aspectRatioButton.setContentDescription(LocaleController.getString("AccDescrAspectRatio", R.string.AccDescrAspectRatio));
+        aspectRatioButton.setContentDescription(LocaleController.getString(R.string.AccDescrAspectRatio));
         addView(aspectRatioButton, LayoutHelper.createFrame(70, 64, Gravity.LEFT | Gravity.CENTER_VERTICAL));
 
         rotation90Button = new ImageView(context);
@@ -107,7 +115,7 @@ public class CropRotationWheel extends FrameLayout {
                 setRotated(rotationListener.rotate90Pressed());
             }
         });
-        rotation90Button.setContentDescription(LocaleController.getString("AccDescrRotate", R.string.AccDescrRotate));
+        rotation90Button.setContentDescription(LocaleController.getString(R.string.AccDescrRotate));
         addView(rotation90Button, LayoutHelper.createFrame(70, 64, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
 
         degreesTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -124,11 +132,11 @@ public class CropRotationWheel extends FrameLayout {
     }
 
     public void setMirrored(boolean value) {
-        mirrorButton.setColorFilter(value ? new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogFloatingButton), PorterDuff.Mode.MULTIPLY) : null);
+        mirrorButton.setColorFilter(value ? new PorterDuffColorFilter(Theme.getColor(Theme.key_chat_editMediaButton, resourcesProvider), PorterDuff.Mode.MULTIPLY) : null);
     }
 
     public void setRotated(boolean value) {
-        rotation90Button.setColorFilter(value ? new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogFloatingButton), PorterDuff.Mode.MULTIPLY) : null);
+        rotation90Button.setColorFilter(value ? new PorterDuffColorFilter(Theme.getColor(Theme.key_chat_editMediaButton, resourcesProvider), PorterDuff.Mode.MULTIPLY) : null);
     }
 
     @Override
@@ -192,9 +200,11 @@ public class CropRotationWheel extends FrameLayout {
                 try {
                     if (Math.abs(newAngle - MAX_ANGLE) < 0.001f && Math.abs(this.rotation - MAX_ANGLE) >= 0.001f ||
                         Math.abs(newAngle - -MAX_ANGLE) < 0.001f && Math.abs(this.rotation - -MAX_ANGLE) >= 0.001f) {
-                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+                        try {
+                            performHapticFeedback(VibratorUtils.getType(HapticFeedbackConstants.KEYBOARD_TAP), HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+                        } catch (Exception ignored) {}
                     } else if (Math.floor(this.rotation / 2.5f) != Math.floor(newAngle / 2.5f)) {
-                        performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+                        AndroidUtilities.vibrateCursor(this);
                     }
                 } catch (Exception ignore) {}
             }
